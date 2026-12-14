@@ -1,0 +1,184 @@
+# ResGuard 设计规格
+
+- 日期：2026-12-14
+- 状态：已确认，待实现
+- 关联：[架构说明](../../architecture.md)、[README](../../../README.md)
+
+## 1. 目标与背景
+
+ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和内存利用率维持在用户设定的水平线上下。核心用途是让机器保持忙碌，避免因长期空闲被云厂商回收、降配或标记为闲置；同时保持低占用、无外部依赖、装完即忘。
+
+### 1.1 需求来源
+
+| 需求 | 结论 |
+|---|---|
+| 主进程 | 守护进程，低占用，Rust 实现 |
+| 监视 | CPU（整机 + 每核）、内存、swap、loadavg |
+| 面板 | TUI + 网页，均为客户端，可分别开关；HTTP 服务本身也可开关 |
+| 趋势图 | 一段时间内的利用率趋势与走向，叠加目标线与 ResGuard 自身贡献 |
+| 利用率维持 | 低于目标时拉起子进程补足；高于目标时只结束自己的子进程，外部进程不处理 |
+| 平台 | Linux 优先（部署目标），macOS 仅作开发环境 |
+| 数据 | 本期直接 SQLite，1 秒采样，默认保留 7 天，保留期可配置，带清理功能 |
+
+### 1.2 非目标
+
+- 不限制、不暂停、不杀死 ResGuard 以外的任何进程。
+- 本期不提供远程访问与鉴权，HTTP 只绑回环地址。
+- 本期不做磁盘 IO 与网络流量维度。
+- 本期不在容器内自动识别 cgroup 配额。
+
+### 1.3 技术栈决策
+
+选择 **Rust**，而非 Go 或 C/Zig：
+
+- 守护进程 RSS 约 3–5 MB，二进制约 4–6 MB（bundled SQLite），在"低占用"目标下最优。
+- 代价：本机需安装 Rust 工具链，macOS → Linux 交叉编译需 `cargo-zigbuild`。可接受。
+- 否决 Go：RSS 约 10–20 MB，虽开发部署路径更短，但在用户明确偏好 Rust 的情况下不采用。
+- 否决 C/Zig：生态薄，长期运行守护进程的内存安全风险最高。
+
+## 2. 总体架构
+
+单二进制多子命令，守护进程是一切的中心。模块划分、数据流、进程模型见 [架构说明](../../architecture.md) 第 1、2、5 节。
+
+三个原则：
+
+1. 守护进程集中：采集、控制、存储、API 同进程，模块间用明确类型传递数据。
+2. 面板是观察者：TUI 和网页只是客户端，关掉不影响守护。
+3. OS 相关代码隔离在 `collector` 与 `load` 内，Controller 与 Store 不感知平台。
+
+### 2.1 命名
+
+- 产品名：**ResGuard**（资源守望）
+- 仓库名：`resguard`
+- 二进制：`resguard`，子命令 `daemon` / `tui` / `status` / `http` / `cleanup` / `worker`
+
+## 3. 采集与数据模型
+
+### 3.1 Snapshot
+
+每秒一条，字段定义见架构说明第 3 节。`mem_used = mem_total − MemAvailable`，与 `free(1)` 的 used 口径略有差异（排除 page cache），保证目标与图上数字一致。
+
+### 3.2 采集实现
+
+- Linux：`/proc/stat` 两点差分算百分比，`/proc/meminfo`，`/proc/loadavg`，自有 worker 读 `/proc/<pid>/stat`。
+- macOS（开发用）：`sysctl` + `host_statistics64`，worker 用 `proc_pid_rusage`。
+- 采样失败不 panic：记 warning，跳过该点；连续 10 次失败判异常并暂停控制回路增减。
+
+### 3.3 存储
+
+- SQLite，WAL 模式，`synchronous = NORMAL`，每 5 秒一个批量事务。
+- 原始表 `samples` 保留最近 15 分钟；每 60 秒把已完成的分钟聚合到 `samples_1m`（min/avg/max），超过 15 分钟的原始行由同一任务删除。
+- 查询路由：区间 ≤ 10 分钟读原始表，否则读聚合表；跨边界查询由 store 层拼接两表。
+- 保留期默认 **7 天**（可配置），每日清理，`incremental_vacuum`。
+- events 表记录启停、worker 增减、错误、配置变更。
+
+## 4. 控制回路
+
+完整描述见架构说明第 4 节。要点：
+
+### 4.1 CPU
+
+- 目标：整机 CPU 利用率（含 user + system + nice），非每核。
+- 控制律：死区 + 比例步进。低于 `target − deadband` 时按 `ceil((target − cpu) / worker_gain)` spawn；高于 `target + deadband` 连续 2 tick 后按同样方式 kill；死区内不动。
+- `worker_gain` 在线估计：`EMA(load_worker / N)`，半衰期 10 tick；初值 `100 / ncpu`。
+- `max_workers` 默认 `min(ncpu, 4)`。
+- 饱和时维持上限并显示"饱和"，属正常状态。
+
+### 4.2 内存
+
+- 执行器：单个 holder 进程，64 MB 块匿名内存，每秒 touch，不 `mlock`，`oom_score_adj = 1000`。
+- 控制律：`held += clamp(target − (mem_used − held), −128 MB, +64 MB)`。
+- 安全底线：`MemAvailable < 12%` 全释放；回升到 15% 后速率减半重填。底线优先于目标。
+
+### 4.3 可选硬上限
+
+`max_cpu_share > 0` 时，Linux 下为 worker 组创建 cgroup v2 子组并设置 `cpu.max`；cgroup 不可写时退回 `nice 10`。worker 默认 `nice 10`。
+
+## 5. 接口与面板
+
+### 5.1 传输
+
+- Unix socket 常驻：`$XDG_RUNTIME_DIR/resguard.sock`，回退 `/run/resguard.sock`。TUI 与 CLI 走此通道。
+- HTTP 可开关，仅绑 `127.0.0.1`，仅服务浏览器。配置 `0.0.0.0` 直接拒绝启动。
+- 两者共用同一套路由与 JSON 逻辑。
+
+### 5.2 API
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/api/status` | 快照 + 控制状态 + worker 数 + HTTP 开关状态 |
+| GET | `/api/history?from=&to=` | 历史点 |
+| GET | `/api/events?limit=` | 最近事件 |
+| PUT | `/api/control` | 启停、改目标 |
+| PUT | `/api/http` | 开关 HTTP |
+| POST | `/api/cleanup` | 手动清理 |
+| GET | `/` | 内嵌网页 |
+
+### 5.3 TUI
+
+ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、内存目标与持有量）、CPU 趋势图（叠加 ResGuard 自身贡献与目标线/死区带）、内存趋势图、per-core 条形图、事件列表。快捷键：`s` 启停、`+/-` 调目标、`1`–`5` 切换时间窗、`q` 退出。
+
+### 5.4 网页
+
+纯静态 HTML + ES modules，`rust-embed` 内嵌，图表用 vendored uPlot（MIT，~50 KB）。无 Node 构建链。功能与 TUI 对等，另支持区间选择与 CSV 导出。
+
+## 6. 配置与生命周期
+
+配置文件 `~/.config/resguard/config.toml`（或 `/etc/resguard/`，`--config` 覆盖），完整示例见 README。热重载通过 `SIGHUP` 或文件监听，非法配置保留旧值。
+
+生命周期：
+
+- systemd `Type=simple`，`Restart=always`，`RestartSec=2`；另有 `--daemon` 兜底。
+- `SIGTERM`/`SIGINT`：kill worker → flush → 退出，< 2 秒。
+- 孤儿保护：`PR_SET_PDEATHSIG` + 10 秒心跳；macOS 用 kqueue。
+
+## 7. 安全边界与降级
+
+硬约束：
+
+1. 只 spawn/kill 自己的进程。
+2. holder `oom_score_adj = 1000`，内存紧张时无条件让位。
+3. HTTP 只绑回环。
+4. worker 默认 `nice 10`，有条件再加 cgroup 配额。
+
+降级策略表见架构说明第 7 节。
+
+## 8. 测试策略
+
+- **controller**：纯函数单元测试 + 仿真测试。喂合成 snapshot 序列（目标阶跃、外部负载突变、增益漂移），断言 cpu 收敛进死区。最重要的一层。
+- **store**：临时 SQLite，测写入、聚合、清理、降级。
+- **load**：真实 spawn，断言 cpu 上升、kill 后回落（Linux CI）。
+- **e2e**：Linux 容器跑 daemon，target = 30%，10 分钟内 cpu 落在 25–35 的占比 ≥ 90%。
+- **CI**：`x86_64-unknown-linux-musl` + `aarch64-unknown-linux-musl`，`cargo zigbuild` 全静态产物。
+
+## 9. 分期
+
+| 阶段 | 内容 |
+|---|---|
+| **Phase 1（本期）** | collector（Linux/macOS）、controller（CPU + 内存）、load（worker/holder/孤儿保护/可选上限）、store（SQLite WAL + 降采样 + 清理 + 降级）、api（socket 常驻 + HTTP 可开关 + 内嵌网页）、TUI + 网页、配置热重载、CLI、systemd unit、文档 |
+| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm` |
+| Phase 3 | 多机聚合面板；告警；Windows |
+
+## 10. 环境前置
+
+本机（macOS arm64）当前无 Rust。实现前需要：
+
+```
+brew install rustup zig cargo-zigbuild      # 或 rustup-init 官方脚本
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+```
+
+此步骤在用户确认后执行。
+
+## 11. 决策记录
+
+| 决策 | 选项 | 理由 |
+|---|---|---|
+| 语言 | Rust | RSS 最优；用户偏好 |
+| 平台 | Linux 优先，macOS 开发 | 部署目标决定 |
+| 维度 | CPU + 内存 | 空闲判定的主要指标 |
+| 控制 | 纯补足 + 可选自身上限 | 不碰外部进程 |
+| 面板传输 | Unix socket 常驻 + HTTP 可开关 | 面板开关互不影响 |
+| 存储 | 本期 SQLite | 用户决定，省去一期迁移 |
+| 采样/保留 | 1 s / 7 天，可配置，带清理 | 用户调整 |
+| 命名 | ResGuard | 语义对应守护 + 资源，无冲突 |

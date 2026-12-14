@@ -1,0 +1,108 @@
+# ResGuard
+
+**资源守望** —— 把服务器资源利用率维持在设定水平线的轻量守护进程。
+
+ResGuard 持续监视 CPU 与内存利用率。当利用率低于目标时，它拉起自己的负载子进程把利用率补上来；当利用率高于目标时，它回收自己的子进程。它**只管自己的进程**，永远不会干预系统上其他程序。
+
+## 为什么需要它
+
+很多场景下我们希望机器"看起来不空闲"：
+
+- 云主机 / 弹性实例因长期空闲被回收、降配或标记为闲置
+- 需要让机器保持"热"状态，避免冷启动延迟
+- 需要在指定利用率下长时间运行，观察稳定性
+
+ResGuard 就是为这些场景准备的：**低占用、单二进制、无外部依赖、装完即忘**。
+
+## 特性
+
+- **守护进程**：单个静态二进制，Linux 下稳态 RSS 约 3–5 MB，空闲采样 CPU < 0.3%
+- **CPU 维持**：死区 + 比例步进控制，worker 增益在线自适应，无需按机器调参
+- **内存维持**：单 holder 进程，安全底线优先，内存紧张时无条件让位
+- **安全边界**：只 spawn/kill 自己的进程；holder `oom_score_adj=1000`；HTTP 只绑 127.0.0.1
+- **面板**：TUI 和网页都是纯客户端，可随时开关，不影响守护进程工作
+- **数据**：SQLite（WAL），1 秒采样，默认保留 7 天，自动降采样与清理
+- **孤儿保护**：父进程崩溃也不会留下失控的 busy loop
+- **无构建链网页**：纯静态 HTML + vendored uPlot，不需要 Node
+
+## 快速开始
+
+> 本节将在 Phase 1 实现后补全。目前仓库处于设计阶段。
+
+```bash
+# Linux（构建产物为全静态 musl 二进制）
+curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-linux-amd64 -o resguard
+chmod +x resguard
+sudo mv resguard /usr/local/bin/
+
+# 启动守护进程（建议配合 systemd，见 packaging/resguard.service）
+resguard daemon
+
+# 打开面板
+resguard tui            # 终端面板
+# 或浏览器打开 http://127.0.0.1:7788
+```
+
+## 命令
+
+```
+resguard daemon [--config PATH]     # 守护进程，前台运行，交给 systemd
+resguard tui                         # 终端面板
+resguard status [--json]             # 一次性查询，适合脚本
+resguard http on|off                 # 开关 HTTP 服务
+resguard cleanup [--older-than DAYS] # 手动清理历史数据
+resguard worker --role cpu|mem       # 内部使用：负载子进程
+```
+
+## 配置
+
+`~/.config/resguard/config.toml`（或 `/etc/resguard/config.toml`，`--config` 覆盖）：
+
+```toml
+[control]
+enabled = true
+target_cpu = 30.0          # 整机 CPU 利用率目标（%）
+deadband = 5.0             # 死区半宽（%），target ± deadband 内不动作
+max_workers = 0            # 0 = min(核数, 4)
+max_cpu_share = 0.0        # 0 = 不限；>0 为 worker 组的 CPU 配额（单位：核）
+
+[memory]
+enabled = true
+target_percent = 40.0      # 内存占用目标（% of total）
+deadband_percent = 3.0
+safety_floor_percent = 12.0  # MemAvailable 低于此值时 holder 立即全释放
+
+[store]
+path = "~/.local/share/resguard/history.db"
+retention_days = 7
+auto_cleanup = true
+
+[api]
+http_enabled = true
+http_listen = "127.0.0.1:7788"
+```
+
+修改配置后向守护进程发送 `SIGHUP` 即可热重载，非法配置会被拒绝并保留旧值。
+
+## 文档
+
+- [架构说明](docs/architecture.md) —— 模块划分、数据流、控制回路
+- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录
+
+## 路线图
+
+| 阶段 | 内容 |
+|---|---|
+| **Phase 1（当前）** | CPU + 内存维持、SQLite 存储、TUI + 网页面板、配置热重载、systemd 集成 |
+| Phase 2 | 磁盘 IO / 网络流量维度、Prometheus `/metrics`、`.deb`/`.rpm` |
+| Phase 3 | 多机聚合面板、告警、Windows 支持 |
+
+## 不做什么
+
+- 不限制、不暂停、不杀死 ResGuard 以外的任何进程
+- 本期不提供远程访问和鉴权（HTTP 只绑回环地址）
+- 本期不在容器内自动识别 cgroup 配额
+
+## License
+
+MIT
