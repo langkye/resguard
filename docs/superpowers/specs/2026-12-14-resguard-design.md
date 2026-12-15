@@ -1,8 +1,8 @@
 # ResGuard 设计规格
 
 - 日期：2026-12-14
-- 状态：已确认，待实现
-- 关联：[架构说明](../../architecture.md)、[README](../../../README.md)
+- 状态：设计审阅中，待用户确认（2026-12-15 更新：此前的「已确认，待实现」为文档自述，不构成用户批准；依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
+- 关联：[架构说明](../../architecture.md)、[README](../../../README.md)、[文档导航](../../README.md)、[技术路线图](../../roadmap.md)、[设计审查摘要](../../reviews/2026-12-15-design-review.md)
 
 ## 1. 目标与背景
 

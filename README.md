@@ -86,8 +86,13 @@ http_listen = "127.0.0.1:7788"
 
 ## 文档
 
-- [架构说明](docs/architecture.md) —— 模块划分、数据流、控制回路
-- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录
+- [文档导航](docs/README.md) —— 全部文档与架构图的入口
+- [架构说明](docs/architecture.md) —— 模块划分、数据流、控制回路（含架构图 图1–图4）
+- [技术路线图](docs/roadmap.md) —— 阶段与进入条件（图5）
+- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录（设计审阅中，待用户确认）
+- [设计审查摘要](docs/reviews/2026-12-15-design-review.md) —— 独立审查结论与待决问题清单
+- [交接报告](docs/handover/2026-12-15-macbook-to-macmini.md) —— MacBook → Mac mini 迁移记录
+- [阶段状态报告](docs/reports/2026-12-15-design-review-status.md) —— 「文档先行」任务的落盘与验证记录
 
 ## 路线图
 

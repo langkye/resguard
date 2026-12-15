@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="664" viewBox="0 0 960 664" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#555F6E"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="664" fill="#FFFFFF"/>
+  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 模块关系</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 · 实线箭头是数据流，虚线箭头是状态反馈或跨 crate 调用 · 本图不含待确认项</text>
+
+  <!-- 操作系统接口 -->
+  <rect x="80" y="88" width="540" height="52" rx="8" fill="#F4F5F7" stroke="#8A94A6" stroke-width="1.4"/>
+  <text x="96" y="112" font-size="13" font-weight="bold" fill="#1F2933">操作系统接口</text>
+  <text x="196" y="112" font-size="11.5" fill="#4A5568">Linux /proc · macOS sysctl 与 mach · 进程管理 API</text>
+  <line x1="116" y1="144" x2="116" y2="206" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="124" y="168" font-size="10.5" fill="#445060">读取</text>
+  <line x1="580" y1="208" x2="580" y2="146" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="588" y="168" font-size="10.5" fill="#445060">调用进程 API</text>
+
+  <!-- resguard-core -->
+  <rect x="20" y="176" width="656" height="330" rx="10" fill="none" stroke="#8A94A6" stroke-width="1.2" stroke-dasharray="6 4"/>
+  <text x="132" y="197" font-size="12" font-weight="bold" fill="#3A4556">resguard-core（lib crate）</text>
+
+  <rect x="36" y="208" width="160" height="116" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="52" y="232" font-size="13" font-weight="bold" fill="#1F2933">collector</text>
+  <text x="52" y="254" font-size="11.5" fill="#2B3A4A">每 1s 产出 Snapshot</text>
+  <text x="52" y="271" font-size="11.5" fill="#2B3A4A">整机 / 每核 CPU、内存</text>
+  <text x="52" y="288" font-size="11.5" fill="#2B3A4A">loadavg、自身贡献</text>
+  <text x="52" y="308" font-size="10.5" fill="#6B7280">只依赖 OS 接口</text>
+
+  <rect x="268" y="208" width="160" height="116" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="284" y="232" font-size="13" font-weight="bold" fill="#1F2933">controller</text>
+  <text x="284" y="254" font-size="11.5" fill="#2B3A4A">纯函数，无 IO</text>
+  <text x="284" y="271" font-size="11.5" fill="#2B3A4A">输入快照、配置、状态</text>
+  <text x="284" y="288" font-size="11.5" fill="#2B3A4A">输出 ControlDecision</text>
+  <text x="284" y="308" font-size="10.5" fill="#6B7280">不需要进程和 SQLite</text>
+
+  <rect x="500" y="208" width="160" height="128" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
+  <text x="516" y="232" font-size="13" font-weight="bold" fill="#1F2933">load</text>
+  <text x="516" y="254" font-size="11.5" fill="#2B3A4A">执行控制决策</text>
+  <text x="516" y="271" font-size="11.5" fill="#2B3A4A">spawn / kill worker</text>
+  <text x="516" y="288" font-size="11.5" fill="#2B3A4A">holder 内存增减</text>
+  <text x="516" y="305" font-size="11.5" fill="#2B3A4A">cgroup / nice 上限</text>
+  <text x="516" y="324" font-size="10.5" fill="#6B7280">孤儿保护、心跳</text>
+
+  <line x1="196" y1="238" x2="266" y2="238" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="231" y="227" font-size="10.5" fill="#445060" text-anchor="middle">Snapshot</text>
+  <line x1="428" y1="238" x2="498" y2="238" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="463" y="227" font-size="10.5" fill="#445060" text-anchor="middle">决策</text>
+  <line x1="500" y1="278" x2="430" y2="278" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <text x="465" y="294" font-size="10.5" fill="#445060" text-anchor="middle">WorkerState</text>
+
+  <rect x="36" y="364" width="160" height="126" rx="8" fill="#FDF3E3" stroke="#C77E1E" stroke-width="1.5"/>
+  <text x="52" y="388" font-size="13" font-weight="bold" fill="#1F2933">store</text>
+  <text x="52" y="410" font-size="11.5" fill="#2B3A4A">SQLite WAL 读写</text>
+  <text x="52" y="427" font-size="11.5" fill="#2B3A4A">1 分钟降采样</text>
+  <text x="52" y="444" font-size="11.5" fill="#2B3A4A">按保留期清理</text>
+  <text x="52" y="461" font-size="11.5" fill="#2B3A4A">写失败降级</text>
+  <text x="52" y="478" font-size="11.5" fill="#2B3A4A">查询接口</text>
+
+  <rect x="268" y="364" width="160" height="126" rx="8" fill="#F4F5F7" stroke="#8A94A6" stroke-width="1.4"/>
+  <text x="284" y="388" font-size="13" font-weight="bold" fill="#1F2933">config</text>
+  <text x="284" y="410" font-size="11.5" fill="#4A5568">加载、校验 TOML</text>
+  <text x="284" y="427" font-size="11.5" fill="#4A5568">监听文件变化</text>
+  <text x="284" y="444" font-size="11.5" fill="#4A5568">SIGHUP 热重载</text>
+  <text x="284" y="461" font-size="11.5" fill="#4A5568">非法配置保留旧值</text>
+
+  <line x1="116" y1="324" x2="116" y2="362" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="124" y="348" font-size="10.5" fill="#445060">sample</text>
+  <line x1="348" y1="364" x2="348" y2="326" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="356" y="348" font-size="10.5" fill="#445060">配置 / 热重载</text>
+
+  <!-- resguard-api -->
+  <rect x="712" y="176" width="224" height="164" rx="10" fill="none" stroke="#8A94A6" stroke-width="1.2" stroke-dasharray="6 4"/>
+  <text x="724" y="197" font-size="12" font-weight="bold" fill="#3A4556">resguard-api（crate）</text>
+  <rect x="728" y="208" width="192" height="116" rx="8" fill="#F3EFFA" stroke="#6D5BA6" stroke-width="1.5"/>
+  <text x="744" y="232" font-size="13" font-weight="bold" fill="#1F2933">api</text>
+  <text x="744" y="254" font-size="11.5" fill="#2B3A4A">Unix socket 常驻</text>
+  <text x="744" y="271" font-size="11.5" fill="#2B3A4A">HTTP 可开关，仅回环</text>
+  <text x="744" y="288" font-size="11.5" fill="#2B3A4A">JSON 端点、共享路由</text>
+  <text x="744" y="308" font-size="10.5" fill="#6B7280">内嵌静态网页</text>
+
+  <!-- resguard bin -->
+  <rect x="712" y="372" width="224" height="172" rx="10" fill="none" stroke="#8A94A6" stroke-width="1.2" stroke-dasharray="6 4"/>
+  <text x="724" y="393" font-size="12" font-weight="bold" fill="#3A4556">resguard（bin crate）</text>
+  <rect x="728" y="408" width="192" height="100" rx="8" fill="#F4F5F7" stroke="#8A94A6" stroke-width="1.4"/>
+  <text x="744" y="432" font-size="13" font-weight="bold" fill="#1F2933">CLI / TUI</text>
+  <text x="744" y="454" font-size="11.5" fill="#4A5568">子命令解析（clap）</text>
+  <text x="744" y="471" font-size="11.5" fill="#4A5568">daemon 装配</text>
+  <text x="744" y="488" font-size="11.5" fill="#4A5568">ratatui 面板</text>
+  <text x="744" y="528" font-size="10.5" fill="#6B7280">daemon 子命令装配 core + api</text>
+
+  <path d="M150,490 L150,528 L694,528 L694,266 L726,266" fill="none" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="420" y="520" font-size="10.5" fill="#445060" text-anchor="middle">查询 / 结果</text>
+  <line x1="888" y1="408" x2="888" y2="328" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <text x="880" y="356" font-size="10" fill="#445060" text-anchor="end">经 socket 调用</text>
+
+  <!-- SQLite -->
+  <rect x="36" y="560" width="220" height="68" rx="8" fill="#FDF3E3" stroke="#C77E1E" stroke-width="1.5"/>
+  <text x="52" y="584" font-size="13" font-weight="bold" fill="#1F2933">SQLite</text>
+  <text x="52" y="606" font-size="11.5" fill="#2B3A4A">rusqlite bundled，静态编入</text>
+  <line x1="96" y1="490" x2="96" y2="558" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="104" y="530" font-size="10.5" fill="#445060">读写</text>
+
+  <text x="24" y="648" font-size="11" fill="#6B7280">依据：docs/architecture.md §2、§8（设计基线 763b5f2）。controller 无 IO，store 不依赖网络，api 可对接内存中的假 store，均可独立测试。</text>
+</svg>

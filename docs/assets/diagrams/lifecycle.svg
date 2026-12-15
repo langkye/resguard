@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="676" viewBox="0 0 960 676" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#555F6E"/></marker>
+    <marker id="arO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#D97706"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="676" fill="#FFFFFF"/>
+  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 进程生命周期与降级</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 · 蓝色框是设计文档已写明的行为 · 橙色虚线框是独立审查的未决问题，只是待确认选项</text>
+
+  <text x="40" y="94" font-size="14" font-weight="bold" fill="#1F2933">启动</text>
+  <text x="352" y="94" font-size="14" font-weight="bold" fill="#1F2933">运行、信号与父子关系</text>
+  <text x="664" y="94" font-size="14" font-weight="bold" fill="#1F2933">异常与降级</text>
+
+  <!-- 启动 -->
+  <rect x="24" y="108" width="288" height="124" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="40" y="134" font-size="11.5" fill="#2B3A4A">systemd 拉起：Type=simple</text>
+  <text x="40" y="154" font-size="11.5" fill="#2B3A4A">Restart=always，RestartSec=2</text>
+  <text x="40" y="174" font-size="11.5" fill="#2B3A4A">守护进程前台运行，无 systemd 时</text>
+  <text x="40" y="194" font-size="11.5" fill="#2B3A4A">可用 --daemon 兜底（见下方 L5）</text>
+  <text x="40" y="214" font-size="11.5" fill="#2B3A4A">进入每秒一次的 tick 控制回路</text>
+
+  <!-- 运行、信号、父子关系 -->
+  <rect x="336" y="108" width="288" height="384" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="352" y="132" font-size="11.5" font-weight="bold" fill="#1F2933">信号</text>
+  <text x="352" y="152" font-size="11.5" fill="#2B3A4A">SIGHUP → 热重载配置</text>
+  <text x="352" y="170" font-size="11.5" fill="#2B3A4A">　非法配置保留旧值并记事件</text>
+  <text x="352" y="190" font-size="11.5" fill="#2B3A4A">SIGTERM / SIGINT → kill 全部 worker</text>
+  <text x="352" y="208" font-size="11.5" fill="#2B3A4A">　→ flush SQLite → 退出（目标 &lt; 2 秒）</text>
+  <text x="352" y="236" font-size="11.5" font-weight="bold" fill="#1F2933">父子关系</text>
+
+  <rect x="352" y="248" width="96" height="30" rx="6" fill="#F4F5F7" stroke="#8A94A6" stroke-width="1.3"/>
+  <text x="400" y="267" font-size="11" fill="#1F2933" text-anchor="middle">systemd</text>
+  <path d="M400,278 L400,298" fill="none" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <rect x="352" y="300" width="256" height="34" rx="6" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="480" y="321" font-size="11.5" font-weight="bold" fill="#1F2933" text-anchor="middle">resguard daemon（父进程）</text>
+  <path d="M480,334 L480,346 L430,346 L430,356 M480,346 L530,346 L530,356" fill="none" stroke="#555F6E" stroke-width="1.4"/>
+  <rect x="352" y="358" width="120" height="52" rx="6" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.4"/>
+  <text x="412" y="378" font-size="10.5" fill="#1F2933" text-anchor="middle">worker --role cpu</text>
+  <text x="412" y="396" font-size="10.5" fill="#1F2933" text-anchor="middle">× 0..max_workers</text>
+  <rect x="488" y="358" width="120" height="52" rx="6" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.4"/>
+  <text x="548" y="378" font-size="10.5" fill="#1F2933" text-anchor="middle">worker --role mem</text>
+  <text x="548" y="396" font-size="10.5" fill="#1F2933" text-anchor="middle">× 0 或 1</text>
+
+  <text x="352" y="430" font-size="10.5" fill="#445060">孤儿保护：worker 启动即调用</text>
+  <text x="352" y="448" font-size="10.5" fill="#445060">prctl(PR_SET_PDEATHSIG, SIGKILL)</text>
+  <text x="352" y="466" font-size="10.5" fill="#445060">10 秒收不到心跳自退；macOS 用 kqueue</text>
+
+  <!-- 异常与降级 -->
+  <rect x="648" y="108" width="288" height="242" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="664" y="134" font-size="11.5" fill="#2B3A4A">采集失败 → 跳过该 tick</text>
+  <text x="664" y="154" font-size="11.5" fill="#2B3A4A">　连续 10 次 → 暂停增减，记 error</text>
+  <text x="664" y="174" font-size="11.5" fill="#2B3A4A">SQLite 写失败 → 内存环形缓冲（1h）</text>
+  <text x="664" y="194" font-size="11.5" fill="#2B3A4A">　每 60s 重试落盘，面板标「存储降级」</text>
+  <text x="664" y="214" font-size="11.5" fill="#2B3A4A">SQLite 损坏 → 改名 .corrupt-&lt;ts&gt;</text>
+  <text x="664" y="234" font-size="11.5" fill="#2B3A4A">　新建空库，记 error</text>
+  <text x="664" y="254" font-size="11.5" fill="#2B3A4A">worker 异常退出 → 下一 tick 补回</text>
+  <text x="664" y="274" font-size="11.5" fill="#2B3A4A">　同分钟 &gt; 3 次 → 降速并记 error</text>
+  <text x="664" y="294" font-size="11.5" fill="#2B3A4A">配置非法 → 拒绝加载，保留旧配置</text>
+  <text x="664" y="314" font-size="11.5" fill="#2B3A4A">MemAvailable &lt; 12% → holder 全释放</text>
+  <text x="664" y="334" font-size="11.5" fill="#2B3A4A">　回升到 15% 后减半重填</text>
+
+  <line x1="312" y1="168" x2="334" y2="168" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="624" y1="168" x2="646" y2="168" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+
+  <!-- 未决问题 -->
+  <line x1="168" y1="248" x2="168" y2="234" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
+  <rect x="24" y="248" width="288" height="118" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="40" y="272" font-size="13" font-weight="bold" fill="#92400E">M3 · 待确认（未批准）</text>
+  <text x="40" y="294" font-size="11.5" fill="#78350F">现状：没有单实例保护</text>
+  <text x="40" y="312" font-size="11.5" fill="#78350F">系统实例与用户实例可能同时运行</text>
+  <text x="40" y="334" font-size="10.5" fill="#92400E">项目 Agent 推荐：运行时目录加 flock 锁</text>
+  <text x="40" y="350" font-size="10.5" fill="#92400E">先加锁，再处理 socket 文件</text>
+
+  <rect x="24" y="382" width="288" height="110" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="40" y="406" font-size="13" font-weight="bold" fill="#92400E">L5 · 待确认（Low，未批准）</text>
+  <text x="40" y="428" font-size="11.5" fill="#78350F">--daemon 标志与 daemon 子命令命名含糊</text>
+  <text x="40" y="452" font-size="10.5" fill="#92400E">项目 Agent 推荐：去掉 --daemon 标志</text>
+  <text x="40" y="468" font-size="10.5" fill="#92400E">只保留 resguard daemon 子命令</text>
+
+  <line x1="792" y1="366" x2="792" y2="352" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
+  <rect x="648" y="366" width="288" height="126" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="664" y="390" font-size="13" font-weight="bold" fill="#92400E">M1 · 待确认（未批准）</text>
+  <text x="664" y="412" font-size="11.5" fill="#78350F">holder 被 OOM 杀后走通用的</text>
+  <text x="664" y="430" font-size="11.5" fill="#78350F">「下一 tick 补回」，可能绕过底线迟滞</text>
+  <text x="664" y="452" font-size="10.5" fill="#92400E">项目 Agent 推荐：重建走统一重填门槛</text>
+  <text x="664" y="468" font-size="10.5" fill="#92400E">（底线以上 3% 才重填），并加指数退避</text>
+
+  <rect x="24" y="510" width="912" height="112" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="40" y="534" font-size="13" font-weight="bold" fill="#92400E">M4 / M5 / S1 · 待确认（未批准）</text>
+  <text x="40" y="558" font-size="11.5" fill="#78350F">M4：holder 的匿名页可能被 swap，账面 held 与实际驻留脱钩　→　项目 Agent 推荐：以实际驻留量为准</text>
+  <text x="40" y="580" font-size="11.5" fill="#78350F">M5：小内存机器上 64 MB 块可能大于内存死区，引起量化振荡　→　项目 Agent 推荐：块取总内存的 1%（限 1–64 MB）</text>
+  <text x="40" y="602" font-size="11.5" fill="#78350F">S1：README 配置示例里的 deadband_percent 在内存控制律中没有对应逻辑（补充观察，非原审查编号）　→　项目 Agent 推荐：写入控制律</text>
+
+  <text x="24" y="654" font-size="11" fill="#6B7280">依据：docs/architecture.md §5、§7 与设计规格 §6、§7（设计基线 763b5f2）。内存控制律见图 3。</text>
+</svg>

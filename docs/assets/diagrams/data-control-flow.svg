@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="824" viewBox="0 0 960 824" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#555F6E"/></marker>
+    <marker id="arO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#D97706"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="824" fill="#FFFFFF"/>
+  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 数据流与控制流（每 tick = 1 秒）</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 · 蓝色和绿色实线框是设计文档已写明的内容 · 橙色虚线是独立审查的未决问题，只是待确认选项</text>
+
+  <!-- 采集 -->
+  <rect x="24" y="96" width="220" height="132" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="40" y="122" font-size="13" font-weight="bold" fill="#1F2933">collector（采集）</text>
+  <text x="40" y="144" font-size="11.5" fill="#2B3A4A">/proc/stat 两点差分算百分比</text>
+  <text x="40" y="161" font-size="11.5" fill="#2B3A4A">/proc/meminfo、loadavg</text>
+  <text x="40" y="178" font-size="11.5" fill="#2B3A4A">自有 worker：/proc/&lt;pid&gt;/stat</text>
+  <text x="40" y="195" font-size="11.5" fill="#2B3A4A">每秒产出一条 Snapshot</text>
+  <text x="40" y="212" font-size="10.5" fill="#6B7280">macOS：sysctl、proc_pid_rusage</text>
+
+  <!-- 决策 -->
+  <rect x="306" y="96" width="270" height="164" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="322" y="122" font-size="13" font-weight="bold" fill="#1F2933">controller（纯函数，无 IO）</text>
+  <text x="322" y="144" font-size="11.5" fill="#2B3A4A">按死区分区：below / inside / above</text>
+  <text x="322" y="161" font-size="11.5" fill="#2B3A4A">above 连续 2 tick 才动作</text>
+  <text x="322" y="178" font-size="11.5" fill="#2B3A4A">CPU：按误差 / worker_gain 步进</text>
+  <text x="322" y="195" font-size="11" fill="#2B3A4A">worker_gain = EMA(load_worker / N)</text>
+  <text x="322" y="212" font-size="11.5" fill="#2B3A4A">内存：held += clamp(gap,</text>
+  <text x="322" y="229" font-size="11.5" fill="#2B3A4A">　　−128 MB, +64 MB)</text>
+  <text x="322" y="246" font-size="11.5" fill="#2B3A4A">安全底线（12%）优先于目标</text>
+
+  <!-- 执行 -->
+  <rect x="696" y="96" width="240" height="132" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
+  <text x="712" y="122" font-size="13" font-weight="bold" fill="#1F2933">load（执行）</text>
+  <text x="712" y="144" font-size="11.5" fill="#2B3A4A">spawn / kill CPU worker</text>
+  <text x="712" y="161" font-size="11.5" fill="#2B3A4A">holder 增减持有量</text>
+  <text x="712" y="178" font-size="11.5" fill="#2B3A4A">nice 10；可选 cgroup 上限</text>
+  <text x="712" y="195" font-size="11.5" fill="#2B3A4A">孤儿保护、心跳</text>
+  <text x="712" y="212" font-size="10.5" fill="#6B7280">系统相关代码仅存在于本模块</text>
+
+  <line x1="244" y1="150" x2="304" y2="150" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="274" y="139" font-size="10.5" fill="#445060" text-anchor="middle">Snapshot</text>
+  <line x1="576" y1="150" x2="694" y2="150" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="635" y="139" font-size="10.5" fill="#445060" text-anchor="middle">ControlDecision</text>
+  <line x1="696" y1="196" x2="578" y2="196" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <text x="610" y="212" font-size="10.5" fill="#445060" text-anchor="middle">WorkerState</text>
+
+  <!-- 自有子进程 -->
+  <rect x="696" y="300" width="240" height="104" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
+  <text x="712" y="324" font-size="13" font-weight="bold" fill="#1F2933">自有子进程（边界内）</text>
+  <text x="712" y="346" font-size="11.5" fill="#2B3A4A">CPU worker × 0..max_workers</text>
+  <text x="712" y="364" font-size="11.5" fill="#2B3A4A">holder × 0..1（64 MB 块）</text>
+  <text x="712" y="386" font-size="10.5" fill="#6B7280">不触碰任何外部进程</text>
+  <line x1="816" y1="228" x2="816" y2="298" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="824" y="268" font-size="10.5" fill="#445060">执行决策</text>
+
+  <path d="M696,360 L80,360 L80,232" fill="none" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <text x="415" y="352" font-size="10.5" fill="#445060" text-anchor="middle">load_worker：自有 CPU worker 的整机占比，用于估计 worker_gain</text>
+
+  <!-- 存储 -->
+  <path d="M200,228 L200,540 L304,540" fill="none" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="208" y="400" font-size="10.5" fill="#445060">sample 写入（每 5 秒批量事务）</text>
+
+  <rect x="306" y="470" width="270" height="150" rx="8" fill="#FDF3E3" stroke="#C77E1E" stroke-width="1.5"/>
+  <text x="322" y="494" font-size="13" font-weight="bold" fill="#1F2933">store（SQLite WAL）</text>
+  <text x="322" y="516" font-size="11.5" fill="#2B3A4A">每 5 秒批量事务写 samples</text>
+  <text x="322" y="533" font-size="11.5" fill="#2B3A4A">每 60 秒聚合 1 分钟到 samples_1m</text>
+  <text x="322" y="550" font-size="11.5" fill="#2B3A4A">原始保留 15 分钟，聚合默认 7 天</text>
+  <text x="322" y="567" font-size="11.5" fill="#2B3A4A">events：启停、增减、错误、配置变更</text>
+  <text x="322" y="584" font-size="10.5" fill="#6B7280">查询：区间不超过 10 分钟读原始表，否则读聚合</text>
+  <text x="322" y="602" font-size="10.5" fill="#6B7280">写失败 → 退化为内存环形缓冲</text>
+
+  <!-- API -->
+  <rect x="696" y="470" width="240" height="150" rx="8" fill="#F3EFFA" stroke="#6D5BA6" stroke-width="1.5"/>
+  <text x="712" y="494" font-size="13" font-weight="bold" fill="#1F2933">api（axum）</text>
+  <text x="712" y="516" font-size="11.5" fill="#2B3A4A">Unix socket 常驻</text>
+  <text x="712" y="533" font-size="11.5" fill="#2B3A4A">HTTP 可开关，仅 127.0.0.1</text>
+  <text x="712" y="550" font-size="11.5" fill="#2B3A4A">GET status / history / events</text>
+  <text x="712" y="567" font-size="11.5" fill="#2B3A4A">PUT control：启停、改目标</text>
+  <text x="712" y="584" font-size="11.5" fill="#2B3A4A">PUT http　POST cleanup</text>
+  <text x="712" y="602" font-size="10.5" fill="#6B7280">GET / 内嵌网页</text>
+
+  <line x1="578" y1="545" x2="694" y2="545" stroke="#555F6E" stroke-width="1.4" marker-start="url(#ar)" marker-end="url(#ar)"/>
+  <text x="612" y="561" font-size="10.5" fill="#445060" text-anchor="middle">查询/结果</text>
+
+  <path d="M696,580 L640,580 L640,236 L578,236" fill="none" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <text x="627" y="455" font-size="10.5" fill="#445060" text-anchor="middle" transform="rotate(-90 627 455)">PUT /api/control：改目标</text>
+
+  <!-- 面板 -->
+  <rect x="696" y="650" width="240" height="84" rx="8" fill="#F3EFFA" stroke="#6D5BA6" stroke-width="1.5"/>
+  <text x="712" y="674" font-size="13" font-weight="bold" fill="#1F2933">TUI / 浏览器面板</text>
+  <text x="712" y="696" font-size="11.5" fill="#2B3A4A">纯客户端，只读展示 + 快捷键</text>
+  <text x="712" y="716" font-size="10.5" fill="#6B7280">经 api 取数，不持有业务逻辑</text>
+  <line x1="816" y1="620" x2="816" y2="648" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="824" y="640" font-size="10.5" fill="#445060">JSON</text>
+
+  <!-- 未决问题：H1 -->
+  <path d="M576,700 L660,700 L660,212 L694,212" fill="none" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
+  <rect x="306" y="650" width="270" height="136" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="322" y="674" font-size="13" font-weight="bold" fill="#92400E">H1 · 待确认（未批准）</text>
+  <text x="322" y="696" font-size="11.5" fill="#78350F">基线：CPU worker 按整数个增减</text>
+  <text x="322" y="714" font-size="11.5" fill="#78350F">选项 A：预算制占空比</text>
+  <text x="322" y="732" font-size="11.5" fill="#78350F">选项 B：cgroup cpu.max 细粒度限额</text>
+  <text x="322" y="750" font-size="11.5" fill="#78350F">选项 C：接受振荡并限定最少核数</text>
+  <text x="322" y="770" font-size="10.5" fill="#92400E">项目 Agent 推荐 A，未经用户批准</text>
+
+  <!-- 未决问题：H2 -->
+  <path d="M149,650 L149,232" fill="none" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
+  <rect x="24" y="650" width="250" height="136" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="40" y="674" font-size="13" font-weight="bold" fill="#92400E">H2 · 待确认（未批准）</text>
+  <text x="40" y="696" font-size="11.5" fill="#78350F">holder 的 CPU 未计入自身负载</text>
+  <text x="40" y="714" font-size="11.5" fill="#78350F">每秒 touch 全部内存，开销未计入</text>
+  <text x="40" y="732" font-size="11.5" fill="#78350F">面板可能把 holder 显示成外部负载</text>
+  <text x="40" y="752" font-size="10.5" fill="#92400E">项目 Agent 推荐：新增 load_holder，</text>
+  <text x="40" y="770" font-size="10.5" fill="#92400E">只补缺页、不整块 touch（未经用户批准）</text>
+
+  <text x="24" y="810" font-size="11" fill="#6B7280">依据：docs/architecture.md §3、§4、§6（设计基线 763b5f2）。实线为基线内容；橙色虚线连接的说明不是已批准设计。</text>
+</svg>

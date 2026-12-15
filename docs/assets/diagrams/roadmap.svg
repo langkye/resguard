@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#98A2B3"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="640" fill="#FFFFFF"/>
+  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 技术路线：从设计审阅到发布</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">流程状态图，不描述技术方案 · 2026-12-15 · 当前处于阶段 1，阶段 2 及以后均未开始</text>
+
+  <rect x="24" y="84" width="88" height="24" rx="4" fill="#D97706"/>
+  <text x="68" y="96" font-size="11.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">当前位置</text>
+
+  <!-- 第一行 -->
+  <rect x="24" y="120" width="216" height="112" rx="8" fill="#E8F1FB" stroke="#2C6EBB" stroke-width="2.2"/>
+  <circle cx="42" cy="142" r="9" fill="#2C6EBB"/>
+  <text x="42" y="142" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">1</text>
+  <text x="58" y="147" font-size="13" font-weight="bold" fill="#1F2933">设计审阅</text>
+  <text x="40" y="170" font-size="11" fill="#2B3A4A">独立审查已完成</text>
+  <text x="40" y="189" font-size="11" fill="#2B3A4A">问题清单已交付</text>
+  <text x="40" y="214" font-size="10.5" font-weight="bold" fill="#1D4E89">当前阶段，未进入实现</text>
+
+  <rect x="256" y="120" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="274" cy="142" r="9" fill="#98A2B3"/>
+  <text x="274" y="142" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">2</text>
+  <text x="290" y="147" font-size="13" font-weight="bold" fill="#1F2933">用户定案</text>
+  <text x="272" y="170" font-size="11" fill="#2B3A4A">对审查问题逐项</text>
+  <text x="272" y="189" font-size="11" fill="#2B3A4A">作出书面选择</text>
+  <text x="272" y="214" font-size="10.5" fill="#6B7280">未开始</text>
+
+  <rect x="488" y="120" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="506" cy="142" r="9" fill="#98A2B3"/>
+  <text x="506" y="142" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">3</text>
+  <text x="522" y="147" font-size="13" font-weight="bold" fill="#1F2933">文档修订</text>
+  <text x="504" y="170" font-size="11" fill="#2B3A4A">按定案小幅修订设计文档</text>
+  <text x="504" y="189" font-size="11" fill="#2B3A4A">用户审阅修订 diff</text>
+  <text x="504" y="214" font-size="10.5" fill="#6B7280">未开始</text>
+
+  <rect x="720" y="120" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="738" cy="142" r="9" fill="#98A2B3"/>
+  <text x="738" y="142" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">4</text>
+  <text x="754" y="147" font-size="13" font-weight="bold" fill="#1F2933">基线批准</text>
+  <text x="736" y="170" font-size="11" fill="#2B3A4A">用户批准修订后的设计基线</text>
+  <text x="736" y="189" font-size="11" fill="#2B3A4A">规格状态与实际批准一致</text>
+  <text x="736" y="214" font-size="10.5" fill="#6B7280">未开始</text>
+
+  <line x1="240" y1="176" x2="254" y2="176" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+  <line x1="472" y1="176" x2="486" y2="176" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+  <line x1="704" y1="176" x2="718" y2="176" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+
+  <!-- 第一行的条件说明 -->
+  <rect x="24" y="240" width="216" height="94" rx="6" fill="#F3F7FC" stroke="#9DBBE0" stroke-width="1.2"/>
+  <text x="38" y="262" font-size="10" font-weight="bold" fill="#1D4E89">当前状态</text>
+  <text x="38" y="280" font-size="10.5" fill="#2B3A4A">独立审查完成于 2026-12-14</text>
+  <text x="38" y="298" font-size="10.5" fill="#2B3A4A">H1、H2 等问题未定案</text>
+  <text x="38" y="316" font-size="10.5" fill="#2B3A4A">未进入 writing-plans 和实现</text>
+
+  <rect x="256" y="240" width="216" height="58" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="270" y="262" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="270" y="280" font-size="10.5" fill="#445060">用户审阅独立审查的结论</text>
+
+  <rect x="488" y="240" width="216" height="76" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="502" y="262" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="502" y="280" font-size="10.5" fill="#445060">H1、H2 已有确定的处置方向</text>
+  <text x="502" y="298" font-size="10.5" fill="#445060">用户授权修订设计文档</text>
+
+  <rect x="720" y="240" width="216" height="76" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="734" y="262" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="734" y="280" font-size="10.5" fill="#445060">修订后的文档形成一致基线</text>
+  <text x="734" y="298" font-size="10.5" fill="#445060">用户审阅修订 diff</text>
+
+  <path d="M828,316 L828,374" fill="none" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+
+  <!-- 第二行（从右向左） -->
+  <rect x="720" y="376" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="738" cy="398" r="9" fill="#98A2B3"/>
+  <text x="738" y="398" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">5</text>
+  <text x="754" y="403" font-size="13" font-weight="bold" fill="#1F2933">writing-plans</text>
+  <text x="736" y="426" font-size="11" fill="#2B3A4A">产出实现计划</text>
+  <text x="736" y="445" font-size="11" fill="#2B3A4A">交用户审批</text>
+  <text x="736" y="470" font-size="10.5" fill="#6B7280">未开始，未获授权</text>
+
+  <rect x="488" y="376" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="506" cy="398" r="9" fill="#98A2B3"/>
+  <text x="506" y="398" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">6</text>
+  <text x="522" y="403" font-size="13" font-weight="bold" fill="#1F2933">TDD 实现</text>
+  <text x="504" y="426" font-size="11" fill="#2B3A4A">先写测试，再写实现</text>
+  <text x="504" y="445" font-size="11" fill="#2B3A4A">按计划逐任务推进</text>
+  <text x="504" y="470" font-size="10.5" fill="#6B7280">未开始</text>
+
+  <rect x="256" y="376" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="274" cy="398" r="9" fill="#98A2B3"/>
+  <text x="274" y="398" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">7</text>
+  <text x="290" y="403" font-size="13" font-weight="bold" fill="#1F2933">验证</text>
+  <text x="272" y="426" font-size="11" fill="#2B3A4A">单元、集成、Linux e2e</text>
+  <text x="272" y="445" font-size="11" fill="#2B3A4A">覆盖率不低于约定值</text>
+  <text x="272" y="470" font-size="10.5" fill="#6B7280">未开始</text>
+
+  <rect x="24" y="376" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
+  <circle cx="42" cy="398" r="9" fill="#98A2B3"/>
+  <text x="42" y="398" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">8</text>
+  <text x="58" y="403" font-size="13" font-weight="bold" fill="#1F2933">发布</text>
+  <text x="40" y="426" font-size="11" fill="#2B3A4A">全静态 musl 二进制</text>
+  <text x="40" y="445" font-size="11" fill="#2B3A4A">附 systemd unit</text>
+  <text x="40" y="470" font-size="10.5" fill="#6B7280">未开始</text>
+
+  <line x1="720" y1="432" x2="708" y2="432" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+  <line x1="488" y1="432" x2="476" y2="432" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+  <line x1="256" y1="432" x2="244" y2="432" stroke="#98A2B3" stroke-width="1.6" marker-end="url(#arg)"/>
+
+  <!-- 第二行的条件说明 -->
+  <rect x="720" y="496" width="216" height="94" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="734" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="734" y="536" font-size="10.5" fill="#445060">用户明确授权进入</text>
+  <text x="734" y="554" font-size="10.5" fill="#445060">H1、H2 已定案且基线一致</text>
+  <text x="734" y="572" font-size="10.5" fill="#445060">无未处理 Critical（当前为无）</text>
+
+  <rect x="488" y="496" width="216" height="76" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="502" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="502" y="536" font-size="10.5" fill="#445060">实现计划获批</text>
+  <text x="502" y="554" font-size="10.5" fill="#445060">Rust / zig 安装获授权</text>
+
+  <rect x="256" y="496" width="216" height="76" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="270" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="270" y="536" font-size="10.5" fill="#445060">单元与集成测试通过</text>
+  <text x="270" y="554" font-size="10.5" fill="#445060">Linux 容器 e2e 达标</text>
+
+  <rect x="24" y="496" width="216" height="58" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
+  <text x="38" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="38" y="536" font-size="10.5" fill="#445060">用户验收通过</text>
+
+  <text x="24" y="624" font-size="11" fill="#6B7280">每进入下一阶段都需要用户明确授权。未决的技术分叉（H1、H2 等）见图 3，问题清单见 docs/reviews/。</text>
+</svg>

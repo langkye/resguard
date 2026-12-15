@@ -1,6 +1,6 @@
 # ResGuard 架构说明
 
-本文描述 ResGuard 的模块划分、数据流、控制回路和关键设计决策。完整需求与决策背景见 [设计规格](superpowers/specs/2026-12-14-resguard-design.md)。
+本文描述 ResGuard 的模块划分、数据流、控制回路和关键设计决策。完整需求与决策背景见 [设计规格](superpowers/specs/2026-12-14-resguard-design.md)。架构图见 [文档导航](README.md) 与本文 [§10 架构图](#10-架构图)。
 
 ## 1. 总体架构
 
@@ -227,3 +227,25 @@ resguard/
 - 目标产物：`x86_64-unknown-linux-musl` 与 `aarch64-unknown-linux-musl`，全静态，无运行时依赖。
 - SQLite 使用 `rusqlite` bundled 特性，静态编入，目标机器不需要 libsqlite3。
 - CI 矩阵覆盖两个 Linux 目标，产物附带 `resguard.service` 一起发布。
+
+## 10. 架构图
+
+以下四张图为本仓库自包含 SVG（2026-12-15 绘制，设计基线 `763b5f2`），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线标注的是独立审查提出的未决问题（H1、H2、M1、M3、M4、M5、S1、L5），**仅为待确认选项，不是已批准设计**。
+
+### 图1 系统上下文与安全边界（对应 §1）
+
+![图1 系统上下文与安全边界](assets/diagrams/system-context.svg)
+
+### 图2 模块关系（对应 §2）
+
+![图2 模块关系](assets/diagrams/modules.svg)
+
+### 图3 数据流与控制流（对应 §3、§4）
+
+![图3 数据流与控制流](assets/diagrams/data-control-flow.svg)
+
+### 图4 进程生命周期与降级（对应 §5、§7）
+
+![图4 进程生命周期与降级](assets/diagrams/lifecycle.svg)
+
+技术路线图（图5）见 [roadmap.md](roadmap.md)。
