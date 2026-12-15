@@ -27,7 +27,7 @@
   <rect x="580" y="112" width="338" height="92" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
   <text x="596" y="138" font-size="13" font-weight="bold" fill="#1F2933">CPU worker × N（0..max_workers）</text>
   <text x="596" y="160" font-size="12" fill="#2B3A4A">预算制占空比 worker，满负荷增益约 100/ncpu</text>
-  <text x="596" y="180" font-size="12" fill="#2B3A4A">默认 nice 10；可选 cgroup v2 cpu.max 上限</text>
+  <text x="596" y="180" font-size="12" fill="#2B3A4A">默认 nice 10；cgroup v2 上限推迟到 Phase 2</text>
 
   <rect x="580" y="220" width="338" height="116" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
   <text x="596" y="246" font-size="13" font-weight="bold" fill="#1F2933">内存 holder × 0..1</text>

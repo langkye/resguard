@@ -32,7 +32,7 @@
   <text x="712" y="122" font-size="13" font-weight="bold" fill="#1F2933">load（执行）</text>
   <text x="712" y="144" font-size="11.5" fill="#2B3A4A">CPU worker 按占空比预算运行</text>
   <text x="712" y="161" font-size="11.5" fill="#2B3A4A">holder 增减持有量</text>
-  <text x="712" y="178" font-size="11.5" fill="#2B3A4A">nice 10；可选 cgroup 上限</text>
+  <text x="712" y="178" font-size="11.5" fill="#2B3A4A">nice 10；cgroup 上限推迟到 Phase 2</text>
   <text x="712" y="195" font-size="11.5" fill="#2B3A4A">孤儿保护、心跳</text>
   <text x="712" y="212" font-size="10.5" fill="#6B7280">系统相关代码仅存在于本模块</text>
 
@@ -99,7 +99,7 @@
   <text x="322" y="696" font-size="11.5" fill="#78350F">问题：worker 按整数个增减，低核数振荡</text>
   <text x="322" y="714" font-size="11.5" fill="#78350F">定案：方案 A 预算制占空比；按线程</text>
   <text x="322" y="732" font-size="11.5" fill="#78350F">CPU 时间计预算，未用结转。B、C 未采纳</text>
-  <text x="322" y="750" font-size="11.5" fill="#78350F">1b（cgroup 推迟到 Phase 2）未表态</text>
+  <text x="322" y="750" font-size="11.5" fill="#78350F">1b（cgroup 推迟到 Phase 2）已定案</text>
   <text x="322" y="770" font-size="10.5" fill="#92400E">落实：architecture §4.2、§4.3 · spec §4.1</text>
 
   <!-- 处置标注：H2 -->
@@ -112,5 +112,5 @@
   <text x="40" y="752" font-size="10.5" fill="#92400E">holder 读自身 RSS，缺页才补</text>
   <text x="40" y="770" font-size="10.5" fill="#92400E">落实：architecture §3、§4；spec §4.2</text>
 
-  <text x="24" y="810" font-size="11" fill="#6B7280">依据：docs/architecture.md §3、§4、§6（设计基线 763b5f2，2026-12-15 定案修订）。实线为设计内容；橙色虚线框为审查问题的处置标注，修订后的基线待用户批准。</text>
+  <text x="24" y="810" font-size="11" fill="#6B7280">依据：docs/architecture.md §3、§4、§6（设计基线 763b5f2，2026-12-15 定案修订）。实线为设计内容；橙色虚线框为审查问题的处置标注，基线已获用户批准。</text>
 </svg>
