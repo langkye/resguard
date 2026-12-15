@@ -1,0 +1,302 @@
+# ResGuard Phase 1 实现计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 从零实现 ResGuard Phase 1——一个 Rust 守护进程，把机器的 CPU 与内存利用率维持在设定水平线上，带终端面板、内嵌网页、SQLite 历史与 systemd 单元，产出两个 musl 目标的全静态二进制。
+
+**Architecture:** 三个 crate 的 workspace。`resguard-core` 是纯逻辑：采集器、控制回路（`controller` 是按值进、按值出的纯函数，可以仿真）、配置、存储。`resguard-api` 是传输：HTTP/1.1 编解码、六个 JSON 端点的路由、Unix socket 与可开关的 HTTP 监听、内嵌网页。`resguard` 是二进制：守护进程装配、命令行、终端面板。面板都是纯客户端，经 Unix socket 或 HTTP 与守护进程对话，守护进程不知道有没有人在看。
+
+**Tech Stack:** Rust stable（edition 2021）、tokio（`current_thread`）、axum 0.8（只开 `http1` / `tokio` / `json`）、rusqlite（bundled）、notify 7、clap 4、ratatui 0.29、crossterm 0.28、rust-embed 8、`mime_guess` 2；网页是原生 ES modules 加 vendored 的 uPlot 1.6.32；构建与发布靠 cargo-zigbuild 与 zig。
+
+---
+
+## 1. 怎么用这份计划
+
+设计依据是 `main` @ `48bdc5f` 上的[设计规格](../specs/2026-12-14-resguard-design.md)、[架构说明](../../architecture.md)与 [README](../../../README.md)——已批准基线。仓库里没有实现代码，计划从零开始。
+
+计划拆成五个子计划、49 个任务，**按编号顺序做**：后面的任务把前面的任务定下的类型与函数名当接口用，不要改名，也不要跳着做。每个任务五步（写失败测试 → 确认失败 → 最小实现 → 确认通过 → 提交），每个子计划开头有它的执行约定与完成标准。
+
+| 子计划 | 任务 | 产出 |
+|---|---|---|
+| [1 · 核心逻辑](2026-12-15-resguard-implementation-1-core.md) | 1–12 | 工具链准备、工作区骨架、`Snapshot`、`/proc` 解析、两点差分、Linux 与 macOS 采集器、CPU 控制律、增益在线估计、内存状态机、块尺寸与风暴暂停、`Controller` 仿真、配置校验与重载去重 |
+| [2 · 负载与存储](2026-12-15-resguard-implementation-2-load-store.md) | 13–21 | 占空比预算、CPU worker、持有区、holder、孤儿保护、`LoadManager`、存储打开与损坏恢复、降采样与清理、批量提交与写失败降级 |
+| [3 · 守护进程与 API](2026-12-15-resguard-implementation-3-daemon-api.md) | 22–34 | API 协议类型、配置文件监听、运行时覆盖、崩溃风暴、运行时目录与单实例锁、`resguard worker`、HTTP/1.1 与客户端、路由、`DaemonCore`、控制命令、监听、`resguard daemon`、热重载 |
+| [4 · 客户端](2026-12-15-resguard-implementation-4-clients.md) | 35–43 | 命令行（`status`、`http`、`cleanup`）、TUI 四层、网页数据逻辑与 CSV、趋势图与 uPlot、接口封装与面板文字、页面、内嵌网页与 `GET /` |
+| [5 · 交付](2026-12-15-resguard-implementation-5-delivery.md) | 44–49 | systemd 服务单元、Linux 容器 e2e、静态构建脚本、CI 工作流、覆盖率门槛、文档同步 |
+
+本文是总览，只在需要时查：审查事项落在了哪（§3）、哪些提议还等着批（§4）、计划自己定了哪些基线没写的数（§5、§6）。任务正文里的「见总览 D-8」「总览 C-1」指的都是 §6。
+
+**这份计划验证到了什么程度。**
+
+- **Rust 代码一行都没有编译过。** 写计划时机器上没有 Rust 工具链（装工具链要另行授权，见 §2）。计划里的 Rust 代码、报错原文、`passed` 的个数，都是照着文档推出来的预期，不是跑出来的结果。实现时以测试为准：测试红了先怀疑计划，再看代码。
+- **网页的 JavaScript 跑过。** 29 个测试是从计划文本里原样抽出来跑的，在 `UTC`、`Asia/Shanghai`、`America/New_York`、`Pacific/Kiritimati`、`Asia/Kolkata` 五个时区下全绿；页面在一个浏览器里对着假接口打开看过（亮色、暗色、窄窗口各一次）。
+- **两个 shell 脚本的试跑跑过**（构建脚本的 `--dry-run` 与它的测试、CI 清单检查）；CI 工作流只验过它能被 YAML 解析器读出来，没有在 GitHub 上跑过。
+- **用到的库的行为查过源码**（axum 0.8.1、rust-embed 8.14.0、mime_guess 2.0.5、uPlot 1.6.32 的发布包），出处写在对应的任务里。没查到的地方任务里注明了。
+
+没验证到的东西集中列在 §10.3。
+
+---
+
+## 2. 动手之前
+
+- **工具链要单独授权。** Rust、两个 musl target、zig、cargo-zigbuild 的安装是[子计划 1 的 Task 1](2026-12-15-resguard-implementation-1-core.md)，不含代码；用户同意之前不要装任何东西。cargo-llvm-cov（Task 48）同理。
+- **Node 只为跑测试。** 网页的 29 个测试用 Node 20 及以上自带的 `node --test`，要写全文件路径（不同版本对「给目录」的处理不一样）。它不是构建链，发布物里没有它。
+- **uPlot 不走 npm。** `web/vendor/` 下的三个文件从 uPlot 1.6.32 的发布包原样复制，SHA-256 写在子计划 4 Task 40 的测试里；手改了测试就红。发布包里的 `LICENSE` 一并带上。
+- **开发机是 macOS，部署目标是 Linux。** 采集器、worker、holder 都要在 Linux 上才算数：macOS 上 `cargo test --workspace` 全绿只说明纯逻辑没问题，负载与 e2e 要等 CI（子计划 5 Task 45、Task 47）。
+
+---
+
+## 3. 审查事项的落点
+
+设计审查（[审查摘要](../../reviews/2026-12-15-design-review.md)）把下面这些事项「并入实现计划」。逐项对照，没有遗漏：
+
+| 事项 | 审查指出的问题 | 计划怎么落 | 任务 |
+|---|---|---|---|
+| **M2** | events 表的保留策略没定 | 两道闸：超过 `retention_days` 的删掉；另有行数上限 `EVENTS_MAX_ROWS = 10_000`，每次维护压到上限内。查询端不带 `limit` 给最近 100 条，最多 1000 条（D-7、D-13） | 子计划 2 Task 19、Task 20；子计划 3 Task 29 |
+| **M4** | `held` 的账面量与实际驻留不一致（被换出时对不上） | 控制一律以 holder 上报的**实际驻留量**为准，命令量另记；面板上两者不一致时都写出来（D-3） | 子计划 1 Task 9；子计划 2 Task 16；子计划 3 Task 30、Task 31；子计划 4 Task 36、Task 41 |
+| **M5** | 固定 64 MB 的块在小内存机器上比死区还大 | 块尺寸随总内存走：1%，夹在 1–64 MiB；只影响之后拉起的 holder（D-2） | 子计划 1 Task 10（Step 1–5）；子计划 2 Task 15、Task 18；子计划 3 Task 30、Task 31 |
+| **S1** | `deadband_percent` 配置项存在，却没进内存控制律 | 内存死区 = `deadband_percent × 总内存`，以实测利用率判断是否动作（D-4） | 子计划 1 Task 9 |
+| **L1** | e2e 没固定容器核数 | 不固定核数，改成两条前提：worker 上限取可见核数、开跑前机器要够闲。验收数字不动（D-20） | 子计划 5 Task 45 |
+| **L2** | `/proc/stat` 的首采样点没有可差分的区间 | 首次成功读取只记基线、不产出数据，不决策；读取失败后丢掉基线，下一次成功重新预热（D-10） | 子计划 1 Task 5；子计划 3 Task 30 |
+| **L3** | SIGHUP 与文件监听会对同一份内容重复触发 | 去重按内容：原文没变不算一次重载；文件监听另有 500 毫秒的去抖（D-11） | 子计划 1 Task 12；子计划 3 Task 23、Task 31、Task 34 |
+| **L4** | `PUT /api/control` 的运行时修改要不要写回配置文件 | **提议 P-1**：只在内存里生效，不写文件，重启即消失（待批准） | 子计划 3 Task 24、Task 31 |
+| **L5** | `--daemon` 开关与 `daemon` 子命令重复 | 去掉开关，守护进程只有 `resguard daemon`（D-15）；基线里两处原文在实现时修订并留痕 | 子计划 3 Task 33；子计划 5 Task 44、Task 49 |
+| **L6** | systemd 单元的 `User`、`RuntimeDirectory`、加固选项都没写 | 以 root 运行的系统单元，不设 `RuntimeDirectory`，加固选项逐条挑过（D-19） | 子计划 5 Task 44 |
+| **L9** | 配置只有示例，没有取值范围与跨字段校验 | 每个字段一个范围，另有两条跨字段规则；配置文件与运行时修改共用同一套校验（D-6） | 子计划 1 Task 12；子计划 3 Task 24；子计划 4 Task 35 |
+| **M1 重填前退避** | 底线触发后立刻重填，会来回触底 | **提议 P-2**：回到恢复线之后先等一段再重填，5 秒起、每次触底翻倍、上限 2 分钟（待批准） | 子计划 1 Task 10（Step 6–10） |
+| **H1 第一点** | 预算周期取多少没定 | 100 毫秒；未用完的预算最多结转一个周期（D-1） | 子计划 2 Task 13 |
+| **H1 第二点** | `load_worker` 要与当时生效的 `D` 配对 | 先更新增益、再更新 `D`：更新之前状态里的 `D` 正是上一个区间生效的预算（D-5） | 子计划 1 Task 8 |
+
+---
+
+## 4. 待用户批准的提议
+
+两条提议在审查里是「给出提议并标注待用户批准」。它们**不是**已批准基线的一部分。批准之前，按各条写明的办法执行。
+
+### P-1 · 运行时修改不写回配置文件
+
+`PUT /api/control`（开关、目标）与 `PUT /api/http`（HTTP 开关、监听地址）改的是守护进程**内存里**的生效配置：不写配置文件，守护进程重启就回到文件里的值；字段传 `null` 清除覆盖。
+
+- **为什么这么提**：写回文件要处理权限（系统实例读的是 `/etc/resguard/` 下的文件）、并发写、注释与格式保留，还要和热重载互相触发。面板上的调整更像「现在先这样」，持久化是另一件事。
+- **批准之前怎么执行**：子计划 3 Task 24 先按 P-1 实现。它写在 `crates/resguard/src/daemon/settings.rs` 一个文件里，Task 31 的 `control` / `set_http` 调用它。
+- **若否决**：改动集中在这两处——覆盖层换成「写回文件再走一次重载」。网页与 TUI 不用动。
+
+### P-2 · 安全底线恢复后、重填之前指数退避
+
+内存维持触到安全底线时 holder 全部释放（定案 M1）。恢复线之上如果立刻按原速重填，很可能再触一次底，来回拉锯。提议：回到恢复线之后**先等一段**再重填——首次 5 秒，连续触底每次翻倍，上限 2 分钟；连续 60 拍正常后清零。
+
+- **为什么这么提**：底线优先于目标（规格 §7）。等一等让外部占用有机会回落，比立刻补回更稳；退避上限 2 分钟保证不会因为一次触底就长时间不工作。
+- **批准之前怎么执行**：子计划 1 Task 10 的 Step 6–10 标着「P-2」，**批准后再做**。Step 1–5（M5）与 Step 11–15（holder 崩溃风暴暂停）与它无关，照做。没做 P-2 时 Task 10 末尾的测试数是 `17 passed`，做过是 `21 passed`。
+- **若否决**：不做 Step 6–10，Task 9 的状态机保持原样。
+
+---
+
+## 5. 与已批准基线的差异
+
+计划尽量照基线写。下面几处是计划改了、补了，或者读法与字面不同——实现时都会落到代码或文档上，列在这里备查。
+
+| # | 基线怎么写 | 计划怎么做 | 依据 |
+|---|---|---|---|
+| 1 | 规格 §6、架构说明 §5：「另有 `--daemon` 兜底」 | 没有这个开关。`resguard daemon` 前台运行，常驻交给 systemd 或 `nohup` 一类工具。两处原文在 Task 49 修订，规格 §11 加一行决策记录 | 审查 L5 |
+| 2 | 规格 §6 只给了 `Type=simple`、`Restart=always`、`RestartSec=2` | 系统单元以 **root** 运行，不设 `User`、`RuntimeDirectory`；`HOME=/var/lib/resguard`、`StateDirectory=resguard`、`ReadWritePaths=/run` 与十一条加固选项。后果：别的用户连不上系统实例的 socket，命令行与 TUI 要 `sudo` | 审查 L6；见 D-19 |
+| 3 | 架构说明 §4.4：`held += clamp(gap, −128 MB, +64 MB)`，`gap = target − (mem_used − held)` | 按 `gap` 的字面执行，`held` 会每拍无界上涨。计划按「命令量向 `gap` 逼近，单拍不超过限幅」实现，`gap` 里的 `held` 取实际驻留量 | 见 C-1 |
+| 4 | 规格 §8：「e2e：Linux 容器跑 daemon，target = 30%，10 分钟内 cpu 落在 25–35 的占比 ≥ 90%」 | 数字一个不改。没写的部分由计划补：不固定容器核数，改用两条前提；窗口从第一个采样起算，调节时间算在内 | 审查 L1；见 D-20 |
+| 5 | 配置项只有示例值 | 每个字段补了取值范围与两条跨字段规则 | 审查 L9；见 D-6 |
+| 6 | 规格 §5.1：socket 在 `$XDG_RUNTIME_DIR/resguard.sock`，回退 `/run/resguard.sock` | 照做。补了 socket 权限 `0600`、退出时删文件，以及配置文件的查找顺序 | 见 D-16、D-17 |
+| 7 | 规格 §5.4：网页用 vendored 的 uPlot，无构建链 | 照做。补了内容安全策略、静态文件的路径校验与响应头 | 子计划 4 Task 43 |
+
+**基线上的一处观察（计划没有改，提请知悉）。** README 的配置示例里 `max_workers = 0` 表示 `min(核数, 4)`。4 个 worker 各跑满一个核，在 14 核及以上的机器上整机最多只有 4 ÷ 14 ≈ 28.6%，够不着默认的 30% 目标，控制环会一直报「饱和」。这是基线数值本身的性质，不是实现问题：面板上如实显示饱和状态，e2e 自己把上限写成可见核数（Task 45）。要不要在 README 的配置示例旁加一句提醒，或把默认上限改成跟核数走，留给用户定；本计划两样都没做。
+
+---
+
+## 6. 计划定下的取舍
+
+基线没有写到的地方，计划自己定了。分三类：**解读**（C，基线写了但有两种读法）、**定值与做法**（D，基线没写）、**常数**（都在代码里有名字）。
+
+### 6.1 解读
+
+- **C-1 · 内存算式的读法。** 架构说明 §4.4 的 `gap` 定义里含着 `held`，字面执行会每拍把 `held` 推高同一个量。计划读作「需要的驻留量与当前实际驻留之差」，命令量向它逼近，单拍最多 +64 MiB、−128 MiB，限幅作用在**命令量**上。子计划 1 Task 9。
+- **C-2 · 历史查询的默认窗口。** `GET /api/history` 不带 `from` / `to` 时取最近一小时（`HISTORY_WINDOW_MS = 3_600_000`）。子计划 3 Task 22、Task 30。
+
+### 6.2 定值与做法
+
+| 编号 | 定了什么 | 落点 |
+|---|---|---|
+| D-1 | 预算周期 100 毫秒（`BUDGET_PERIOD_US = 100_000`）；未用完的预算最多结转一个周期 | 子计划 2 Task 13 |
+| D-2 | holder 块尺寸 = 总内存 × 1%，夹在 1–64 MiB（M5） | 子计划 1 Task 10 |
+| D-3 | 账面以实际驻留为准：`held_bytes` 是 holder 上报的驻留量，命令量 `held_cmd` 另记（M4） | 子计划 1 Task 9 |
+| D-4 | `deadband_percent` 进内存控制律（S1） | 子计划 1 Task 9 |
+| D-5 | 每拍先更新增益、再更新 `D`，样本与产生它的预算配对（H1 第二点） | 子计划 1 Task 8 |
+| D-6 | 配置范围：`target_cpu` 1–99、`deadband` 0–20、`max_workers` ≤ 1024、`max_cpu_share` 0–100、`target_percent` 1–99、`deadband_percent` 0–20、`safety_floor_percent` 1–50、`retention_days` 1–3650。跨字段：`deadband` 必须小于 `min(target_cpu, 100 − target_cpu)`；`target_percent + safety_floor_percent + 8` 不得超过 100（L9） | 子计划 1 Task 12 |
+| D-7 | events 表行数上限 10 000，与保留期并用（M2） | 子计划 2 Task 19、Task 20 |
+| D-8 | `D` 低于 0.1 时不更新增益（负载太轻，测不准）；增益估计夹在 0.01–100 | 子计划 1 Task 8 |
+| D-9 | 采集连续失败 10 次暂停控制环，连续成功 3 次恢复 | 子计划 1 Task 11 |
+| D-10 | 首次成功采样只记基线；失败后丢基线、重新预热（L2） | 子计划 1 Task 5 |
+| D-11 | 重载按原文去重；文件监听去抖 500 毫秒（L3） | 子计划 1 Task 12；子计划 3 Task 23 |
+| D-12 | 子进程崩溃风暴：60 秒内退出 3 次就暂停拉起 60 秒；worker 与 holder 各算各的 | 子计划 3 Task 25 |
+| D-13 | `/api/events` 不带 `limit` 给 100 条，最多 1000 条 | 子计划 3 Task 29 |
+| D-14 | 打开库、装配守护进程**不失败**：库打不开就降级运行（采样只在内存里，事件只留环形缓冲），面板上看得出来 | 子计划 2 Task 19；子计划 3 Task 30 |
+| D-15 | 没有 `--daemon` 开关（L5） | 子计划 3 Task 33；子计划 5 Task 49 |
+| D-16 | 配置文件查找：`--config PATH` 最优先，其次 `$XDG_CONFIG_HOME/resguard/config.toml`、`~/.config/resguard/config.toml`、`/etc/resguard/config.toml`。排在前面的文件读不了或不合法，直接报错退出，不往下找 | 子计划 3 Task 33 |
+| D-17 | socket 文件权限 `0600`，退出时删掉 | 子计划 3 Task 32 |
+| D-18 | 守护进程用 tokio 的单线程运行时（`current_thread`）：每秒一拍的时序由一处驱动，阻塞的活儿挪出主循环 | 子计划 3 Task 33 |
+| D-19 | systemd：以 root 运行的系统单元；不设 `User`、`RuntimeDirectory`、`CapabilityBoundingSet`、`ProtectHome`、`PrivateUsers`、`ProtectProc`、`ProcSubset`（L6） | 子计划 5 Task 44 |
+| D-20 | e2e 的前提：worker 上限取可见核数；开跑前机器忙碌比例低于 20%（L1） | 子计划 5 Task 45 |
+| D-21 | 发布物三个：`resguard-linux-amd64`、`resguard-linux-arm64`、`resguard.service` | 子计划 5 Task 46 |
+| D-22 | worker 设不了 nice 10 或 `oom_score_adj` 就拒绝启动、不产生负载，退出码 2 | 子计划 2 Task 14；子计划 3 Task 27 |
+| D-23 | 同一条告警至少隔 60 秒才重复（`ERROR_REPEAT_MS`） | 子计划 3 Task 30 |
+
+D-19、D-20 落实的是审查点名「并入实现计划」的 L6 与 L1，基线里没有可对照的原文；实现前请先看一眼这两条合不合意。
+
+### 6.3 其余常数
+
+| 常数 | 值 | 在哪 |
+|---|---|---|
+| `TICK` | 1 秒（采样与控制周期） | 子计划 3 Task 33 |
+| `GAIN_HALF_LIFE_TICKS` | 10 拍 | 子计划 1 Task 8 |
+| `MIN_D_FOR_GAIN_UPDATE`、`GAIN_MIN`、`GAIN_MAX` | 0.1、0.01、100.0 | 子计划 1 Task 8 |
+| `MAX_CONSECUTIVE_FAILURES`、`RESUME_AFTER_OK_SAMPLES` | 10、3 | 子计划 1 Task 11 |
+| `STEP_UP_BYTES`、`STEP_DOWN_BYTES` | 64 MiB、128 MiB（命令量单拍限幅） | 子计划 1 Task 9 |
+| `FLOOR_RESUME_MARGIN_PERCENT` | 3.0（高出底线多少才恢复重填） | 子计划 1 Task 9 |
+| `MEMORY_HEADROOM_PERCENT` | 8.0（目标 + 底线 + 余量 ≤ 100） | 子计划 1 Task 12 |
+| `ABOVE_TICKS_TO_ACT` | 2（高于死区连续几拍才回收） | 子计划 1 Task 7 |
+| `BACKOFF_INITIAL_MS`、`BACKOFF_MAX_MS`、`BACKOFF_RESET_NORMAL_TICKS` | 5 秒、2 分钟、60 拍（P-2） | 子计划 1 Task 10 |
+| `STORM_EXITS`、`STORM_WINDOW_MS`、`STORM_HOLD_MS` | 3 次、60 秒、60 秒 | 子计划 3 Task 25 |
+| `WORKER_NICE`、`HEARTBEAT_TIMEOUT_US` | 10（worker 的 nice）、10 秒（收不到心跳自退） | 子计划 2 Task 14 |
+| `OOM_SCORE_ADJ` | 1000（holder 被换出或杀死时优先） | 子计划 2 Task 16 |
+| `RAW_RETENTION_MS`、`RAW_QUERY_MAX_MS` | 15 分钟（原始采样保留）、10 分钟（不超过它就读原始表） | 子计划 2 Task 20 |
+| `FLUSH_INTERVAL_MS`、`RETRY_INTERVAL_MS`、`MAINTENANCE_INTERVAL_MS` | 5 秒（多久写一次库）、60 秒（写失败后隔多久再试）、60 秒（降采样与清理的间隔） | 子计划 2 Task 21 |
+| `RING_CAPACITY` | 3600（降级时内存里留的采样数） | 子计划 2 Task 21 |
+| `WATCH_DEBOUNCE_MS` | 500 毫秒 | 子计划 3 Task 23 |
+| `EVENTS_DEFAULT`、`EVENTS_MAX` | 100、1000（`/api/events` 的默认条数与上限） | 子计划 3 Task 29 |
+| `HISTORY_WINDOW_MS` | 1 小时（`/api/history` 的默认窗口） | 子计划 3 Task 30 |
+| `EVENTS_MAX_ROWS` | 10 000（events 表行数上限） | 子计划 2 Task 19 |
+| `SOCKET_MODE` | `0o600` | 子计划 3 Task 32 |
+| `HTTP_RETRY` | 10 秒（HTTP 想开但绑不上端口时的重试间隔） | 子计划 3 Task 32 |
+| `ERROR_REPEAT_MS` | 60 秒 | 子计划 3 Task 30 |
+| `MAX_BODY_BYTES` | 64 MiB（请求体上限） | 子计划 3 Task 28 |
+| `POLL_INTERVAL` | 100 毫秒（文件监听的轮询间隔） | 子计划 3 Task 23 |
+| `EXIT_OK`、`EXIT_HOLD_FAILED`、`EXIT_SETUP_FAILED` | 0、1、2（负载子进程的退出码） | 子计划 3 Task 27 |
+| `NOTICE_MS` | 8 秒（提示行保留多久） | 子计划 4 Task 36、Task 42 |
+
+### 6.4 客户端上由计划定下的选择
+
+规格 §5.3、§5.4 只说了面板要有哪些东西，没说细节。下面这些是计划定的，都在子计划 4，没有编号：
+
+- **时间窗**：五个预设——5 分钟、15 分钟、1 小时、6 小时、24 小时，默认 15 分钟；也能自己填起止时间。
+- **CSV 导出**：时间是 UTC，数值保留原值，带 UTF-8 BOM，文件名 `resguard-<起>_<止>.csv`；区间里没有点时只导出表头。
+- **两张趋势图各看各的**：指针不联动，各有一个提示框。
+- **表格视图**：图下面可展开一张最多 50 行的表，新的在前；图本身一直在。
+- **横轴刻度**：相邻两个刻度至少隔 64 像素；刻度间隔大时带上日期，用的是本地时间。
+- **配色**：整机 CPU 与 ResGuard 自身两条线，亮暗两套；颜色只给线条，不给文字。
+- **内容安全策略**：网页只允许加载自己这份里的脚本与样式，不连别的源，不许被嵌进框架。
+- **断线提示**：接口取状态失败时提示行说明原因，恢复后自己消失（最多 8 秒）。
+- **测试夹具**：API 的应答类型与 `Snapshot` 派生 `Default`，测试里只写关心的字段。
+
+---
+
+## 7. 文件结构
+
+架构说明 §8 的布局，加上计划细化出来的文件：
+
+```
+resguard/
+├── Cargo.toml                        # workspace
+├── .gitignore                        # 含 dist/
+├── crates/
+│   ├── resguard-core/                # 纯逻辑：不碰网络与进程
+│   │   └── src/
+│   │       ├── model.rs              # Snapshot
+│   │       ├── proc/                 # /proc 读取与解析
+│   │       ├── collector/            # Linux 与 macOS 采集器
+│   │       ├── controller/           # cpu、memory、整合
+│   │       ├── config/               # 解析、校验、重载去重
+│   │       ├── load/                 # 预算、行通道等纯逻辑部分
+│   │       └── store/                # SQLite、降采样与清理
+│   ├── resguard-api/                 # 传输：协议、编解码、路由、监听、网页
+│   │   └── src/
+│   │       ├── proto.rs              # DTO、Backend trait、错误体
+│   │       ├── http1.rs              # HTTP/1.1 编解码
+│   │       ├── router.rs             # 六个 /api/* 端点
+│   │       ├── serve.rs              # Unix socket 与 HTTP 监听
+│   │       ├── web.rs                # 内嵌网页、GET / 与静态文件
+│   │       └── testsupport.rs        # 测试夹具：起一个路由、发一个请求
+│   └── resguard/                     # 二进制
+│       ├── src/
+│       │   ├── main.rs、cli.rs、fmt.rs
+│       │   ├── client.rs             # Unix socket 上的 API 客户端
+│       │   ├── commands/             # status、http、cleanup
+│       │   ├── daemon/               # 装配、每秒一拍、锁、监听、热重载
+│       │   └── tui/                  # model、view、console、事件循环
+│       └── tests/                    # 集成测试 + support/mod.rs（拉起真守护进程）
+├── web/                              # 内嵌网页：index.html、style.css、*.mjs、vendor/、test/
+├── packaging/resguard.service
+├── scripts/                          # build-static.sh、build-static.test.sh、check-ci.sh
+├── .github/workflows/ci.yml
+├── docs/
+└── README.md
+```
+
+以各任务「Files」一节列出的路径为准；上面没列全的文件（测试、模块声明）在任务里。
+
+---
+
+## 8. 执行约定
+
+- **先写测试。** 每一步的测试代码在任务里，照着写；红了再看实现。不改测试凑通过。
+- **提交信息 `<type>: <描述>`**，中文，一个任务一个提交；不加署名行。
+- **类型与函数名是接口。** 后面的任务按名字引用前面的；要改名就把所有引用一起改。
+- **测试不碰机器上真实的东西**：运行时目录、配置、库文件都在临时目录里；HTTP 用内核挑的空闲端口，不开默认的 7788。
+- **controller 保持纯函数**：按值进、按值出，不读时钟、不碰 IO，所以能用合成的采样序列仿真（子计划 1 Task 11）。
+- **对外行为靠集成测试**：拉起真的二进制，经 Unix socket 与 HTTP 对话。
+- **错误要看得见**：存储写不进去、子进程拉不起来、HTTP 绑不上端口，都记事件、上面板，不静默吞掉。
+
+---
+
+## 9. 验收
+
+全部做完之后：
+
+- [ ] `cargo test --workspace` 全绿；`cargo clippy --workspace --all-targets -- -D warnings` 无输出；`cargo fmt --check` 无输出。
+- [ ] `node --test` 七个网页测试文件：`tests 29`、`pass 29`。
+- [ ] Linux 容器 e2e：target 30%，10 分钟内 cpu 落在 25–35 的采样占比 ≥ 90%（子计划 5 Task 45）。
+- [ ] `cargo llvm-cov --workspace` 的 `TOTAL` 行不低于 80%。
+- [ ] `bash scripts/build-static.sh` 产出 `resguard-linux-amd64`、`resguard-linux-arm64`、`resguard.service`，两个二进制都是全静态。
+- [ ] README「命令」一节的六条命令行为一致；TUI 与网页的人工检查清单（子计划 4 Task 38、Task 43）逐项看过。
+- [ ] systemd 单元在一台真装了 systemd 的 Linux 上按人工检查跑过（子计划 5 Task 44）。
+- [ ] P-1、P-2 有了批复，并按批复执行。
+
+---
+
+## 10. 写完计划后的自检
+
+### 10.1 规格覆盖
+
+| 规格 | 落点 |
+|---|---|
+| §2 总体架构、§3 采集与数据模型 | Task 2–6、Task 19–21 |
+| §4.1 CPU 控制（死区、比例步进、预算制占空比、增益估计、饱和） | Task 7、Task 8、Task 13、Task 14 |
+| §4.2 内存控制（单 holder、安全底线、底线迟滞、重建门控） | Task 9、Task 10、Task 15–18 |
+| §4.3 可选硬上限 | 不在本期：2026-12-15 定案推迟到 Phase 2，配置项保留、Phase 1 忽略 |
+| §5.1 传输、§5.2 API | Task 22、Task 28–32 |
+| §5.3 TUI、§5.4 网页 | Task 36–38、Task 39–43 |
+| §6 配置与生命周期 | Task 12、Task 23、Task 33、Task 34、Task 44 |
+| §7 安全边界与降级 | Task 17、Task 21、Task 25、Task 26、Task 30 |
+| §8 测试策略 | 仿真 Task 11；存储 Task 19–21；真实拉起 Task 18、Task 33；e2e Task 45；CI Task 47 |
+| §9 分期 Phase 1 清单 | Task 1–49；Phase 2、Phase 3 不做 |
+| §10 环境前置 | Task 1 |
+
+### 10.2 占位与一致性
+
+- 五个子计划里没有留空的步骤：要写代码的步骤都带着代码，要跑的命令都带着预期输出。
+- 后面的任务引用的类型、方法、常量名，逐个对过前面的定义；对不上的已经在计划里改正。
+- 任务编号 1–49 连续，每个任务都有自己的提交步骤（Task 1 不含代码，没有提交）。
+
+### 10.3 没有验证到的
+
+- **全部 Rust 代码**：没有编译、没有运行。报错原文与测试个数是预期。
+- **systemd 加固选项**在这台机器上放不放行（Task 44 的人工检查）。
+- **GitHub 上的工作流**：各 action 的版本、容器镜像的标签，都要第一次推送后才知道。
+- **e2e 在真机器上的占比**：仿真是 95% 以上，真机器上有采样噪声。
+- **网页的真实下载**（CSV）、亮暗主题与窄窗口的最终观感、读屏软件的朗读：靠 Task 43 的人工检查。
+- **经编码的路径穿越**（`/%2e%2e/` 一类）：测试只断言「不是 200」，没有逐一验证 `Path` 提取器的解码行为。
