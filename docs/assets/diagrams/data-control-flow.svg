@@ -5,14 +5,14 @@
   </defs>
   <rect x="0" y="0" width="960" height="824" fill="#FFFFFF"/>
   <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 数据流与控制流（每 tick = 1 秒）</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 · 蓝色和绿色实线框是设计文档已写明的内容 · 橙色虚线是独立审查的未决问题，只是待确认选项</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 + 2026-12-15 定案修订 · 蓝色和绿色实线框是设计文档已写明的内容 · 橙色虚线框是审查问题的处置标注</text>
 
   <!-- 采集 -->
   <rect x="24" y="96" width="220" height="132" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
   <text x="40" y="122" font-size="13" font-weight="bold" fill="#1F2933">collector（采集）</text>
   <text x="40" y="144" font-size="11.5" fill="#2B3A4A">/proc/stat 两点差分算百分比</text>
   <text x="40" y="161" font-size="11.5" fill="#2B3A4A">/proc/meminfo、loadavg</text>
-  <text x="40" y="178" font-size="11.5" fill="#2B3A4A">自有 worker：/proc/&lt;pid&gt;/stat</text>
+  <text x="40" y="178" font-size="11.5" fill="#2B3A4A">自有 worker、holder 的 CPU 占用</text>
   <text x="40" y="195" font-size="11.5" fill="#2B3A4A">每秒产出一条 Snapshot</text>
   <text x="40" y="212" font-size="10.5" fill="#6B7280">macOS：sysctl、proc_pid_rusage</text>
 
@@ -21,8 +21,8 @@
   <text x="322" y="122" font-size="13" font-weight="bold" fill="#1F2933">controller（纯函数，无 IO）</text>
   <text x="322" y="144" font-size="11.5" fill="#2B3A4A">按死区分区：below / inside / above</text>
   <text x="322" y="161" font-size="11.5" fill="#2B3A4A">above 连续 2 tick 才动作</text>
-  <text x="322" y="178" font-size="11.5" fill="#2B3A4A">CPU：按误差 / worker_gain 步进</text>
-  <text x="322" y="195" font-size="11" fill="#2B3A4A">worker_gain = EMA(load_worker / N)</text>
+  <text x="322" y="178" font-size="11.5" fill="#2B3A4A">CPU：按误差 / worker_gain 步进预算 D</text>
+  <text x="322" y="195" font-size="11" fill="#2B3A4A">worker_gain = EMA(load_worker / D)</text>
   <text x="322" y="212" font-size="11.5" fill="#2B3A4A">内存：held += clamp(gap,</text>
   <text x="322" y="229" font-size="11.5" fill="#2B3A4A">　　−128 MB, +64 MB)</text>
   <text x="322" y="246" font-size="11.5" fill="#2B3A4A">安全底线（12%）优先于目标</text>
@@ -30,7 +30,7 @@
   <!-- 执行 -->
   <rect x="696" y="96" width="240" height="132" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
   <text x="712" y="122" font-size="13" font-weight="bold" fill="#1F2933">load（执行）</text>
-  <text x="712" y="144" font-size="11.5" fill="#2B3A4A">spawn / kill CPU worker</text>
+  <text x="712" y="144" font-size="11.5" fill="#2B3A4A">CPU worker 按占空比预算运行</text>
   <text x="712" y="161" font-size="11.5" fill="#2B3A4A">holder 增减持有量</text>
   <text x="712" y="178" font-size="11.5" fill="#2B3A4A">nice 10；可选 cgroup 上限</text>
   <text x="712" y="195" font-size="11.5" fill="#2B3A4A">孤儿保护、心跳</text>
@@ -46,7 +46,7 @@
   <!-- 自有子进程 -->
   <rect x="696" y="300" width="240" height="104" rx="8" fill="#E7F5EC" stroke="#2E8B57" stroke-width="1.5"/>
   <text x="712" y="324" font-size="13" font-weight="bold" fill="#1F2933">自有子进程（边界内）</text>
-  <text x="712" y="346" font-size="11.5" fill="#2B3A4A">CPU worker × 0..max_workers</text>
+  <text x="712" y="346" font-size="11.5" fill="#2B3A4A">CPU worker × ceil(D)，占空比 D/N</text>
   <text x="712" y="364" font-size="11.5" fill="#2B3A4A">holder × 0..1（64 MB 块）</text>
   <text x="712" y="386" font-size="10.5" fill="#6B7280">不触碰任何外部进程</text>
   <line x1="816" y1="228" x2="816" y2="298" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
@@ -92,25 +92,25 @@
   <line x1="816" y1="620" x2="816" y2="648" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
   <text x="824" y="640" font-size="10.5" fill="#445060">JSON</text>
 
-  <!-- 未决问题：H1 -->
+  <!-- 处置标注：H1 -->
   <path d="M576,700 L660,700 L660,212 L694,212" fill="none" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
   <rect x="306" y="650" width="270" height="136" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="322" y="674" font-size="13" font-weight="bold" fill="#92400E">H1 · 待确认（未批准）</text>
-  <text x="322" y="696" font-size="11.5" fill="#78350F">基线：CPU worker 按整数个增减</text>
-  <text x="322" y="714" font-size="11.5" fill="#78350F">选项 A：预算制占空比</text>
-  <text x="322" y="732" font-size="11.5" fill="#78350F">选项 B：cgroup cpu.max 细粒度限额</text>
-  <text x="322" y="750" font-size="11.5" fill="#78350F">选项 C：接受振荡并限定最少核数</text>
-  <text x="322" y="770" font-size="10.5" fill="#92400E">项目 Agent 推荐 A，未经用户批准</text>
+  <text x="322" y="674" font-size="13" font-weight="bold" fill="#92400E">H1 · 已定案（2026-12-15）</text>
+  <text x="322" y="696" font-size="11.5" fill="#78350F">问题：worker 按整数个增减，低核数振荡</text>
+  <text x="322" y="714" font-size="11.5" fill="#78350F">定案：方案 A 预算制占空比；按线程</text>
+  <text x="322" y="732" font-size="11.5" fill="#78350F">CPU 时间计预算，未用结转。B、C 未采纳</text>
+  <text x="322" y="750" font-size="11.5" fill="#78350F">1b（cgroup 推迟到 Phase 2）未表态</text>
+  <text x="322" y="770" font-size="10.5" fill="#92400E">落实：architecture §4.2、§4.3 · spec §4.1</text>
 
-  <!-- 未决问题：H2 -->
+  <!-- 处置标注：H2 -->
   <path d="M149,650 L149,232" fill="none" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
   <rect x="24" y="650" width="250" height="136" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="40" y="674" font-size="13" font-weight="bold" fill="#92400E">H2 · 待确认（未批准）</text>
-  <text x="40" y="696" font-size="11.5" fill="#78350F">holder 的 CPU 未计入自身负载</text>
-  <text x="40" y="714" font-size="11.5" fill="#78350F">每秒 touch 全部内存，开销未计入</text>
-  <text x="40" y="732" font-size="11.5" fill="#78350F">面板可能把 holder 显示成外部负载</text>
-  <text x="40" y="752" font-size="10.5" fill="#92400E">项目 Agent 推荐：新增 load_holder，</text>
-  <text x="40" y="770" font-size="10.5" fill="#92400E">只补缺页、不整块 touch（未经用户批准）</text>
+  <text x="40" y="674" font-size="13" font-weight="bold" fill="#92400E">H2 · 已定案（2026-12-15）</text>
+  <text x="40" y="696" font-size="11.5" fill="#78350F">问题：holder CPU 未计入自身负载；</text>
+  <text x="40" y="714" font-size="11.5" fill="#78350F">每秒整块 touch，开销未计入</text>
+  <text x="40" y="732" font-size="11.5" fill="#78350F">定案：拆分 load_worker / load_holder</text>
+  <text x="40" y="752" font-size="10.5" fill="#92400E">holder 读自身 RSS，缺页才补</text>
+  <text x="40" y="770" font-size="10.5" fill="#92400E">落实：architecture §3、§4；spec §4.2</text>
 
-  <text x="24" y="810" font-size="11" fill="#6B7280">依据：docs/architecture.md §3、§4、§6（设计基线 763b5f2）。实线为基线内容；橙色虚线连接的说明不是已批准设计。</text>
+  <text x="24" y="810" font-size="11" fill="#6B7280">依据：docs/architecture.md §3、§4、§6（设计基线 763b5f2，2026-12-15 定案修订）。实线为设计内容；橙色虚线框为审查问题的处置标注，修订后的基线待用户批准。</text>
 </svg>

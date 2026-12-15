@@ -5,7 +5,7 @@
   </defs>
   <rect x="0" y="0" width="960" height="676" fill="#FFFFFF"/>
   <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 进程生命周期与降级</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 · 蓝色框是设计文档已写明的行为 · 橙色虚线框是独立审查的未决问题，只是待确认选项</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 + 2026-12-15 定案修订 · 蓝色框是设计文档已写明的行为 · 橙色虚线框是审查问题的处置标注</text>
 
   <text x="40" y="94" font-size="14" font-weight="bold" fill="#1F2933">启动</text>
   <text x="352" y="94" font-size="14" font-weight="bold" fill="#1F2933">运行、信号与父子关系</text>
@@ -53,43 +53,43 @@
   <text x="664" y="194" font-size="11.5" fill="#2B3A4A">　每 60s 重试落盘，面板标「存储降级」</text>
   <text x="664" y="214" font-size="11.5" fill="#2B3A4A">SQLite 损坏 → 改名 .corrupt-&lt;ts&gt;</text>
   <text x="664" y="234" font-size="11.5" fill="#2B3A4A">　新建空库，记 error</text>
-  <text x="664" y="254" font-size="11.5" fill="#2B3A4A">worker 异常退出 → 下一 tick 补回</text>
+  <text x="664" y="254" font-size="11.5" fill="#2B3A4A">CPU worker 异常退出 → 下一 tick 补回</text>
   <text x="664" y="274" font-size="11.5" fill="#2B3A4A">　同分钟 &gt; 3 次 → 降速并记 error</text>
   <text x="664" y="294" font-size="11.5" fill="#2B3A4A">配置非法 → 拒绝加载，保留旧配置</text>
   <text x="664" y="314" font-size="11.5" fill="#2B3A4A">MemAvailable &lt; 12% → holder 全释放</text>
-  <text x="664" y="334" font-size="11.5" fill="#2B3A4A">　回升到 15% 后减半重填</text>
+  <text x="664" y="334" font-size="11.5" fill="#2B3A4A">　回升到 15% 后才减半重填，期间不重建</text>
 
   <line x1="312" y1="168" x2="334" y2="168" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
   <line x1="624" y1="168" x2="646" y2="168" stroke="#555F6E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar)"/>
 
-  <!-- 未决问题 -->
+  <!-- 处置标注 -->
   <line x1="168" y1="248" x2="168" y2="234" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
   <rect x="24" y="248" width="288" height="118" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="40" y="272" font-size="13" font-weight="bold" fill="#92400E">M3 · 待确认（未批准）</text>
-  <text x="40" y="294" font-size="11.5" fill="#78350F">现状：没有单实例保护</text>
-  <text x="40" y="312" font-size="11.5" fill="#78350F">系统实例与用户实例可能同时运行</text>
-  <text x="40" y="334" font-size="10.5" fill="#92400E">项目 Agent 推荐：运行时目录加 flock 锁</text>
-  <text x="40" y="350" font-size="10.5" fill="#92400E">先加锁，再处理 socket 文件</text>
+  <text x="40" y="272" font-size="13" font-weight="bold" fill="#92400E">M3 · 已定案（2026-12-15）</text>
+  <text x="40" y="294" font-size="11.5" fill="#78350F">定案：flock 单实例保护</text>
+  <text x="40" y="312" font-size="11.5" fill="#78350F">运行时目录持锁，先拿锁再碰 socket</text>
+  <text x="40" y="334" font-size="10.5" fill="#92400E">系统实例 + 用户实例并存：Phase 1 仅探测告警</text>
+  <text x="40" y="350" font-size="10.5" fill="#92400E">落实：architecture §5 · spec §5.1</text>
 
   <rect x="24" y="382" width="288" height="110" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="40" y="406" font-size="13" font-weight="bold" fill="#92400E">L5 · 待确认（Low，未批准）</text>
+  <text x="40" y="406" font-size="13" font-weight="bold" fill="#92400E">L5 · 并入实现计划（2026-12-15）</text>
   <text x="40" y="428" font-size="11.5" fill="#78350F">--daemon 标志与 daemon 子命令命名含糊</text>
-  <text x="40" y="452" font-size="10.5" fill="#92400E">项目 Agent 推荐：去掉 --daemon 标志</text>
-  <text x="40" y="468" font-size="10.5" fill="#92400E">只保留 resguard daemon 子命令</text>
+  <text x="40" y="452" font-size="10.5" fill="#92400E">处置：并入实现计划，设计本轮不改</text>
+  <text x="40" y="468" font-size="10.5" fill="#92400E">审查推荐：去掉 --daemon，只留 daemon 子命令</text>
 
   <line x1="792" y1="366" x2="792" y2="352" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arO)"/>
   <rect x="648" y="366" width="288" height="126" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="664" y="390" font-size="13" font-weight="bold" fill="#92400E">M1 · 待确认（未批准）</text>
-  <text x="664" y="412" font-size="11.5" fill="#78350F">holder 被 OOM 杀后走通用的</text>
-  <text x="664" y="430" font-size="11.5" fill="#78350F">「下一 tick 补回」，可能绕过底线迟滞</text>
-  <text x="664" y="452" font-size="10.5" fill="#92400E">项目 Agent 推荐：重建走统一重填门槛</text>
-  <text x="664" y="468" font-size="10.5" fill="#92400E">（底线以上 3% 才重填），并加指数退避</text>
+  <text x="664" y="390" font-size="13" font-weight="bold" fill="#92400E">M1 · 已定案（2026-12-15）</text>
+  <text x="664" y="412" font-size="11.5" fill="#78350F">定案：respawn 受 safety-floor 状态门控</text>
+  <text x="664" y="430" font-size="11.5" fill="#78350F">held 清零；底线期间不重建，回升后减半重填</text>
+  <text x="664" y="452" font-size="10.5" fill="#92400E">不在底线状态时下一 tick 重建</text>
+  <text x="664" y="468" font-size="10.5" fill="#92400E">落实：architecture §4.4、§7；指数退避未定案</text>
 
   <rect x="24" y="510" width="912" height="112" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
-  <text x="40" y="534" font-size="13" font-weight="bold" fill="#92400E">M4 / M5 / S1 · 待确认（未批准）</text>
-  <text x="40" y="558" font-size="11.5" fill="#78350F">M4：holder 的匿名页可能被 swap，账面 held 与实际驻留脱钩　→　项目 Agent 推荐：以实际驻留量为准</text>
-  <text x="40" y="580" font-size="11.5" fill="#78350F">M5：小内存机器上 64 MB 块可能大于内存死区，引起量化振荡　→　项目 Agent 推荐：块取总内存的 1%（限 1–64 MB）</text>
-  <text x="40" y="602" font-size="11.5" fill="#78350F">S1：README 配置示例里的 deadband_percent 在内存控制律中没有对应逻辑（补充观察，非原审查编号）　→　项目 Agent 推荐：写入控制律</text>
+  <text x="40" y="534" font-size="13" font-weight="bold" fill="#92400E">M4 / M5 / S1 · 并入实现计划（2026-12-15）</text>
+  <text x="40" y="558" font-size="11.5" fill="#78350F">M4：holder 的匿名页可能被 swap，账面 held 与实际驻留脱钩　→　并入实现计划；审查推荐：以实际驻留量为准</text>
+  <text x="40" y="580" font-size="11.5" fill="#78350F">M5：小内存机器上 64 MB 块可能大于内存死区，引起量化振荡　→　并入实现计划；审查推荐：块取总内存的 1%（限 1–64 MB）</text>
+  <text x="40" y="602" font-size="11.5" fill="#78350F">S1：README 配置示例里的 deadband_percent 在内存控制律中没有对应逻辑（补充观察，非原审查编号）　→　并入实现计划；审查推荐：写入控制律</text>
 
-  <text x="24" y="654" font-size="11" fill="#6B7280">依据：docs/architecture.md §5、§7 与设计规格 §6、§7（设计基线 763b5f2）。内存控制律见图 3。</text>
+  <text x="24" y="654" font-size="11" fill="#6B7280">依据：docs/architecture.md §5、§7 与设计规格 §5.1、§6、§7（设计基线 763b5f2，2026-12-15 定案修订）。内存控制律见图 3。</text>
 </svg>
