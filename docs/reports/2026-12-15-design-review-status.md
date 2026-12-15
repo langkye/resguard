@@ -58,9 +58,9 @@
 
 7 个 Markdown（根 README、docs/README、roadmap、architecture、reviews、handover、spec）用本机已有的 `markdown-it`（插件自带依赖，未安装新软件）渲染为 HTML，`<base>` 指向各文件所在目录——相对链接与图片按真实相对路径解析。逐页校验：architecture 页 4 图、roadmap 页 1 图全部加载；handover 页 13 章、8 表完整；spec 状态字段显示为「设计审阅中，待用户确认」；无损坏图片。
 
-### 3.4 GitHub 网页端渲染：待复核
+### 3.4 GitHub 网页端渲染：已复核（2026-12-15）
 
-2026-12-15 已推送 `macmini/docs-first` @ `e1014e0`；私有仓库需已登录浏览器查看（匿名访问不可见，网页端渲染尚无人实际看过）；本地渲染已验证。已按 GitHub 渲染要求构造：相对路径引用、自包含 SVG、系统字体栈、GitHub slugger 规则锚点（脚本校验通过）。
+以 GitHub 渲染器输出（application/vnd.github.html+json）逐页核验：图1–图5 内联显示正常、中文清晰无截断；architecture 页 7 个锚点 id 与本地校验一致；仓库私有，匿名访问不可见。已按 GitHub 渲染要求构造：相对路径引用、自包含 SVG、系统字体栈、GitHub slugger 规则锚点（脚本校验通过）。
 
 ### 3.5 截图证据
 
@@ -89,5 +89,5 @@
 1. **原始审查全文缺失**：只存于 MacBook 会话；仓库内是经核对后的继承摘要（见 reviews 文档 §1、§4）。
 2. **L7 缺号**：Low 清单无 L7，保留断档不补号。
 3. **「准备度约 85%」无逐项依据**：只有结论，未补写依据。
-4. **工具缺口**：本机无 pandoc / markdown 官方渲染器 / rsvg-convert / imagemagick；已用 markdown-it（已有依赖）+ 无头浏览器替代，未安装任何软件。GitHub 网页端渲染待复核（见 §3.4）。
+4. **工具缺口**：本机无 pandoc / markdown 官方渲染器 / rsvg-convert / imagemagick；已用 markdown-it（已有依赖）+ 无头浏览器替代，未安装任何软件。GitHub 网页端渲染已复核（见 §3.4）。
 5. 根 `README.md` 的修改在 docs/ 之外，属原任务交付物第 5 条（见 §1 说明）。
