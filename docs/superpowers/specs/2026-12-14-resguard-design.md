@@ -1,8 +1,8 @@
 # ResGuard 设计规格
 
 - 日期：2026-12-14
-- 状态：设计审阅中，待用户确认（2026-12-15 更新：此前的「已确认，待实现」为文档自述，不构成用户批准；依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
-- 关联：[架构说明](../../architecture.md)、[README](../../../README.md)、[文档导航](../../README.md)、[技术路线图](../../roadmap.md)、[设计审查摘要](../../reviews/2026-12-15-design-review.md)
+- 状态：修订待批准基线（2026-12-15 更新：H1、H2、M1、M3 已按用户定案修订本文，M2/M4/M5/S1 与 L1–L6/L9 并入实现计划，定案原文与落实位置见[设计定案记录](../../reviews/2026-12-15-design-decisions.md)；修订后的基线尚待用户批准，不构成实现授权。此前的「已确认，待实现」为文档自述，不构成用户批准，依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
+- 关联：[架构说明](../../architecture.md)、[README](../../../README.md)、[文档导航](../../README.md)、[技术路线图](../../roadmap.md)、[设计审查摘要](../../reviews/2026-12-15-design-review.md)、[设计定案记录](../../reviews/2026-12-15-design-decisions.md)
 
 ## 1. 目标与背景
 
@@ -60,8 +60,8 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 
 ### 3.2 采集实现
 
-- Linux：`/proc/stat` 两点差分算百分比，`/proc/meminfo`，`/proc/loadavg`，自有 worker 读 `/proc/<pid>/stat`。
-- macOS（开发用）：`sysctl` + `host_statistics64`，worker 用 `proc_pid_rusage`。
+- Linux：`/proc/stat` 两点差分算百分比，`/proc/meminfo`，`/proc/loadavg`，自有 worker、holder 读 `/proc/<pid>/stat`。
+- macOS（开发用）：`sysctl` + `host_statistics64`，worker、holder 用 `proc_pid_rusage`。
 - 采样失败不 panic：记 warning，跳过该点；连续 10 次失败判异常并暂停控制回路增减。
 
 ### 3.3 存储
@@ -79,16 +79,18 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 ### 4.1 CPU
 
 - 目标：整机 CPU 利用率（含 user + system + nice），非每核。
-- 控制律：死区 + 比例步进。低于 `target − deadband` 时按 `ceil((target − cpu) / worker_gain)` spawn；高于 `target + deadband` 连续 2 tick 后按同样方式 kill；死区内不动。
-- `worker_gain` 在线估计：`EMA(load_worker / N)`，半衰期 10 tick；初值 `100 / ncpu`。
-- `max_workers` 默认 `min(ncpu, 4)`。
+- 控制律：死区 + 比例步进，步进对象是 CPU 占空比总预算 `D`（单位：满负荷 worker 当量，`0 ≤ D ≤ max_workers`）。低于 `target − deadband` 时 `D += (target − cpu) / worker_gain`；高于 `target + deadband` 连续 2 tick 后 `D -= (cpu − target) / worker_gain`；死区内不动。
+- 执行：按 `N = ceil(D)` 个运行 worker，每个 worker 分得 `D / N` 的占空比，按线程 CPU 时间计预算、未用结转；`D` 跨过整数时才 spawn / kill worker（2026-12-15 定案 H1：方案 A，预算制占空比）。
+- `worker_gain` 在线估计：`EMA(load_worker / D)`，半衰期 10 tick；初值 `100 / ncpu`，`D = 0` 时沿用上次估计。
+- `max_workers` 默认 `min(ncpu, 4)`，同时是 `D` 的上限。
 - 饱和时维持上限并显示"饱和"，属正常状态。
 
 ### 4.2 内存
 
-- 执行器：单个 holder 进程，64 MB 块匿名内存，每秒 touch，不 `mlock`，`oom_score_adj = 1000`。
+- 执行器：单个 holder 进程，64 MB 块匿名内存，不 `mlock`，`oom_score_adj = 1000`。holder 每个 tick 读自身 RSS，缺页才补，不再每秒整块 touch；其 CPU 单独计入 `load_holder`，与 `load_worker` 分开统计（2026-12-15 定案 H2）。
 - 控制律：`held += clamp(target − (mem_used − held), −128 MB, +64 MB)`。
 - 安全底线：`MemAvailable < 12%` 全释放；回升到 15% 后速率减半重填。底线优先于目标。
+- holder 重建：holder 被 OOM 杀或异常退出后 `held` 清零。处于底线以下、或全释放后尚未回升到 15% 时不重建；回到 15% 之后才重建并按减半速率重填。不处于底线状态时下一 tick 重建，按控制律重填（2026-12-15 定案 M1）。
 
 ### 4.3 可选硬上限
 
@@ -99,6 +101,7 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 ### 5.1 传输
 
 - Unix socket 常驻：`$XDG_RUNTIME_DIR/resguard.sock`，回退 `/run/resguard.sock`。TUI 与 CLI 走此通道。
+- 单实例保护：启动时先在 socket 所在的运行时目录加 `flock`，拿到锁之后才创建或清理 socket；拿不到锁说明该目录已有实例在运行，放弃启动并报错。系统实例与用户实例可能各在自己的运行时目录并行运行，Phase 1 只探测并告警，不拒绝启动（2026-12-15 定案 M3）。
 - HTTP 可开关，仅绑 `127.0.0.1`，仅服务浏览器。配置 `0.0.0.0` 直接拒绝启动。
 - 两者共用同一套路由与 JSON 逻辑。
 
@@ -182,3 +185,7 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 | 存储 | 本期 SQLite | 用户决定，省去一期迁移 |
 | 采样/保留 | 1 s / 7 天，可配置，带清理 | 用户调整 |
 | 命名 | ResGuard | 语义对应守护 + 资源，无冲突 |
+| CPU 控制粒度 | 预算制占空比（方案 A） | 2026-12-15 定案 H1：整数个 worker 的增益在低核数机器上大于死区，会持续振荡；按线程 CPU 时间计预算可以连续调节 |
+| 自身负载统计 | 拆分 `load_worker` / `load_holder`，holder 读自身 RSS、缺页才补 | 2026-12-15 定案 H2：holder 的 CPU 计入自身负载，"稳态开销 ≈0"才成立 |
+| holder 重建 | respawn 受 safety-floor 状态门控，`held` 清零 | 2026-12-15 定案 M1：避免"下一 tick 补回"绕过底线迟滞 |
+| 单实例 | 运行时目录 `flock`，先拿锁再碰 socket；双实例 Phase 1 仅探测告警 | 2026-12-15 定案 M3：防止同一目录重复启动 |

@@ -17,9 +17,9 @@ ResGuard 就是为这些场景准备的：**低占用、单二进制、无外部
 ## 特性
 
 - **守护进程**：单个静态二进制，Linux 下稳态 RSS 约 3–5 MB，空闲采样 CPU < 0.3%
-- **CPU 维持**：死区 + 比例步进控制，worker 增益在线自适应，无需按机器调参
-- **内存维持**：单 holder 进程，安全底线优先，内存紧张时无条件让位
-- **安全边界**：只 spawn/kill 自己的进程；holder `oom_score_adj=1000`；HTTP 只绑 127.0.0.1
+- **CPU 维持**：死区 + 比例步进控制，worker 按预算制占空比运行（低核数机器上也能细调），增益在线自适应，无需按机器调参
+- **内存维持**：单 holder 进程，每秒只读自身 RSS、缺页才补页，稳态开销趋近于零；安全底线优先，内存紧张时无条件让位
+- **安全边界**：只 spawn/kill 自己的进程；holder `oom_score_adj=1000`；HTTP 只绑 127.0.0.1；运行时目录 `flock` 单实例保护
 - **面板**：TUI 和网页都是纯客户端，可随时开关，不影响守护进程工作
 - **数据**：SQLite（WAL），1 秒采样，默认保留 7 天，自动降采样与清理
 - **孤儿保护**：父进程崩溃也不会留下失控的 busy loop
@@ -89,8 +89,9 @@ http_listen = "127.0.0.1:7788"
 - [文档导航](docs/README.md) —— 全部文档与架构图的入口
 - [架构说明](docs/architecture.md) —— 模块划分、数据流、控制回路（含架构图 图1–图4）
 - [技术路线图](docs/roadmap.md) —— 阶段与进入条件（图5）
-- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录（设计审阅中，待用户确认）
-- [设计审查摘要](docs/reviews/2026-12-15-design-review.md) —— 独立审查结论与待决问题清单
+- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录（修订待批准基线：H1、H2、M1、M3 已定案并落入）
+- [设计定案记录](docs/reviews/2026-12-15-design-decisions.md) —— 2026-12-15 用户对 H1、H2、M1、M3 的定案原文、落实位置与待批注点
+- [设计审查摘要](docs/reviews/2026-12-15-design-review.md) —— 独立审查结论与问题清单（正文保留审查时的原始状态，文首有定案后的状态更新）
 - [交接报告](docs/handover/2026-12-15-macbook-to-macmini.md) —— MacBook → Mac mini 迁移记录
 - [阶段状态报告](docs/reports/2026-12-15-design-review-status.md) —— 「文档先行」任务的落盘与验证记录
 

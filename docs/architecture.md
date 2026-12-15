@@ -43,9 +43,9 @@ HTTP 服务本身可以关闭。若 TUI 依赖 HTTP，关 HTTP 就等于关 TUI�
 
 | 模块 | crate | 职责 | 依赖 |
 |---|---|---|---|
-| `collector` | `resguard-core` | 每 1s 产出 `Snapshot`：整机/每核 CPU、内存、loadavg、ResGuard 自身 worker 贡献 | 仅 OS API |
+| `collector` | `resguard-core` | 每 1s 产出 `Snapshot`：整机/每核 CPU、内存、loadavg、ResGuard 自身 worker、holder 贡献 | 仅 OS API |
 | `controller` | `resguard-core` | 输入 `Snapshot` + 配置 + `WorkerState` → 输出 `ControlDecision`。纯函数，无 IO | 无 |
-| `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，施加可选 cgroup/nice 上限，孤儿保护 | OS 进程 API |
+| `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，为 worker 分配占空比预算，施加可选 cgroup/nice 上限，孤儿保护 | OS 进程 API |
 | `store` | `resguard-core` | 写 samples/events，1 分钟降采样，按保留期清理，查询接口，写失败降级 | SQLite |
 | `config` | `resguard-core` | 加载、校验 TOML，监听文件变化热重载 | `serde` + `notify` |
 | `api` | `resguard-api` | Unix socket + HTTP，JSON 端点，内嵌静态网页，共享路由 | `axum` + `rust-embed` |
@@ -68,6 +68,7 @@ mem_available 字节
 swap_total / swap_used
 loadavg1 / 5 / 15
 load_worker   ResGuard 自身 CPU worker 贡献的整机百分比
+load_holder   ResGuard 自身 holder 进程贡献的整机百分比（不含在 load_worker 内）
 ```
 
 `mem_used` 的口径与 `free(1)` 的 "used" 略有不同：它排除 page cache（因为 MemAvailable 已把可回收的 cache 算进去）。这样目标和图上看到的数字一致，不会因 cache 波动而抖动。
@@ -85,7 +86,8 @@ CREATE TABLE samples (
     mem_total   INTEGER NOT NULL,
     swap_used   INTEGER NOT NULL DEFAULT 0,
     loadavg1    REAL NOT NULL DEFAULT 0,
-    load_worker REAL NOT NULL DEFAULT 0
+    load_worker REAL NOT NULL DEFAULT 0,
+    load_holder REAL NOT NULL DEFAULT 0
 );
 
 -- 1 分钟降采样（趋势图默认数据源）
@@ -93,7 +95,8 @@ CREATE TABLE samples_1m (
     ts          INTEGER PRIMARY KEY,      -- 分钟起始毫秒
     cpu_min     REAL, cpu_avg REAL, cpu_max REAL,
     mem_min     INTEGER, mem_avg INTEGER, mem_max INTEGER,
-    worker_avg  REAL
+    worker_avg  REAL,
+    holder_avg  REAL
 );
 
 -- 事件（启停、worker 增减、错误、配置变更）
@@ -121,12 +124,14 @@ CREATE INDEX idx_events_ts ON events(ts);
 | | CPU | 内存 |
 |---|---|---|
 | 性质 | 流量 | 存量 |
-| 执行器 | N 个 busy-loop worker 进程 | 1 个 holder 进程，持有匿名页 |
-| 调整方式 | 增减 worker 数量 | 调整持有字节数 |
-| 稳态开销 | 与 worker 数成正比 | ≈ 0（每秒 touch 一遍） |
-| 面板上的"真实"值 | `cpu_total − load_worker` | `mem_used − held` |
+| 执行器 | N 个 worker 进程，按占空比预算运行 | 1 个 holder 进程，持有匿名页 |
+| 调整方式 | 步进占空比总预算 `D`；worker 数只在 `D` 跨整数时增减 | 调整持有字节数 |
+| 稳态开销 | 与占空比预算成正比 | ≈ 0（每 tick 只读自身 RSS，缺页才补；新申请的页 touch 一次） |
+| 面板上的"真实"值 | `cpu_total − load_worker − load_holder` | `mem_used − held` |
 
 ### 4.2 CPU 控制：死区 + 比例步进
+
+控制器输出的是 CPU 占空比总预算 `D`（单位：满负荷 worker 当量，`0 ≤ D ≤ max_workers`），不是整数个 worker。`D` 是连续量，低核数机器上也能取到小于一个 worker 的份额，不再受"单 worker 增益约 100/ncpu"的量化限制（2026-12-15 定案 H1：方案 A，预算制占空比）。
 
 每个 tick（1 秒）：
 
@@ -136,24 +141,28 @@ Zone = below   if cpu_total < target − deadband
       above    if cpu_total > target + deadband（连续 2 tick 才动作）
 ```
 
-- **below**：`k = clamp(ceil((target − cpu) / worker_gain), 1, max_workers − N)`，spawn k 个。
+- **below**：`D = min(max_workers, D + (target − cpu) / worker_gain)`。
 - **inside**：不动。
-- **above**（连续 2 tick）：`k = clamp(ceil((cpu − target) / worker_gain), 1, N)`，kill k 个。N = 0 时不动 —— 外部负载高，按约定不处理。
+- **above**（连续 2 tick）：`D = max(0, D − (cpu − target) / worker_gain)`。`D = 0` 时不动 —— 外部负载高，按约定不处理。
+
+执行（`load` 模块）：worker 数 `N = ceil(D)`，只在 `D` 跨过整数时 spawn / kill；每个 worker 分得占空比 `D / N`，按周期领取 CPU 时间预算，以线程 CPU 时间计量，未用完结转，预算用完即睡到下一周期。预算周期等实现参数留给实现计划确定。
 
 ### 4.3 worker_gain 在线估计
 
 一个满负荷 worker 贡献整机利用率的多少，理论值是 `100 / ncpu`，但受 CPU 频率、超线程、cgroup 限幅影响会偏。ResGuard 不假设理论值，而是从采集数据估计：
 
 ```
-N > 0 时：worker_gain = EMA(load_worker / N)，半衰期 10 tick
-N = 0 时：沿用上次估计值；从未有过则用 100 / ncpu 作为初值
+D > 0 时：worker_gain = EMA(load_worker / D)，半衰期 10 tick
+D = 0 时：沿用上次估计值；从未有过则用 100 / ncpu 作为初值
 ```
 
-`load_worker` 来自 collector 读取自有 worker 的 `/proc/<pid>/stat`（macOS 用 `proc_pid_rusage`）。这样 ResGuard 在不同机器上都能自适应步长，不需要调参。
+分母是占空比总预算 `D`：2026-12-15 定案 H1 之后，步进对象由 worker 个数换成了 `D`，估计式的分母随之由 `N` 改为 `D`；`worker_gain` 的含义不变。
+
+`load_worker` 来自 collector 读取自有 CPU worker 的 `/proc/<pid>/stat`（macOS 用 `proc_pid_rusage`），不含 holder —— holder 的 CPU 单独记为 `load_holder`（2026-12-15 定案 H2）。这样 ResGuard 在不同机器上都能自适应步长，不需要调参。
 
 ### 4.4 内存控制：单 holder + 安全底线
 
-holder 是一个 `resguard worker --role mem` 子进程，持有多块 64 MB 匿名内存（`mmap`，普通 touch，不 `mlock`，避开 memlock ulimit），每秒 touch 一遍防止被回收。它设置 `oom_score_adj = 1000`，极端情况下自己第一个被 OOM 杀，不会误伤业务。
+holder 是一个 `resguard worker --role mem` 子进程，持有多块 64 MB 匿名内存（`mmap`，不 `mlock`，避开 memlock ulimit）。新申请的页 touch 一次才会驻留；此后每个 tick 只读自身 RSS，驻留量少于持有量（被回收或换出）时才补 touch 缺的部分，不再每秒整块 touch（2026-12-15 定案 H2）。它设置 `oom_score_adj = 1000`，极端情况下自己第一个被 OOM 杀，不会误伤业务。
 
 每个 tick：
 
@@ -164,9 +173,11 @@ held += clamp(gap, −128 MB, +64 MB)       // 释放比申请快
 
 **安全底线（优先级高于目标）**：`MemAvailable < total × safety_floor`（默认 12%）→ holder 立即释放全部内存；回升到 `safety_floor + 3%` 后才重新填充，且速率减半。
 
+**holder 重建（2026-12-15 定案 M1）**：holder 被 OOM 杀或异常退出后，`held` 立即清零 —— 旧进程的内存已不存在，账面不能沿用。重建受安全底线状态门控：处于底线以下、或全释放后尚未回升到 `safety_floor + 3%` 时，不重建 holder；回到该线之后才重建，并按减半速率重填。不处于底线状态时，下一 tick 重建并按常规控制律重填。
+
 ### 4.5 饱和
 
-若已 spawn 到 `max_workers` 仍达不到目标，控制器维持上限、继续采样，并在面板上显示"饱和"。这是正常状态：外部负载升高后自然进入 inside/above，控制器随即回收 worker。
+若 `D` 已到上限 `max_workers`（worker 数到 `max_workers` 且全部满负荷）仍达不到目标，控制器维持上限、继续采样，并在面板上显示"饱和"。这是正常状态：外部负载升高后自然进入 inside/above，控制器随即下调 `D`，并在 `D` 跨过整数时回收 worker。
 
 ## 5. 进程模型与生命周期
 
@@ -178,6 +189,7 @@ systemd ──▶ resguard daemon (父)
 
 - 守护进程以前台模式运行，由 systemd 管理（`Type=simple`，`Restart=always`）。提供 `--daemon` 标志作为无 systemd 环境的兜底。
 - **孤儿保护**：worker 启动即 `prctl(PR_SET_PDEATHSIG, SIGKILL)`，父死子亡；另有心跳兜底，10 秒收不到父进程心跳自退。macOS 用 kqueue 监听父进程。
+- **单实例保护**（2026-12-15 定案 M3）：启动时先在运行时目录（socket 所在目录）的锁文件上加 `flock`，拿到锁之后才创建或清理 socket 文件。拿不到锁说明该目录已有实例在运行：放弃启动并报错，不碰 socket 文件。系统实例与用户实例可能各在自己的运行时目录并行运行，Phase 1 对此只探测并告警，不拒绝启动。
 - `SIGTERM`/`SIGINT`：kill 全部 worker → flush SQLite → 退出，目标 < 2 秒。
 - `SIGHUP`：热重载配置；非法配置保留旧值并记事件。
 
@@ -202,7 +214,8 @@ Unix socket 和 HTTP 共用同一套路由。
 | 采集失败 | 跳过该 tick；连续 10 次失败 → 控制回路暂停增减，记 error |
 | SQLite 写失败 | 退化成内存环形缓冲（最近 1h），每 60s 重试落盘，面板标"存储降级" |
 | SQLite 损坏 | 改名 `.corrupt-<ts>`，新建空库，记 error |
-| worker 异常退出 | 下一 tick 自然补回；同分钟退出 > 3 次 → 降速并记 error |
+| CPU worker 异常退出 | 下一 tick 自然补回，使 worker 数回到 `ceil(D)`；同分钟退出 > 3 次 → 降速并记 error |
+| holder 被 OOM 杀或异常退出 | `held` 清零；重建受安全底线状态门控 —— 底线以下或未回到 `safety_floor + 3%` 时不重建，之后按减半速率重填；否则下一 tick 重建（见 §4.4） |
 | 配置非法 | 拒绝加载，保留旧配置 |
 
 ## 8. 仓库布局
@@ -230,7 +243,7 @@ resguard/
 
 ## 10. 架构图
 
-以下四张图为本仓库自包含 SVG（2026-12-15 绘制，设计基线 `763b5f2`），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线标注的是独立审查提出的未决问题（H1、H2、M1、M3、M4、M5、S1、L5），**仅为待确认选项，不是已批准设计**。
+以下四张图为本仓库自包含 SVG（2026-12-15 绘制，并随同日的定案修订更新标注与相关文字），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线框是独立审查所提问题的处置标注：H1、H2、M1、M3 已定案（见[设计定案记录](reviews/2026-12-15-design-decisions.md)），M4、M5、S1、L5 并入实现计划。**定案内容已落入本文，修订后的基线仍待用户批准。**
 
 ### 图1 系统上下文与安全边界（对应 §1）
 
