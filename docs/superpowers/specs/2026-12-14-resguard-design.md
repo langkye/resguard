@@ -1,7 +1,7 @@
 # ResGuard 设计规格
 
 - 日期：2026-12-14
-- 状态：修订待批准基线（2026-12-15 更新：H1、H2、M1、M3 已按用户定案修订本文，M2/M4/M5/S1 与 L1–L6/L9 并入实现计划，定案原文与落实位置见[设计定案记录](../../reviews/2026-12-15-design-decisions.md)；修订后的基线尚待用户批准，不构成实现授权。此前的「已确认，待实现」为文档自述，不构成用户批准，依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
+- 状态：已批准基线（2026-12-15：用户批准经 H1、H2、M1、M3 定案修订后的基线；同日第二轮定案 1b——可选 cgroup 硬上限推迟到 Phase 2——已落入本文。定案原文与落实位置见[设计定案记录](../../reviews/2026-12-15-design-decisions.md)。批准基线不构成实现授权，进入 writing-plans 需另行授权。此前的「已确认，待实现」为文档自述，不构成用户批准，依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
 - 关联：[架构说明](../../architecture.md)、[README](../../../README.md)、[文档导航](../../README.md)、[技术路线图](../../roadmap.md)、[设计审查摘要](../../reviews/2026-12-15-design-review.md)、[设计定案记录](../../reviews/2026-12-15-design-decisions.md)
 
 ## 1. 目标与背景
@@ -94,7 +94,7 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 
 ### 4.3 可选硬上限
 
-`max_cpu_share > 0` 时，Linux 下为 worker 组创建 cgroup v2 子组并设置 `cpu.max`；cgroup 不可写时退回 `nice 10`。worker 默认 `nice 10`。
+`max_cpu_share > 0` 时为 worker 组创建 cgroup v2 子组并设置 `cpu.max` 的做法，整体推迟到 Phase 2（2026-12-15 定案 1b）：cgroup 路径部署脆弱、非特权容器内只读测不到（审查摘要 §5.1），Phase 1 不依赖特权。Phase 1 的 worker 只有默认 `nice 10`，配置中的 `max_cpu_share` 被忽略。
 
 ## 5. 接口与面板
 
@@ -142,7 +142,7 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 1. 只 spawn/kill 自己的进程。
 2. holder `oom_score_adj = 1000`，内存紧张时无条件让位。
 3. HTTP 只绑回环。
-4. worker 默认 `nice 10`，有条件再加 cgroup 配额。
+4. worker 默认 `nice 10`；cgroup 配额推迟到 Phase 2（2026-12-15 定案 1b），Phase 1 不依赖特权。
 
 降级策略表见架构说明第 7 节。
 
@@ -158,8 +158,8 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 
 | 阶段 | 内容 |
 |---|---|
-| **Phase 1（本期）** | collector（Linux/macOS）、controller（CPU + 内存）、load（worker/holder/孤儿保护/可选上限）、store（SQLite WAL + 降采样 + 清理 + 降级）、api（socket 常驻 + HTTP 可开关 + 内嵌网页）、TUI + 网页、配置热重载、CLI、systemd unit、文档 |
-| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm` |
+| **Phase 1（本期）** | collector（Linux/macOS）、controller（CPU + 内存）、load（worker/holder/孤儿保护；worker 仅 nice 10）、store（SQLite WAL + 降采样 + 清理 + 降级）、api（socket 常驻 + HTTP 可开关 + 内嵌网页）、TUI + 网页、配置热重载、CLI、systemd unit、文档 |
+| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm`；可选 cgroup `cpu.max` 硬上限（2026-12-15 定案 1b 自 Phase 1 推迟至此） |
 | Phase 3 | 多机聚合面板；告警；Windows |
 
 ## 10. 环境前置
@@ -189,3 +189,4 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 | 自身负载统计 | 拆分 `load_worker` / `load_holder`，holder 读自身 RSS、缺页才补 | 2026-12-15 定案 H2：holder 的 CPU 计入自身负载，"稳态开销 ≈0"才成立 |
 | holder 重建 | respawn 受 safety-floor 状态门控，`held` 清零 | 2026-12-15 定案 M1：避免"下一 tick 补回"绕过底线迟滞 |
 | 单实例 | 运行时目录 `flock`，先拿锁再碰 socket；双实例 Phase 1 仅探测告警 | 2026-12-15 定案 M3：防止同一目录重复启动 |
+| cgroup 硬上限 | 整体推迟到 Phase 2，Phase 1 不依赖特权（worker 仅 nice 10） | 2026-12-15 第二轮定案 1b：cgroup 路径部署脆弱、非特权容器内只读，Phase 1 不再含可选硬上限 |

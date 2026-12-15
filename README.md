@@ -64,7 +64,7 @@ enabled = true
 target_cpu = 30.0          # 整机 CPU 利用率目标（%）
 deadband = 5.0             # 死区半宽（%），target ± deadband 内不动作
 max_workers = 0            # 0 = min(核数, 4)
-max_cpu_share = 0.0        # 0 = 不限；>0 为 worker 组的 CPU 配额（单位：核）
+max_cpu_share = 0.0        # Phase 2 起生效（可选 cgroup 硬上限）；Phase 1 忽略
 
 [memory]
 enabled = true
@@ -89,8 +89,8 @@ http_listen = "127.0.0.1:7788"
 - [文档导航](docs/README.md) —— 全部文档与架构图的入口
 - [架构说明](docs/architecture.md) —— 模块划分、数据流、控制回路（含架构图 图1–图4）
 - [技术路线图](docs/roadmap.md) —— 阶段与进入条件（图5）
-- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录（修订待批准基线：H1、H2、M1、M3 已定案并落入）
-- [设计定案记录](docs/reviews/2026-12-15-design-decisions.md) —— 2026-12-15 用户对 H1、H2、M1、M3 的定案原文、落实位置与待批注点
+- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录（已批准基线，2026-12-15：定案修订与 1b 已落入）
+- [设计定案记录](docs/reviews/2026-12-15-design-decisions.md) —— 2026-12-15 用户对 H1、H2、M1、M3 的定案原文、落实位置与第二轮定案（1b、M1 退避）
 - [设计审查摘要](docs/reviews/2026-12-15-design-review.md) —— 独立审查结论与问题清单（正文保留审查时的原始状态，文首有定案后的状态更新）
 - [交接报告](docs/handover/2026-12-15-macbook-to-macmini.md) —— MacBook → Mac mini 迁移记录
 - [阶段状态报告](docs/reports/2026-12-15-design-review-status.md) —— 「文档先行」任务的落盘与验证记录

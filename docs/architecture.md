@@ -45,7 +45,7 @@ HTTP 服务本身可以关闭。若 TUI 依赖 HTTP，关 HTTP 就等于关 TUI�
 |---|---|---|---|
 | `collector` | `resguard-core` | 每 1s 产出 `Snapshot`：整机/每核 CPU、内存、loadavg、ResGuard 自身 worker、holder 贡献 | 仅 OS API |
 | `controller` | `resguard-core` | 输入 `Snapshot` + 配置 + `WorkerState` → 输出 `ControlDecision`。纯函数，无 IO | 无 |
-| `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，为 worker 分配占空比预算，施加可选 cgroup/nice 上限，孤儿保护 | OS 进程 API |
+| `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，为 worker 分配占空比预算，施加 nice 10（可选 cgroup 上限推迟到 Phase 2，定案 1b），孤儿保护 | OS 进程 API |
 | `store` | `resguard-core` | 写 samples/events，1 分钟降采样，按保留期清理，查询接口，写失败降级 | SQLite |
 | `config` | `resguard-core` | 加载、校验 TOML，监听文件变化热重载 | `serde` + `notify` |
 | `api` | `resguard-api` | Unix socket + HTTP，JSON 端点，内嵌静态网页，共享路由 | `axum` + `rust-embed` |
@@ -243,7 +243,7 @@ resguard/
 
 ## 10. 架构图
 
-以下四张图为本仓库自包含 SVG（2026-12-15 绘制，并随同日的定案修订更新标注与相关文字），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线框是独立审查所提问题的处置标注：H1、H2、M1、M3 已定案（见[设计定案记录](reviews/2026-12-15-design-decisions.md)），M4、M5、S1、L5 并入实现计划。**定案内容已落入本文，修订后的基线仍待用户批准。**
+以下四张图为本仓库自包含 SVG（2026-12-15 绘制，并随同日的定案修订更新标注与相关文字），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线框是独立审查所提问题的处置标注：H1、H2、M1、M3 已定案（见[设计定案记录](reviews/2026-12-15-design-decisions.md)），M4、M5、S1、L5 并入实现计划。**定案内容已落入本文，基线已获用户批准（2026-12-15）。**
 
 ### 图1 系统上下文与安全边界（对应 §1）
 
