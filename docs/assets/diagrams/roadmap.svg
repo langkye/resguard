@@ -4,10 +4,10 @@
   </defs>
   <rect x="0" y="0" width="960" height="640" fill="#FFFFFF"/>
   <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 技术路线：从设计审阅到发布</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">流程状态图，不描述技术方案 · 2026-12-15 更新 · 阶段 1–4 已完成，当前在阶段 4 与阶段 5 之间；阶段 5 待授权，阶段 6 及以后未开始</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">流程状态图，不描述技术方案 · 2026-12-16 更新 · 阶段 1–4 已完成，阶段 5 进行中（计划文档已写出，待用户审批）；阶段 6 及以后未开始</text>
 
-  <rect x="736" y="346" width="88" height="24" rx="4" fill="#D97706"/>
-  <text x="780" y="358" font-size="11.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">当前位置</text>
+  <rect x="844" y="346" width="88" height="24" rx="4" fill="#D97706"/>
+  <text x="888" y="358" font-size="11.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">当前位置</text>
 
   <!-- 第一行 -->
   <rect x="24" y="120" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
@@ -51,7 +51,7 @@
   <text x="38" y="262" font-size="10" font-weight="bold" fill="#1D4E89">当前状态</text>
   <text x="38" y="280" font-size="10.5" fill="#2B3A4A">阶段 1–4 已完成（2026-12-15）</text>
   <text x="38" y="298" font-size="10.5" fill="#2B3A4A">H1、H2、M1、M3 已定案</text>
-  <text x="38" y="316" font-size="10.5" fill="#2B3A4A">基线已批准；阶段 5 待授权</text>
+  <text x="38" y="316" font-size="10.5" fill="#2B3A4A">基线已批准；阶段 5 进行中</text>
 
   <rect x="256" y="240" width="216" height="58" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
   <text x="270" y="262" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
@@ -76,7 +76,7 @@
   <text x="754" y="403" font-size="13" font-weight="bold" fill="#1F2933">writing-plans</text>
   <text x="736" y="426" font-size="11" fill="#2B3A4A">产出实现计划</text>
   <text x="736" y="445" font-size="11" fill="#2B3A4A">交用户审批</text>
-  <text x="736" y="470" font-size="10.5" font-weight="bold" fill="#1D4E89">待用户授权进入</text>
+  <text x="736" y="470" font-size="10.5" font-weight="bold" fill="#1D4E89">进行中：计划文档已写出，待审批</text>
 
   <rect x="488" y="376" width="216" height="112" rx="8" fill="#FFFFFF" stroke="#B8C0CC" stroke-width="1.4"/>
   <circle cx="506" cy="398" r="9" fill="#98A2B3"/>
@@ -108,7 +108,7 @@
 
   <!-- 第二行的条件说明 -->
   <rect x="720" y="496" width="216" height="94" rx="6" fill="#F9FAFB" stroke="#D5DAE1" stroke-width="1.2"/>
-  <text x="734" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
+  <text x="734" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件（已满足）</text>
   <text x="734" y="536" font-size="10.5" fill="#445060">用户明确授权进入</text>
   <text x="734" y="554" font-size="10.5" fill="#445060">H1、H2 已定案且基线一致</text>
   <text x="734" y="572" font-size="10.5" fill="#445060">无未处理 Critical（当前为无）</text>
@@ -127,5 +127,5 @@
   <text x="38" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
   <text x="38" y="536" font-size="10.5" fill="#445060">用户验收通过</text>
 
-  <text x="24" y="624" font-size="11" fill="#6B7280">每进入下一阶段都需要用户明确授权。审查问题的处置标注见图 3、图 4，定案记录与问题清单见 docs/reviews/。</text>
+  <text x="24" y="624" font-size="11" fill="#6B7280">每进入下一阶段都需要用户明确授权。审查问题的处置标注见图 3、图 4，定案记录与问题清单见 docs/reviews/，实现计划见 docs/superpowers/plans/。</text>
 </svg>
