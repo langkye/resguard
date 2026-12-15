@@ -28,7 +28,7 @@
 
 **这份计划验证到了什么程度。**
 
-- **Rust 代码一行都没有编译过。** 写计划时机器上没有 Rust 工具链（装工具链要另行授权，见 §2）。计划里的 Rust 代码、报错原文、`passed` 的个数，都是照着文档推出来的预期，不是跑出来的结果。实现时以测试为准：测试红了先怀疑计划，再看代码。
+- **Rust 代码一行都没有编译过。** 写计划这一轮的授权只有文档（不写实现代码），所以没有编译，也没有拿工具链试跑任何片段。计划里的 Rust 代码、报错原文、`passed` 的个数，都是照着文档推出来的预期，不是跑出来的结果。实现时以测试为准：测试红了先怀疑计划，再看代码。
 - **网页的 JavaScript 跑过。** 29 个测试是从计划文本里原样抽出来跑的，在 `UTC`、`Asia/Shanghai`、`America/New_York`、`Pacific/Kiritimati`、`Asia/Kolkata` 五个时区下全绿；页面在一个浏览器里对着假接口打开看过（亮色、暗色、窄窗口各一次）。
 - **两个 shell 脚本的试跑跑过**（构建脚本的 `--dry-run` 与它的测试、CI 清单检查）；CI 工作流只验过它能被 YAML 解析器读出来，没有在 GitHub 上跑过。
 - **用到的库的行为查过源码**（axum 0.8.1、rust-embed 8.14.0、mime_guess 2.0.5、uPlot 1.6.32 的发布包），出处写在对应的任务里。没查到的地方任务里注明了。
@@ -39,7 +39,7 @@
 
 ## 2. 动手之前
 
-- **工具链要单独授权。** Rust、两个 musl target、zig、cargo-zigbuild 的安装是[子计划 1 的 Task 1](2026-12-15-resguard-implementation-1-core.md)，不含代码；用户同意之前不要装任何东西。cargo-llvm-cov（Task 48）同理。
+- **工具链要单独授权。** Rust、两个 musl target、zig、cargo-zigbuild 的安装是[子计划 1 的 Task 1](2026-12-15-resguard-implementation-1-core.md)，不含代码；用户同意之前不要装任何东西。cargo-llvm-cov（Task 48）同理。2026-12-16 核对：写计划用的这台开发机上已经有 rustup 与 `stable-aarch64-apple-darwin`（2026-12-15 装入，带 rustfmt、clippy），早于计划文档落盘；两个 musl target、zig、cargo-zigbuild 还没有。所以 Task 1 开工前先照它的 Step 2 查一遍，已经装好的那几样可以跳过。
 - **Node 只为跑测试。** 网页的 29 个测试用 Node 20 及以上自带的 `node --test`，要写全文件路径（不同版本对「给目录」的处理不一样）。它不是构建链，发布物里没有它。
 - **uPlot 不走 npm。** `web/vendor/` 下的三个文件从 uPlot 1.6.32 的发布包原样复制，SHA-256 写在子计划 4 Task 40 的测试里；手改了测试就红。发布包里的 `LICENSE` 一并带上。
 - **开发机是 macOS，部署目标是 Linux。** 采集器、worker、holder 都要在 Linux 上才算数：macOS 上 `cargo test --workspace` 全绿只说明纯逻辑没问题，负载与 e2e 要等 CI（子计划 5 Task 45、Task 47）。
@@ -295,6 +295,7 @@ resguard/
 ### 10.3 没有验证到的
 
 - **全部 Rust 代码**：没有编译、没有运行。报错原文与测试个数是预期。
+- **Task 1 的安装命令在已经装有 rustup 的机器上怎么表现**：没有试，见 §2。
 - **systemd 加固选项**在这台机器上放不放行（Task 44 的人工检查）。
 - **GitHub 上的工作流**：各 action 的版本、容器镜像的标签，都要第一次推送后才知道。
 - **e2e 在真机器上的占比**：仿真是 95% 以上，真机器上有采样噪声。
