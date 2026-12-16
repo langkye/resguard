@@ -683,6 +683,8 @@ jobs:
 
 > 勘误（2026-12-16，总览 E-97）：步骤里的 `mlugg/setup-zig@v1` 没钉版本，默认解析到开发快照（master），镜像逐个 404／503 之后 zig 装不上，build 作业红（CI run 49783856577 实证）。实现钉 `version: 0.17.1`——与本机开发同一版本，cargo-zigbuild 0.25.0 + zig 0.17.1 在每个提交的 musl 交叉编译里实测可用；上游 latest cargo-zigbuild 也是 0.25.0，与本机一致，不必另钉。
 
+> 勘误（2026-12-16，总览 E-98）：上一条的版本钉得没错，但 `mlugg/setup-zig@v1` 本身取不到 0.17.1——它不查 index.json，按旧规则 `zig-<os>-<arch>-<版本>` 自己拼文件名，官方兜底源又是 `ziglang.org/builds`；0.17.x 的发行包叫 `zig-<arch>-<os>-<版本>`、放在 `/download/<版本>/` 下，所以它取哪个源都是 404（CI run 49801988133 实证；把 `mirror` 指向官方目录也不行，拼出来的仍是旧文件名）。实现去掉这一步，改为 `bash scripts/ci-install-zig.sh 0.17.1 "$RUNNER_TEMP/zig"`：从官方 index.json 取发行包地址与 sha256，校验后解包进 PATH；Files 清单相应多一个 `scripts/ci-install-zig.sh`。
+
 - [ ] **Step 4：确认通过**
 
 Run: `bash scripts/check-ci.sh`
