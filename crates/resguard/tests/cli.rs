@@ -44,7 +44,7 @@ fn help_lists_the_client_commands() {
         .output()
         .expect("启动 resguard");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    for name in ["daemon", "status", "http", "cleanup"] {
+    for name in ["daemon", "status", "http", "cleanup", "tui"] {
         assert!(text.contains(name), "{name} 应该出现在帮助里：{text}");
     }
 }

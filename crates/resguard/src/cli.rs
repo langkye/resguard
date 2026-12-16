@@ -32,6 +32,8 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
     },
+    /// 终端面板：趋势图、各核负载、事件，可启停与调目标
+    Tui,
     /// 一次性查询状态，适合脚本
     Status {
         /// 以 JSON 输出
