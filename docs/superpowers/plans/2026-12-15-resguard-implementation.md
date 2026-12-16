@@ -334,3 +334,6 @@ resguard/
 | E-7 | Task 11 `PauseState` 测试字面量补 `..PauseState::default()`——计划漏了 `ok_streak` 字段，无法编译；断言语义未动 | 子计划 1 Task 11 Step 1 的 `controller/mod.rs` 测试块 |
 | E-8 | Task 11 仿真断言的右值改 `(3 * 8 * GIB / 100) as i64`——左值是 `i64`、右值是 `u64`，类型不匹配无法编译；断言语义未动 | 子计划 1 Task 11 Step 1 的 `sim_controller.rs` 测试块 |
 | E-9 | clippy 等价改写：删去 delta.rs 未使用的测试辅助函数 `reading`（dead_code），两处 `.err().expect(…)` 改 `expect_err(…)`（clippy::err_expect）；断言语义未动 | 子计划 1 Task 5 Step 1 与 Task 12 Step 1 的测试块 |
+| E-10 | Task 21 `the_retention_policy_takes_effect_after_a_change` 测试改写（用户裁定）：原测试假设保留期清理直接删原始 `samples`，与 spec §3.4（原始行超 15 分钟由聚合任务删除；保留期清理作用于 `samples_1m` 与 `events`）及 Task 20 实现矛盾。改为：auto off 时原始行 2→1（聚合删除超窗原始行）、过期聚合点数 = 1；auto on 后再 maintain，过期聚合点数 = 0、近期原始行仍在。新增 `count_minutes_before` 测试辅助按过期点统计，不断言 `samples_1m` 总数；测试意图（auto_cleanup 开关与保留期重载生效）不变 | 子计划 2 Task 21 Step 1 的测试块 |
+| E-11 | Task 21 `degrade` 的双重可变借用：`self.buffer(std::mem::take(&mut self.pending))` 无法编译（E0499），改为先 `let pending = std::mem::take(&mut self.pending);` 再 `self.buffer(pending)`；逻辑未动 | 子计划 2 Task 21 Step 3 的实现块 |
+| E-12 | Task 14 真实 CPU 测量测试的并行隔离：macOS 的 `SystemClock` 用 `getrusage(RUSAGE_SELF)` 计全进程 CPU，默认并行下兄弟测试忙循环污染测量。测试侧新增 `TestClock`（macOS 用 `thread_info(THREAD_BASIC_INFO)` 测本线程 CPU，与 Linux `CLOCK_THREAD_CPUTIME_ID` 同语义；其他平台别名 `SystemClock`），`spawn_loop` 改用它。断言与生产代码未动 | 子计划 2 Task 14 Step 1 的测试块 |

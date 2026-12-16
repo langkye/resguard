@@ -403,13 +403,49 @@ mod tests {
     use crate::load::clock::FakeClock;
     use std::sync::mpsc;
 
+    /// 真实 CPU 测量的测试时钟（勘误 E-12）：macOS 的 SystemClock 用 RUSAGE_SELF 计全进程 CPU，
+    /// 并行测试时兄弟测试的忙循环会污染测量；这里改用 thread_info 测本线程 CPU，
+    /// 与 Linux 的 CLOCK_THREAD_CPUTIME_ID 同语义，从测量上隔离并行干扰。仅测试使用。
+    #[cfg(target_os = "macos")]
+    struct TestClock;
+
+    #[cfg(target_os = "macos")]
+    impl CpuClock for TestClock {
+        fn thread_cpu_us(&self) -> i64 {
+            // mach_thread_self 每次调用都会加一个 send right 引用，按线程缓存避免在忙循环里泄漏 port。
+            thread_local! {
+                static THREAD_PORT: libc::mach_port_t = unsafe { mach2::mach_init::mach_thread_self() }; // SAFETY: 无参数，返回当前线程 port。
+            }
+            THREAD_PORT.with(|port| {
+                let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 thread_basic_info 的合法初值。
+                let mut count = libc::THREAD_BASIC_INFO_COUNT;
+                // SAFETY: port 是当前线程的有效 port；info 与 count 指向有效缓冲区，count 初值为缓冲区容量。
+                let kr = unsafe {
+                    libc::thread_info(*port, libc::THREAD_BASIC_INFO as libc::thread_flavor_t, &mut info as *mut libc::thread_basic_info as libc::thread_info_t, &mut count)
+                };
+                if kr != libc::KERN_SUCCESS {
+                    return 0;
+                }
+                (info.user_time.seconds as i64 + info.system_time.seconds as i64) * 1_000_000
+                    + (info.user_time.microseconds + info.system_time.microseconds) as i64
+            })
+        }
+
+        fn monotonic_us(&self) -> i64 {
+            SystemClock.monotonic_us()
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    type TestClock = SystemClock;
+
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
     }
 
     fn spawn_loop(rx: mpsc::Receiver<Line>) -> std::thread::JoinHandle<(ExitReason, i64, i64)> {
         std::thread::spawn(move || {
-            let clock = SystemClock;
+            let clock = TestClock;
             let wall = std::time::Instant::now();
             let cpu = clock.thread_cpu_us();
             let reason = run_loop(&clock, &rx, HEARTBEAT_TIMEOUT_US);
@@ -2497,6 +2533,13 @@ mod tests {
         assert_eq!(rows(&handle), 1);
     }
 
+    /// samples_1m 里已过保留期的聚合点数。清理只作用于聚合表（spec §3.4），
+    /// 所以不断言总数——maintain 还会把新完成的分钟聚合成新点。
+    /// （勘误 E-10：辅助函数 `Store::count_minutes_before` 为 #[cfg(test)] 方法，加在 sqlite.rs）
+    fn expired_minutes(handle: &StoreHandle, cutoff_ms: i64) -> i64 {
+        handle.store.as_ref().map_or(-1, |store| store.count_minutes_before(cutoff_ms))
+    }
+
     #[test]
     fn the_retention_policy_takes_effect_after_a_change() {
         let (_dir, mut handle) = open();
@@ -2505,13 +2548,16 @@ mod tests {
         handle.push(sample(now), now);
         handle.flush(now);
         assert_eq!(rows(&handle), 2);
+        let cutoff = now - 2 * DAY_MS;
         // 配置重载后的新策略：保留 2 天，自动清理先关后开
         handle.set_retention_policy(2, false);
         assert!(handle.maintain(now + MAINTENANCE_INTERVAL_MS).is_empty());
-        assert_eq!(rows(&handle), 2, "自动清理关闭：过期采样原样保留");
+        assert_eq!(rows(&handle), 1, "spec §3.4：超过 15 分钟的原始行由聚合任务删除，与 auto_cleanup 无关");
+        assert_eq!(expired_minutes(&handle, cutoff), 1, "自动清理关闭：过期聚合点原样保留");
         handle.set_retention_policy(2, true);
         assert!(handle.maintain(now + 2 * MAINTENANCE_INTERVAL_MS).is_empty());
-        assert_eq!(rows(&handle), 1, "自动清理打开：3 天前的采样超过了新的保留期");
+        assert_eq!(expired_minutes(&handle, cutoff), 0, "自动清理打开：3 天前的聚合点超过了新的保留期");
+        assert_eq!(rows(&handle), 1, "近期原始行不受影响");
     }
 }
 ```
@@ -2761,7 +2807,9 @@ impl StoreHandle {
     /// 进入降级：丢掉库连接，没写进去的采样进环形缓冲。
     fn degrade(&mut self, reason: String, now_ms: i64) -> Vec<Notice> {
         self.store = None;
-        self.buffer(std::mem::take(&mut self.pending));
+        // 勘误 E-11：原计划 self.buffer(std::mem::take(&mut self.pending)) 双重可变借用无法编译
+        let pending = std::mem::take(&mut self.pending);
+        self.buffer(pending);
         self.last_retry_ms = now_ms;
         vec![Notice::Degraded(reason)]
     }
