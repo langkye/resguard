@@ -2,6 +2,7 @@
 //! 文件监听在 `watch`（子计划 3 追加）。
 
 pub mod reload;
+pub mod watch;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
