@@ -6,6 +6,28 @@ use crate::model::Snapshot;
 pub const ABOVE_TICKS_TO_ACT: u32 = 2;
 const D_EPSILON: f32 = 1e-4;
 
+/// EMA 半衰期（tick）。
+pub const GAIN_HALF_LIFE_TICKS: f32 = 10.0;
+/// D 低于此值时不更新增益：此时 `load_worker` 只有一两个时钟滴答（10 ms 一个），比值噪声过大。
+/// 基线写的是「D > 0 时更新」，这里是计划加的鲁棒性下限（总览 D-8）。
+pub const MIN_D_FOR_GAIN_UPDATE: f32 = 0.1;
+pub const GAIN_MIN: f32 = 0.01;
+pub const GAIN_MAX: f32 = 100.0;
+
+/// EMA 平滑系数：`half_life_ticks` 个 tick 后误差减半。
+pub fn ema_alpha(half_life_ticks: f32) -> f32 {
+    1.0 - 0.5f32.powf(1.0 / half_life_ticks)
+}
+
+/// 观测值 = 上一个采样区间的 load_worker / 那个区间生效的 D，再做 EMA。
+fn update_gain(d: f32, gain: f32, load_worker: f32) -> f32 {
+    if d < MIN_D_FOR_GAIN_UPDATE || !load_worker.is_finite() {
+        return gain;
+    }
+    let observed = load_worker / d;
+    (gain + ema_alpha(GAIN_HALF_LIFE_TICKS) * (observed - gain)).clamp(GAIN_MIN, GAIN_MAX)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
     Below,
@@ -86,6 +108,7 @@ pub fn step(state: CpuState, s: &Snapshot, cfg: &CpuConfig, now_ms: i64, allow_c
         let reset = CpuState { d: 0.0, above_ticks: 0, ..state };
         return (reset, CpuAction { zone: Zone::Inside, d: 0.0, desired_workers: 0, saturated: false });
     }
+    let gain = update_gain(state.d, state.gain, s.load_worker);
     let zone = classify(s.cpu_total, cfg);
     let above_ticks = if zone == Zone::Above { state.above_ticks.saturating_add(1) } else { 0 };
     // 上限可能被配置重载调小：先压到当前上限，D 不会越过它
@@ -98,7 +121,7 @@ pub fn step(state: CpuState, s: &Snapshot, cfg: &CpuConfig, now_ms: i64, allow_c
             _ => d,
         };
     }
-    let next = CpuState { d, gain: state.gain, above_ticks, suspended_until: state.suspended_until };
+    let next = CpuState { d, gain, above_ticks, suspended_until: state.suspended_until };
     let saturated = zone == Zone::Below && (cfg.max_workers as f32 - d).abs() < D_EPSILON;
     (next, CpuAction { zone, d, desired_workers: desired_workers(d), saturated })
 }
@@ -238,5 +261,57 @@ mod tests {
         let (next, action) = step(state(3.0, 25.0), &snap(30.0, 75.0), &smaller, 0, true);
         assert_eq!(next.d, 2.0);
         assert_eq!(action.desired_workers, 2);
+    }
+
+    #[test]
+    fn half_life_is_ten_ticks() {
+        // 从 20 出发、恒定观测 40：10 个 tick 后应走到 30（误差减半）
+        let alpha = ema_alpha(GAIN_HALF_LIFE_TICKS);
+        let mut gain = 20.0;
+        for _ in 0..10 {
+            gain += alpha * (40.0 - gain);
+        }
+        assert!(close(gain, 30.0), "{gain}");
+    }
+
+    #[test]
+    fn gain_is_measured_against_the_d_that_was_in_effect() {
+        // 外部负载 0、真实增益 25、D = 2：cpu_total = 50、load_worker = 50 → 观测 25，估计不变
+        let (next, _) = step(state(2.0, 25.0), &snap(50.0, 50.0), &cfg(), 0, true);
+        assert!(close(next.gain, 25.0));
+    }
+
+    #[test]
+    fn gain_moves_toward_a_changed_true_gain() {
+        // 真实增益掉到 15（D = 2 只带来 30）：估计应朝 15 移动，但一个 tick 不会跳到位
+        let (next, _) = step(state(2.0, 25.0), &snap(30.0, 30.0), &cfg(), 0, true);
+        assert!(next.gain < 25.0 && next.gain > 15.0, "{}", next.gain);
+    }
+
+    #[test]
+    fn gain_is_not_updated_while_d_is_too_small_to_measure() {
+        let (next, _) = step(state(0.05, 25.0), &snap(60.0, 5.0), &cfg(), 0, true);
+        assert!(close(next.gain, 25.0));
+    }
+
+    #[test]
+    fn gain_is_capped_at_100() {
+        let (next, _) = step(state(1.0, 99.0), &snap(50.0, 500.0), &cfg(), 0, true);
+        assert!(close(next.gain, 100.0), "{}", next.gain);
+    }
+
+    #[test]
+    fn gain_never_reaches_zero() {
+        let mut current = state(1.0, 25.0);
+        for _ in 0..200 {
+            current = step(current, &snap(30.0, 0.0), &cfg(), 0, true).0;
+        }
+        assert!(close(current.gain, GAIN_MIN), "{}", current.gain);
+    }
+
+    #[test]
+    fn a_non_finite_measurement_does_not_poison_the_estimate() {
+        let (next, _) = step(state(1.0, 25.0), &snap(50.0, f32::NAN), &cfg(), 0, true);
+        assert!(close(next.gain, 25.0));
     }
 }
