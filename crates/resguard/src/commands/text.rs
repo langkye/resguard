@@ -1,6 +1,6 @@
 //! 命令行输出（README「命令」一节）：把 API 的应答变成给人看的几行字。纯函数，不碰 IO。
 
-use resguard_api::proto::{CleanupView, ControlView, HttpView, MemoryView, StatusResponse};
+use resguard_api::proto::{CleanupView, HttpView, StatusResponse};
 use resguard_core::model::Snapshot;
 
 use crate::fmt::{bytes, duration, pct, phase_label, ratio, zone_label};
@@ -162,6 +162,7 @@ pub fn cleanup_text(view: &CleanupView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use resguard_api::proto::{ControlView, MemoryView};
     use resguard_core::model::Snapshot;
 
     /// 一个样例状态：什么都在正常范围内。
