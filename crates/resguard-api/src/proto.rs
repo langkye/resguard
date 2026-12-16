@@ -12,16 +12,11 @@ use resguard_core::store::{EventRow, HistoryPoint};
 
 /// 运行时补丁里的一个字段。`Keep` = 请求里没带（不动）；`Set(None)` = 显式 `null`（放弃这个字段上写回配置文件失败的修改，
 /// 回到文件里的值）；`Set(Some(v))` = 新值。运行时修改怎么写回配置文件见子计划 3 Task 24。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Patch<T> {
+    #[default]
     Keep,
     Set(Option<T>),
-}
-
-impl<T> Default for Patch<T> {
-    fn default() -> Self {
-        Patch::Keep
-    }
 }
 
 impl<T: Copy> Patch<T> {

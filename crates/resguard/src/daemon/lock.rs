@@ -29,7 +29,8 @@ impl fmt::Display for LockError {
 /// 持有锁的句柄。丢弃即释放锁；`socket_path()` 是之后应当绑定的路径。
 #[derive(Debug)]
 pub struct InstanceLock {
-    file: File,
+    /// 只为持锁而活着：句柄不关，flock 就在，丢弃即释放。没有读它的地方，所以带下划线。
+    _file: File,
     socket_path: PathBuf,
 }
 
@@ -62,7 +63,7 @@ pub fn acquire(runtime_dir: &Path) -> Result<InstanceLock, LockError> {
     std::fs::remove_file(&socket_path)
         .or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
         .map_err(|e| LockError::Io(format!("无法清理残留的 socket {}：{e}", socket_path.display())))?;
-    Ok(InstanceLock { file, socket_path })
+    Ok(InstanceLock { _file: file, socket_path })
 }
 
 #[cfg(test)]
