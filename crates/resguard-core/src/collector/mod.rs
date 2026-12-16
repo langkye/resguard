@@ -2,9 +2,10 @@
 
 pub mod delta;
 pub mod proc;
-// macOS 模块与 `platform()` 随 Task 6 macOS 部分一起提交。
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 use crate::model::Snapshot;
 
@@ -27,4 +28,14 @@ pub trait Collector: Send {
     fn sample(&mut self, procs: &ProcIds, now_ms: i64) -> SampleResult;
     /// 逻辑核数：`max_workers = 0` 的默认值与增益初值用它。
     fn ncpu(&self) -> usize;
+}
+
+/// 当前平台的采集器。
+pub fn platform() -> Box<dyn Collector> {
+    #[cfg(target_os = "linux")]
+    { Box::new(linux::LinuxCollector::new()) }
+    #[cfg(target_os = "macos")]
+    { Box::new(macos::MacCollector::new()) }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    { compile_error!("ResGuard 只支持 Linux 与 macOS") }
 }
