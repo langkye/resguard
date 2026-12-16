@@ -1,0 +1,183 @@
+// 面板上的文字：服务状态、读数卡、表格视图、图例。前面都是纯函数，返回普通的数组与对象，
+// 能在 Node 里测；画到页面上的是最后四个函数。规矩（执行约定第六条）：文字一律用正文色，
+// 归属靠前面的图标或线段。
+
+import { el } from "./dom.mjs";
+import { formatBytes, formatDuration, formatPercent, formatTime } from "./model.mjs";
+
+/** 表格视图里最多列这么多行：再多就在图上看。 */
+export const TABLE_ROWS = 50;
+
+const ZONES = { below: "低于目标", inside: "死区内", above: "高于目标", warmup: "预热中" };
+const EVENT_KINDS = { info: "信息", warn: "警告", error: "错误", control: "控制" };
+const NO_STATUS = "还没拿到守护进程的状态";
+const NO_SAMPLE = "还没有采样";
+
+/** 死区：目标线上下各 `deadband` 个百分点。 */
+function bandOf(target, deadband) {
+  return { target, low: target - deadband, high: target + deadband };
+}
+
+/** CPU 图的目标线与死区：拿到状态就有，维持关着也画（TUI 相同）。 */
+export function cpuBand(status) {
+  return status ? bandOf(status.control.target_cpu, status.control.deadband) : null;
+}
+
+/** 内存图的目标线与死区：内存维持开着才有。 */
+export function memoryBand(status) {
+  const memory = status?.memory;
+  return memory?.enabled ? bandOf(memory.target_percent, memory.deadband_percent) : null;
+}
+
+/**
+ * 页首的服务状态，从要紧的到不要紧的。一条是一个图标加一句话：图标带着状态色，文字永远是正文色。
+ * `tone` 是 `good` / `warning` / `critical` / `neutral`，样式表里有对应的图标颜色。
+ */
+export function chips(status) {
+  if (!status) return [{ tone: "neutral", icon: "…", text: NO_STATUS }];
+  return [controlChip(status), memoryChip(status.memory), storeChip(status), httpChip(status.http)];
+}
+
+/** CPU 维持，从坏到好：采样失败、崩溃风暴、关着、饱和、运行。 */
+function controlChip(status) {
+  const { control } = status;
+  if (status.paused) return { tone: "critical", icon: "✕", text: `采样连续失败 ${status.fail_streak} 次，暂不增减` };
+  if (control.suspended) return { tone: "critical", icon: "✕", text: "崩溃风暴：暂不增加 worker" };
+  if (!control.enabled) return { tone: "neutral", icon: "⏸", text: "CPU 维持已关闭" };
+  if (control.saturated) return { tone: "warning", icon: "!", text: "饱和：worker 已到上限" };
+  return { tone: "good", icon: "✓", text: `CPU 维持运行，${ZONES[control.zone] ?? control.zone}` };
+}
+
+/** 内存维持，从坏到好：关着、崩溃风暴、底线触发、等待重填、恢复中、运行。 */
+function memoryChip(memory) {
+  if (!memory.enabled) return { tone: "neutral", icon: "⏸", text: "内存维持已关闭" };
+  if (memory.suspended) return { tone: "critical", icon: "✕", text: "崩溃风暴：暂不重建 holder" };
+  if (memory.phase === "floor-tripped") return { tone: "warning", icon: "!", text: "内存安全底线已触发，持有的内存已全部释放" };
+  // 底线触发之后先等一段再重填（指数退避），免得立刻又触底
+  if (memory.phase === "backoff") return { tone: "warning", icon: "!", text: "内存安全底线触发后已回到恢复线，等待重填" };
+  if (memory.phase === "recovering") return { tone: "warning", icon: "!", text: "内存安全底线触发后回升中，半速重填" };
+  return { tone: "good", icon: "✓", text: "内存维持运行" };
+}
+
+function storeChip(status) {
+  return status.store_degraded
+    ? { tone: "critical", icon: "✕", text: "存储降级：历史只在内存里" }
+    : { tone: "good", icon: "✓", text: "存储正常" };
+}
+
+/** 与 TUI 的 `http_label` 同一套话。 */
+function httpChip(http) {
+  if (!http.enabled) return { tone: "neutral", icon: "⏸", text: "HTTP 关" };
+  return http.listening
+    ? { tone: "good", icon: "✓", text: `HTTP 开 ${http.listen}` }
+    : { tone: "critical", icon: "✕", text: "HTTP 开，但没在监听" };
+}
+
+/** 页首的一行：最近一次状态是什么时候生成的，守护进程跑了多久。 */
+export function sampledLine(status) {
+  if (!status) return NO_STATUS;
+  return `采样时间 ${formatTime(status.ts)}   运行 ${formatDuration(status.uptime_ms)}`;
+}
+
+/** 四张读数卡，与 TUI 标题行同样的读数。还没有采样时读数是破折号。 */
+export function tiles(status) {
+  if (!status) return [{ label: "整机 CPU", value: "—", note: NO_STATUS }];
+  const { snapshot, control, memory } = status;
+  if (!snapshot) {
+    return ["整机 CPU", "ResGuard 自身", "worker", "已用内存"].map((label) => ({ label, value: "—", note: NO_SAMPLE }));
+  }
+  const target = `目标 ${formatPercent(control.target_cpu)} ±${formatPercent(control.deadband)}`;
+  const budget = control.saturated ? `预算 ${control.d.toFixed(2)}，饱和：worker 已到上限` : `预算 ${control.d.toFixed(2)}`;
+  return [
+    { label: "整机 CPU", value: formatPercent(snapshot.cpu_total), note: control.enabled ? target : `控制已关闭（${target}）` },
+    { label: "ResGuard 自身", value: formatPercent(snapshot.load_worker + snapshot.load_holder), note: `worker ${formatPercent(snapshot.load_worker)}，holder ${formatPercent(snapshot.load_holder)}` },
+    { label: "worker", value: `${control.workers} / ${control.max_workers}`, note: budget },
+    { label: "已用内存", value: formatPercent((100 * snapshot.mem_used) / snapshot.mem_total), note: memoryNote(status) },
+  ];
+}
+
+/** 内存卡下面的一句，与 TUI 的 `memory_now` 相同。持有量与命令不一致时把命令值也写出来（M4）。 */
+function memoryNote(status) {
+  const { memory } = status;
+  if (!memory.enabled) return "维持已关闭";
+  const target = `目标 ${formatPercent(memory.target_percent)}`;
+  if (memory.held_bytes === 0) return target;
+  const held = `持有 ${formatBytes(memory.held_bytes)}`;
+  const commanded = memory.held_bytes === memory.held_target_bytes ? "" : `（命令 ${formatBytes(memory.held_target_bytes)}）`;
+  return `${target}，${held}${commanded}`;
+}
+
+/** 历史点 → CPU 图的表格视图：时间、整机、ResGuard 自身。 */
+export function cpuTable(points) {
+  return {
+    columns: ["时间", "整机 CPU %", "ResGuard 自身 %"],
+    rows: historyTable(points, (point) => [formatPercent(point.cpu_total), formatPercent(point.load_worker + point.load_holder)]),
+  };
+}
+
+/** 历史点 → 内存图的表格视图：时间、已用百分比。内存总量还不知道时百分比是破折号。 */
+export function memoryTable(points, memTotal) {
+  const percent = (point) => (memTotal > 0 ? formatPercent((100 * point.mem_used) / memTotal) : "—");
+  return { columns: ["时间", "已用内存 %"], rows: historyTable(points, (point) => [percent(point)]) };
+}
+
+/**
+ * 表格的行，新的在前。点比 `TABLE_ROWS` 多时等距抽样，第一个点与最后一个点一定在。
+ * `cells` 把一个点变成一行里时间之后的那几格。
+ */
+function historyTable(points, cells) {
+  // 步长这样取，行数（含最后补上的那个点）正好不超过 TABLE_ROWS
+  const step = Math.ceil(Math.max(0, points.length - 1) / (TABLE_ROWS - 1));
+  const kept = points.filter((_point, index) => index % step === 0 || index === points.length - 1);
+  return kept
+    .slice()
+    .reverse()
+    .map((point) => [formatTime(point.ts), ...cells(point)]);
+}
+
+/** 事件列表：守护进程给的顺序（新的在前）。级别写成中文；认不得的级别原样写。 */
+export function eventTable(events) {
+  return {
+    columns: ["时间", "级别", "内容"],
+    rows: events.map((event) => [formatTime(event.ts), EVENT_KINDS[event.kind] ?? event.kind, event.message]),
+  };
+}
+
+/** CPU 图的图例，与 TUI 相同的四项。`colors` 里有 `machine`、`own`、`reference` 三个颜色。 */
+export function cpuLegend(colors) {
+  return [
+    { label: "整机", color: colors.machine },
+    { label: "ResGuard 自身", color: colors.own },
+    { label: "目标", color: colors.reference },
+    { label: "死区", color: colors.reference, dashed: true },
+  ];
+}
+
+/** 页首的状态条。 */
+export function renderChips(list, chips) {
+  list.replaceChildren(...chips.map(({ tone, icon, text }) => el("li", `chip tone-${tone}`, null, el("span", "chip-icon", icon), text)));
+}
+
+/** 读数卡。 */
+export function renderTiles(tiles, cards) {
+  const card = ({ label, value, note }) => el("div", "tile", null, el("div", "tile-label", label), el("div", "tile-value", value), el("div", "tile-note", note));
+  tiles.replaceChildren(...cards.map(card));
+}
+
+/** 一张表，第一行是表头。 */
+export function renderTable(element, { columns, rows }) {
+  const row = (tag, cells) => el("tr", "", null, ...cells.map((text) => el(tag, "", text)));
+  element.replaceChildren(el("table", "", null, el("thead", "", null, row("th", columns)), el("tbody", "", null, ...rows.map((cells) => row("td", cells)))));
+}
+
+/** 图例：文字是正文色，前面一段线（死区是虚线）带着序列色。 */
+export function renderLegend(list, entries) {
+  const key = ({ label, color, dashed }) => {
+    const line = el("span", dashed ? "key-line dashed" : "key-line");
+    // 虚线那条是样式表里的一道渐变，跟着 `color` 走
+    if (dashed) line.style.color = color;
+    else line.style.backgroundColor = color;
+    return el("li", "key", null, line, label);
+  };
+  list.replaceChildren(...entries.map(key));
+}
