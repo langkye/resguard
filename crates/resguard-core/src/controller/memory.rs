@@ -73,6 +73,11 @@ pub fn pct_bytes(total: u64, percent: f32) -> u64 {
     (total as f64 * percent as f64 / 100.0) as u64
 }
 
+/// holder 的块尺寸（M5）：总内存的 1%，限制在 1–64 MiB。
+pub fn block_size_for(mem_total: u64) -> usize {
+    (mem_total / 100).clamp(1024 * 1024, 64 * 1024 * 1024) as usize
+}
+
 /// 一个 tick。`held_res` 是 holder 上报的实际驻留量；`holder_alive` 为 false 表示 holder 进程不在。
 pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cfg: &MemConfig, now_ms: i64, allow_change: bool) -> (MemState, MemAction) {
     if !cfg.enabled {
@@ -289,5 +294,13 @@ mod tests {
         assert_eq!(next.held_cmd, held);
         let (next, _) = step(filled(held), &snap(8 * GIB - 100 * MIB), held, true, &cfg(), 0, false);
         assert_eq!(next.held_cmd, 0);
+    }
+
+    #[test]
+    fn block_size_is_one_percent_of_total_memory_clamped_to_1_to_64_mib() {
+        // M5：小内存机器上 64 MB 的块比内存死区还大，会造成量化振荡
+        assert_eq!(block_size_for(512 * MIB), (512 * MIB / 100) as usize);
+        assert_eq!(block_size_for(64 * MIB), 1024 * 1024); // 下限 1 MiB
+        assert_eq!(block_size_for(8 * GIB), 64 * 1024 * 1024); // 上限 64 MiB
     }
 }
