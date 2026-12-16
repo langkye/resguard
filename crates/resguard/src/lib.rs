@@ -6,3 +6,4 @@ pub mod commands;
 pub mod daemon;
 pub mod fmt;
 pub mod timefmt;
+pub mod tui;
