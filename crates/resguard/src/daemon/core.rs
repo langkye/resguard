@@ -550,12 +550,16 @@ mod tests {
 
     #[test]
     fn a_crashing_worker_storm_slows_the_loop_and_is_reported_once() {
-        // worker 的上限显式放宽到 64：默认上限跟着可见核数走，小机器上只有几个，D 会在风暴之前就顶到它，之后就验不出「暂停结束后 D 继续上调」
-        let config = config::parse("[control]\nmax_workers = 64\n[api]\nhttp_enabled = false\n").unwrap();
-        let mut rig = Rig::with_config(FakeCollector::steady(idle()), config);
+        // 第一拍 CPU 低于目标：D = 0.8，拉起 1 个 worker，它一启动就退。
+        // 之后的读数都落在目标带里，D 停在 0.8：等 4 次退出被回收的这段时间里 D 不会自己往上爬，
+        // 爬到哪儿也就与机器快慢无关。要是每拍都低于目标，D 按指数上涨，不到一秒就顶到上限，
+        // 机器一卡，「暂停结束后 D 继续上调」就验不出来。
+        let collector = FakeCollector::steady(low_memory());
+        collector.push(SampleResult::Data(Box::new(idle())));
+        let mut rig = Rig::new(collector);
+        std::fs::write(rig.dir.path().join("crash"), "cpu").unwrap();
         rig.tick();
         assert_eq!(rig.core.status().control.workers, 1);
-        std::fs::write(rig.dir.path().join("crash"), "cpu").unwrap();
         // 一分钟内第 4 次退出：进入暂停，报一次 error
         let events = rig.tick_until(|core| core.status().control.suspended);
         assert_eq!(storm_errors(&events), 1, "进入暂停时只报一次：{events:?}");
@@ -567,8 +571,12 @@ mod tests {
         assert!(status.control.suspended, "还在崩，暂停一直在延长");
         assert!(close(status.control.d, held_d), "暂停期内 D 不上调：{}", status.control.d);
         assert!(status.control.workers > 0, "崩溃的 worker 下一拍就补回");
-        // 不崩了：60 秒内没有新的退出，暂停结束，D 恢复上调
+        // 不崩了：60 秒内没有新的退出，暂停结束。读数回到目标带以下，D 恢复上调
         std::fs::write(rig.dir.path().join("crash"), "").unwrap();
+        // 够 tick_until 走满 150 拍：暂停期里的读数不要紧，暂停一结束那一拍的读数必须是「低于目标」
+        for _ in 0..150 {
+            rig.collector.push(SampleResult::Data(Box::new(idle())));
+        }
         let _ = rig.tick_until(|core| !core.status().control.suspended);
         let status = rig.core.status();
         assert!(status.control.d > held_d, "暂停结束后 D 继续上调：{}", status.control.d);
