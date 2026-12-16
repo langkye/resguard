@@ -387,3 +387,33 @@ resguard/
 | E-59 | O-1（用户裁定后已修，提交 466df02）：Task 34 的 `write_config` 整份覆写会把脚手架统一给出的 `[store] path`、`[api] http_enabled = false` 与 `[memory] enabled` 一起冲掉——热重载测试覆写并重载之后，守护进程以默认值重新打开 HTTP（127.0.0.1:7788）并重新开启内存维持，与脚手架「HTTP 关着、不占默认端口」的承诺相抵（实测：7788 上采样到 9 次应答、`memory.enabled=True`）。改为打补丁式合并（补丁里的表按键合并进现有文件，键没提到的保留；补丁不是合法 TOML 时按原文写入；`via_rename` 路径不变），夹具 `config_with_target` 补上 `[memory] enabled = false`，新增测试 `a_reload_only_changes_the_parts_the_test_wrote`（重载后 HTTP 与内存维持仍是关着的） | 子计划 3 Task 34 Step 1（`write_config` 与测试块） |
 | E-60 | O-2（用户裁定后已修，提交 8a7c8c6）：Task 33 脚手架 `poll` 只在 10 秒超时的断言里看一眼子进程状态，守护进程在等待期间退出（配置非法、崩溃、被杀）要空等满 10 秒才失败，失败原因还混在超时信息里。改为每轮探测先查 `try_wait`，退出就立即带着退出状态与 stderr 失败；超时兜底不变。新增测试 `a_daemon_that_dies_while_waiting_fails_immediately_with_reason`（SIGKILL 后 5 秒内失败并说明进程已退出） | 子计划 3 Task 33 Step 1 的脚手架块 |
 | E-61 | O-3（用户裁定：暂缓）：Task 33 的 `warn_foreign_instances` 只看 `/run` 与 `/run/user/*`，本机（macOS、非 root、`/run` 不存在）触发不了，`launch.rs` 里告警那一行没有被任何集成测试或冒烟实际执行过；`paths` 的单测覆盖了判定本身。真机路径的覆盖暂缓到子计划 5 的 Linux 容器 e2e | 子计划 3 Task 33 Step 3 的实现块 |
+| E-62 | Task 35 Step 2/4 的 `cargo test -p resguard fmt commands`：cargo test 只收一个过滤词（同 E-38），改 `cargo test -p resguard -- fmt commands` | 子计划 4 Task 35 Step 2/4 的 Run 行 |
+| E-63 | Task 35 `commands/text.rs` 顶层导入 `ControlView`/`MemoryView` 只在测试夹具用，非测试构建报 unused（clippy `-D warnings` 拒收）：顶层去掉这两个，测试模块内自行导入（修复提交 aee744f） | 子计划 4 Task 35 Step 3 的实现块 |
+| E-64 | Task 35 `for args in [["status"], …]`：三个数组字面量长度不一，推不出统一的 `[&[&str]]`（E0277）。改 `let attempts: [&[&str]; 3]`，断言不动 | 子计划 4 Task 35 Step 1 的测试块 |
+| E-65 | Task 35 `commands/mod.rs` 的 `use resguard::client::…`：库内模块（E0433），改 `use crate::client::…` | 子计划 4 Task 35 Step 8 的实现块 |
+| E-66 | Task 35 `switch_http` 末行 `Ok((view, view.enabled && followed))`：元组从左到右求值 E0382（同 E-35），先绑局部变量再返回 | 子计划 4 Task 35 Step 8 的实现块 |
+| E-67 | Task 35 脚手架 `http_request` 把 `write_request` 写到 `BufReader` 上（非 `Write`，同 E-30）：先写 `TcpStream` 再包 `BufReader` 读 | 子计划 4 Task 35 Step 6 的脚手架块 |
+| E-68 | Task 35 launch 结构体字面量 `child,`：E-51 之后字段是 `RefCell<Child>`，要 `child: RefCell::new(child)` | 子计划 4 Task 35 Step 6 的脚手架块 |
+| E-69 | Task 36 `tui/model.rs` 的 `use resguard::client::ClientError`：库内模块（E0433），改 `crate::client` | 子计划 4 Task 36 Step 3 的实现块 |
+| E-70 | Task 36 测试 `Window::ALL.map(Window::from_key)`：`from_key` 收 `u8`，类型对不上——改 `[1_u8, 2, 3, 4, 5].map(Window::from_key)`，断言不动 | 子计划 4 Task 36 Step 1 的测试块 |
+| E-71 | Task 36 测试对 `bool` 用 `assert_eq!(…, true)`：撞 clippy 的 `bool_assert_comparison`（`-D warnings` 拒收），改 `assert!(…)` | 子计划 4 Task 36 Step 1 的测试块 |
+| E-72 | Task 37 `Marker` 在 `ratatui::symbols` 里，不在 `widgets` | 子计划 4 Task 37 Step 3 的实现块 |
+| E-73 | Task 37 `Terminal::into_backend()` 不存在：改 `terminal.backend().buffer().clone()` | 子计划 4 Task 37 Step 1 的测试块 |
+| E-74 | Task 37 逐行助手改名 `render_lines`，按符号宽度跳过宽字符的续格（CJK 占两格、续格是空白，逐格拼会把中文切碎） | 子计划 4 Task 37 Step 1 的测试块 |
+| E-75 | Task 37 测试夹具用到 `ControlView`/`EventDto`/`MemoryView`，计划没给导入：测试模块内自行导入 | 子计划 4 Task 37 Step 1 的测试块 |
+| E-76 | Task 37 `event_lines` 的 `collect()` 无类型标注（E0282）：标 `Vec<Line<'static>>` | 子计划 4 Task 37 Step 3 的实现块 |
+| E-77 | Task 37 `Buffer::get(x, y)` 已弃用：用 `&buffer[(x, y)]`；`unicode-width = "0.2"` 加为 `resguard` 的 dev-dependencies（ratatui 的传递依赖里本来就有） | 子计划 4 Task 37 Step 1 的测试块与 Cargo.toml |
+| E-78 | Task 38 `tui/run.rs` 的 `use resguard::client::…`：库内模块（E0433），改 `crate::client` | 子计划 4 Task 38 Step 3 的实现块 |
+| E-79 | Task 38 Step 2/4 的 `cargo test -p resguard tui::console tui::run`：只收一个过滤词（同 E-38），改 `cargo test -p resguard tui::` | 子计划 4 Task 38 Step 2/4 的 Run 行 |
+| E-80 | Task 38 测试 `wait(10_500)` 期望写成了 500 毫秒，与同函数末行自证的「最多等 250 毫秒」矛盾：改 250（`LONGEST_WAIT_MS` 上限） | 子计划 4 Task 38 Step 1 的测试块 |
+| E-81 | Task 38 三处历史查询期望值错位：`1699991000000`→`1699999100000`、`1699997000100`→`1699999100100`、`from=14000`→`from=-885000`（窗口起点少一位数字、100 毫秒错位、当前时间倒推 15 分钟再回放 15 秒） | 子计划 4 Task 38 Step 1 的测试块 |
+| E-82 | Task 38 `TermConsole::draw`：`Terminal::draw` 返回 `io::Result<CompletedFrame>`，要 `?; Ok(())` 才对得上 `Console::draw` 的签名 | 子计划 4 Task 38 Step 3 的实现块 |
+| E-83 | Task 38 `refresh_status`：`load` 的 `?` 要求返回 `Result<(), ClientError>`——出错既记提示（`show_failure`）又传回错误；周期刷新那一路用 `let _ =` | 子计划 4 Task 38 Step 3 的实现块 |
+| E-84 | Task 38 `FakeDaemon.control` 的脚本要被请求消耗，`front().cloned()` 不消耗（第二次按键还是旧应答）又要求 `ClientError: Clone`：字段与两处构造包 `RefCell`，方法里 `borrow_mut().pop_front()` | 子计划 4 Task 38 Step 1 的测试块 |
+| E-85 | Task 38 `play` 返回 `Session<'_>`：匿名生命周期进不了返回位置（E0106），显式写 `<'a>` | 子计划 4 Task 38 Step 1 的测试块 |
+| E-86 | Task 38 `console.rs` 顶层导入 `KeyEvent` 只在测试用（非测试构建 unused）：移进测试模块；计划的 `console.rs` 没带测试，实现按 TDD 补 `key_of` 的两个测试 | 子计划 4 Task 38 Step 3 的实现块 |
+| E-87 | Task 38 `tui/mod.rs`：模块与入口函数同名，`main.rs` 的 `tui::run(...)` 缺 `pub use run::run;` 会解析到模块名上（E0423） | 子计划 4 Task 38 Step 1 的 mod.rs 说明 |
+| E-88 | Task 43 `api_router` 定义在 `router` 模块、未在 crate 根重导出：`use crate::{api_router, …}` 编不过，改 `use crate::router::api_router;` | 子计划 4 Task 43 Step 3 的实现块 |
+| E-89 | Task 43 axum 0.8 的 `{*path}` 通配捕获不带前导斜杠（如 `app.mjs`），而 `asset_path` 收带斜杠的 URL 路径：处理器里补 `format!("/{path}")` | 子计划 4 Task 43 Step 3 的实现块 |
+| E-90 | Task 43 `launch.rs` 的 `let backend: Arc<dyn Backend> = Arc::clone(shared)`：泛型推断处不做 unsize 强转（E0308），保留 `shared.clone()` | 子计划 4 Task 43 Step 8 的实现块 |
+| E-91 | Task 43 测试助手 `quoted_paths` 只按引号劈开会把模块里带双引号的正则（`csv.mjs` 的 CSV 转义 `/"/g`）劈成 `/g, '` 这样的碎片去请求：加「普通路径字符」过滤，断言语义不动 | 子计划 4 Task 43 Step 6 的测试块 |

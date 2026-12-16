@@ -109,6 +109,7 @@ pub mod text;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use resguard_api::proto::{ControlView, MemoryView};
     use resguard_core::model::Snapshot;
 
     /// 一个样例状态：什么都在正常范围内。
@@ -244,7 +245,9 @@ mod tests {
 
 - [ ] **Step 2：确认失败**
 
-Run: `cargo test -p resguard fmt commands`
+Run: `cargo test -p resguard -- fmt commands`
+
+> 勘误（2026-12-16，总览 E-62）：cargo test 只收一个过滤词（同 E-38），`fmt commands` 要放在 `--` 之后一起传给测试二进制。
 
 预期：构建失败，`fmt.rs` 与 `text.rs` 的测试里 `cannot find function bytes`（`duration`、`status_text` 等同样找不到）。
 
@@ -325,7 +328,7 @@ pub fn ratio(part: u64, whole: u64) -> f32 {
 ```rust
 //! 命令行输出（README「命令」一节）：把 API 的应答变成给人看的几行字。纯函数，不碰 IO。
 
-use resguard_api::proto::{CleanupView, ControlView, HttpView, MemoryView, StatusResponse};
+use resguard_api::proto::{CleanupView, HttpView, StatusResponse};
 use resguard_core::model::Snapshot;
 
 use crate::fmt::{bytes, duration, pct, phase_label, ratio, zone_label};
@@ -456,9 +459,13 @@ pub fn cleanup_text(view: &CleanupView) -> String {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-63）：`ControlView`、`MemoryView` 只在测试夹具里用到，顶层导入它们会在非测试构建报 unused（clippy `-D warnings` 拒收）——顶层导入去掉这两个，测试模块内自行 `use resguard_api::proto::{ControlView, MemoryView};`（修复提交 aee744f）。
+
 - [ ] **Step 4：确认通过**
 
-Run: `cargo test -p resguard fmt commands`
+Run: `cargo test -p resguard -- fmt commands`
+
+> 勘误（2026-12-16，总览 E-62）：同上，命令补 `--`。
 
 预期：`fmt` 为 `5 passed`，`commands::text` 为 `5 passed`。
 
@@ -586,13 +593,16 @@ fn without_a_daemon_every_command_fails_with_a_hint() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    for args in [["status"], ["http", "on"], ["cleanup"]] {
+    let attempts: [&[&str]; 3] = [["status"], ["http", "on"], ["cleanup"]];
+    for args in attempts {
         let output = run(dir.path(), &args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(stderr(&output).contains("连不上守护进程"), "{args:?}：{}", stderr(&output));
     }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-64）：三个数组字面量长度不一，`for args in [["status"], …]` 推不出统一的 `[&[&str]]`（E0277）——先把三次尝试绑成 `let attempts: [&[&str]; 3]`，断言不动。
 
 `crates/resguard/tests/cli.rs` 末尾追加：
 
@@ -645,7 +655,7 @@ use resguard_api::proto::{EventDto, StatusResponse};
         let stderr = dir.path().join("stderr.log");
         let child = spawn(&dir.path().join("config.toml"), dir.path(), Stdio::from(std::fs::File::create(&stderr).unwrap()));
         let daemon = Self {
-            child,
+            child: RefCell::new(child),
             root: dir.path().to_path_buf(),
             config_path: dir.path().join("config.toml"),
             socket: dir.path().join("resguard.sock"),
@@ -656,6 +666,8 @@ use resguard_api::proto::{EventDto, StatusResponse};
         daemon
     }
 ```
+
+> 勘误（2026-12-16，总览 E-68）：E-51 之后 `Daemon.child` 是 `RefCell<Child>`，结构体字面量要写 `child: RefCell::new(child),`（文件顶部也要 `use std::cell::RefCell;`）。
 
 (3) 文件末尾追加：
 
@@ -670,11 +682,15 @@ pub fn free_address() -> String {
 pub fn http_request(listen: &str, method: &str, path: &str) -> Option<http1::Message> {
     let stream = TcpStream::connect(listen).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    let mut stream = TcpStream::connect(listen).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    http1::write_request(&mut stream, method, path, None).ok()?;
     let mut reader = BufReader::new(stream);
-    http1::write_request(&mut reader, method, path, None).ok()?;
     http1::read_message(&mut reader).ok()
 }
 ```
+
+> 勘误（2026-12-16，总览 E-67）：`BufReader` 不实现 `Write`，`write_request` 得先写到 `TcpStream`，再包 `BufReader` 读应答（同 E-30）。
 
 - [ ] **Step 7：确认失败**
 
@@ -745,7 +761,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use resguard::client::{Client, ClientError};
+use crate::client::{Client, ClientError};
 use resguard_api::proto::{CleanupBody, HttpPatch, HttpView, Patch};
 
 use crate::cli::Switch;
@@ -789,7 +805,9 @@ fn switch_http(client: &Client, enabled: bool) -> Result<(HttpView, bool), Clien
     let view = client.set_http(&HttpPatch { enabled: Patch::Set(Some(enabled)) })?;
     // 调用方可能紧接着去连（或去占）这个端口：等结果出来再返回
     let followed = wait_listening(client, view.enabled);
-    Ok((view, view.enabled && followed))
+    // 元组的两项从左到右求值：先绑局部变量，`view.enabled` 借用结束后再构造 Ok
+    let listening = view.enabled && followed;
+    Ok((view, listening))
 }
 
 /// 反复查状态，直到 HTTP 的监听状态等于 `wanted`。超过 `LISTEN_WAIT`、或状态查不了，都当作没跟上。
@@ -828,6 +846,8 @@ fn report(result: Result<String, ClientError>) -> ExitCode {
     }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-65/E-66）：库内模块要用 `crate::client::…`，`resguard::client` 只在集成测试里成立（E0433）；`switch_http` 末行元组从左到右求值，`view.enabled && followed` 会先动 `view` 再整体 move 进 `Ok`，E0382——先绑局部变量 `listening` 再返回（同 E-35）。
 
 - [ ] **Step 9：确认通过**
 
@@ -899,7 +919,7 @@ mod tests {
         // 启停：发的是「取反」
         let (next, request) = at(30.0).on_key(Key::Toggle, NOW_MS);
         assert_eq!(request, Some(Request::SetEnabled(false)));
-        assert_eq!(next.status.as_ref().unwrap().control.enabled, true, "应答回来之前，界面上的数字不动");
+        assert!(next.status.as_ref().unwrap().control.enabled, "应答回来之前，界面上的数字不动");
         // 上下键：目标每次挪 1 个百分点
         let (next, request) = at(30.0).on_key(Key::Up, NOW_MS);
         assert_eq!(request, Some(Request::SetTarget(31.0)));
@@ -960,7 +980,7 @@ mod tests {
 
     #[test]
     fn windows_match_their_keys_and_spans() {
-        assert_eq!(Window::ALL.map(Window::from_key), [Some(Window::Min5), Some(Window::Min15), Some(Window::Hour1), Some(Window::Hour6), Some(Window::Day24)]);
+        assert_eq!([1_u8, 2, 3, 4, 5].map(Window::from_key), [Some(Window::Min5), Some(Window::Min15), Some(Window::Hour1), Some(Window::Hour6), Some(Window::Day24)]);
         assert_eq!((Window::from_key(0), Window::from_key(6)), (None, None));
         assert_eq!(Window::ALL.map(Window::ms), [300_000, 900_000, 3_600_000, 21_600_000, 86_400_000]);
         assert_eq!(Window::ALL.map(Window::label), ["5 分钟", "15 分钟", "1 小时", "6 小时", "24 小时"]);
@@ -977,6 +997,8 @@ mod tests {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-70/E-71）：`Window::from_key` 收 `u8`，`Window::ALL.map(Window::from_key)` 类型对不上——改 `[1_u8, 2, 3, 4, 5].map(Window::from_key)`，断言内容不动；对 `bool` 用 `assert_eq!(…, true)` 会撞 clippy 的 `bool_assert_comparison`（`-D warnings` 拒收），改 `assert!(…)`。
+
 - [ ] **Step 2：确认失败**
 
 Run: `cargo test -p resguard tui::model`
@@ -991,7 +1013,7 @@ Run: `cargo test -p resguard tui::model`
 //! TUI 的数据模型：面板上有什么、按了什么键、该向守护进程发什么。按值进、按值出，不碰 IO。
 //! 事件循环（`run`）只认这里的类型；画面（`view`）只读这里的 `Model`。
 
-use resguard::client::ClientError;
+use crate::client::ClientError;
 use resguard_api::proto::{ControlView, EventDto, HistoryPointDto, StatusResponse};
 use resguard_core::config::limits;
 
@@ -1177,6 +1199,8 @@ fn nudge(target: f32, delta: f32) -> Option<Request> {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-69）：`model.rs` 在 `resguard` 库内，`use resguard::client::…` 是库外视角（E0433）——改成 `use crate::client::ClientError;`。
+
 - [ ] **Step 4：确认通过**
 
 Run: `cargo test -p resguard tui::model`
@@ -1226,6 +1250,7 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
     use ratatui::Terminal;
+    use resguard_api::proto::{ControlView, EventDto, MemoryView};
     use resguard_core::model::Snapshot;
 
     use super::super::model::NOTICE_MS;
@@ -1278,13 +1303,23 @@ mod tests {
     fn render(model: &Model, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| draw(frame, model, NOW_MS)).unwrap();
-        terminal.into_backend().buffer().clone()
+        terminal.backend().buffer().clone()
     }
 
     /// 一帧的文字：一行一个元素，去掉行尾空格。
-    fn lines(buffer: &Buffer) -> Vec<String> {
+    /// 宽字符（比如中文）在缓冲区里占两格、续格是空白：按符号宽度跳过续格，拼回原文。
+    fn render_lines(buffer: &Buffer) -> Vec<String> {
         (0..buffer.area.height)
-            .map(|y| (0..buffer.area.width).map(|x| buffer.get(x, y).symbol()).collect::<String>().trim_end().to_owned())
+            .map(|y| {
+                let mut line = String::new();
+                let mut x = 0;
+                while x < buffer.area.width {
+                    let symbol = buffer[(x, y)].symbol();
+                    line.push_str(symbol);
+                    x += symbol.width().max(1) as u16;
+                }
+                line.trim_end().to_owned()
+            })
             .collect()
     }
 
@@ -1293,7 +1328,7 @@ mod tests {
         let mut rows = BTreeMap::new();
         for y in 0..buffer.area.height {
             for x in 0..buffer.area.width {
-                let cell = buffer.get(x, y);
+                let cell = &buffer[(x, y)];
                 let is_line = cell.symbol().chars().any(|ch| ('\u{2800}'..='\u{28ff}').contains(&ch));
                 if is_line && cell.fg == color {
                     *rows.entry(y).or_insert(0) += 1;
@@ -1305,15 +1340,15 @@ mod tests {
 
     #[test]
     fn the_header_sums_up_cpu_and_memory() {
-        let lines = lines(&render(&model(), WIDTH, HEIGHT));
+        let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
         assert!(lines[0].starts_with("ResGuard   CPU 31.2%（目标 30.0%，worker 2/4）   内存 25.0%（目标 40.0%，持有 1.0 GiB）"), "{lines:?}");
-        let lines = lines(&render(&Model::new(), WIDTH, HEIGHT));
+        let lines = render_lines(&render(&Model::new(), WIDTH, HEIGHT));
         assert!(lines[0].contains("还没有拿到"), "{lines:?}");
     }
 
     #[test]
     fn the_state_line_names_the_zone_the_budget_and_the_window() {
-        let lines = lines(&render(&model(), WIDTH, HEIGHT));
+        let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
         for fragment in ["死区内", "预算 1.50", "存储 正常", "时间窗 15 分钟"] {
             assert!(lines[1].contains(fragment), "缺「{fragment}」：{:?}", lines[1]);
         }
@@ -1325,7 +1360,7 @@ mod tests {
             store_degraded: true,
             ..Default::default()
         };
-        let lines = lines(&render(&Model::new().with_status(flagged, NOW_MS).with_window(Window::Day24), 200, HEIGHT));
+        let lines = render_lines(&render(&Model::new().with_status(flagged, NOW_MS).with_window(Window::Day24), 200, HEIGHT));
         for fragment in ["控制已关闭", "饱和", "采样连续失败 10 次", "存储 降级", "时间窗 24 小时"] {
             assert!(lines[1].contains(fragment), "缺「{fragment}」：{:?}", lines[1]);
         }
@@ -1333,7 +1368,7 @@ mod tests {
 
     #[test]
     fn a_notice_takes_the_second_state_line() {
-        let lines = lines(&render(&model().noted("控制请求失败：范围不对", NOW_MS), WIDTH, HEIGHT));
+        let lines = render_lines(&render(&model().noted("控制请求失败：范围不对", NOW_MS), WIDTH, HEIGHT));
         assert_eq!(lines[2], "控制请求失败：范围不对");
         assert_eq!(lines(&render(&model(), WIDTH, HEIGHT))[2], "", "没有提示时这一行是空的");
         // 过了保留期的提示不再显示
@@ -1364,7 +1399,7 @@ mod tests {
 
     #[test]
     fn per_core_meters_show_every_core() {
-        let text = lines(&render(&model(), WIDTH, HEIGHT)).join("\n");
+        let text = render_lines(&render(&model(), WIDTH, HEIGHT)).join("\n");
         assert!(text.contains("各核 CPU（4 个）"), "{text}");
         for meter in [" 0 ██████░░  75%", " 1 ████░░░░  50%", " 2 ░░░░░░░░   0%", " 3 ████████ 100%"] {
             assert!(text.contains(meter), "缺「{meter}」：{text}");
@@ -1372,7 +1407,7 @@ mod tests {
         // 核多的机器：一行 5 个、最多 4 行，只画前 20 个，并且说明画了多少
         let many = StatusResponse { snapshot: Some(Snapshot { cpu_cores: vec![10.0; 64], ..Default::default() }), ..Default::default() };
         assert_eq!((per_row(100), meter_rows(64, 100)), (5, 4));
-        let text = lines(&render(&Model::new().with_status(many, NOW_MS), 100, 40)).join("\n");
+        let text = render_lines(&render(&Model::new().with_status(many, NOW_MS), 100, 40)).join("\n");
         assert!(text.contains("各核 CPU（共 64 个，画出前 20 个）"), "{text}");
         assert!(text.contains("19 █░░░░░░░  10%"), "{text}");
     }
@@ -1380,7 +1415,7 @@ mod tests {
     #[test]
     fn events_are_newest_first_and_errors_stand_out() {
         let buffer = render(&model(), WIDTH, HEIGHT);
-        let lines = lines(&buffer);
+        let lines = render_lines(&buffer);
         let error_at = lines.iter().position(|line| line.contains("[error] HTTP 起不来")).expect("错误事件在列表里");
         let control_at = lines.iter().position(|line| line.contains("[control] CPU worker 数")).expect("控制事件在列表里");
         assert!(error_at < control_at, "新的在前：{lines:?}");
@@ -1392,19 +1427,21 @@ mod tests {
 
     #[test]
     fn the_keys_line_is_exact() {
-        let lines = lines(&render(&model(), WIDTH, HEIGHT));
+        let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
         assert_eq!(lines[usize::from(HEIGHT) - 1], "s 启停   +/- 目标   1–5 时间窗   q 退出");
     }
 
     #[test]
     fn a_small_terminal_keeps_the_header_the_state_and_the_keys() {
-        let lines = lines(&render(&model(), 80, 24));
+        let lines = render_lines(&render(&model(), 80, 24));
         assert!(lines[0].starts_with("ResGuard"), "{lines:?}");
         assert!(lines[1].contains("死区内"), "{lines:?}");
         assert_eq!(lines[23], "s 启停   +/- 目标   1–5 时间窗   q 退出");
     }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-73/E-74/E-75/E-77）：`Terminal` 没有 `into_backend()`——用 `terminal.backend().buffer().clone()`；逐行助手改名 `render_lines`，并按符号宽度跳过宽字符的续格（CJK 占两格、续格是空白，直接逐格拼会把中文切碎）；`Buffer::get(x, y)` 已弃用，用 `&buffer[(x, y)]`；测试夹具用到的 `ControlView`、`EventDto`、`MemoryView` 在测试模块内自行导入。`unicode-width = "0.2"` 加进 `resguard` 的 dev-dependencies（ratatui 的传递依赖里本来就有）。
 
 - [ ] **Step 2：确认失败**
 
@@ -1445,7 +1482,8 @@ pub const ERROR: Color = Color::Red;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Axis, Block, Chart, Dataset, GraphType, Marker, Paragraph};
+use ratatui::symbols::Marker;
+use ratatui::widgets::{Axis, Block, Chart, Dataset, GraphType, Paragraph};
 use ratatui::Frame;
 use resguard_api::proto::{EventDto, HistoryPointDto, HttpView, StatusResponse};
 
@@ -1738,7 +1776,7 @@ fn meter(index: usize, percent: f32) -> String {
 }
 
 fn event_lines(model: &Model) -> Paragraph<'static> {
-    let lines = model
+    let lines: Vec<Line<'static>> = model
         .events
         .iter()
         .map(|event| {
@@ -1780,6 +1818,8 @@ fn keys_line() -> Line<'static> {
     ])
 }
 ```
+
+> 勘误（2026-12-16，总览 E-72/E-76）：`Marker` 在 `ratatui::symbols` 里，不在 `widgets`；`event_lines` 的 `collect()` 不标类型推不出来（E0282）——写成 `let lines: Vec<Line<'static>> = …`。
 
 - [ ] **Step 4：确认通过**
 
@@ -1824,7 +1864,9 @@ git commit -m "feat: TUI 画面"
 
 - [ ] **Step 1：写失败测试**
 
-`tui/mod.rs` 追加 `pub mod console;`、`pub mod run;`。
+`tui/mod.rs` 追加 `pub mod console;`、`pub mod run;` 与 `pub use run::run;`。
+
+> 勘误（2026-12-16，总览 E-87）：`main.rs` 里写的是 `tui::run(...)`——模块与入口函数同名，缺 `pub use run::run;` 的话 `tui::run` 解析到模块名上（E0423）。
 
 `tui/console.rs` 只写：
 
@@ -1888,7 +1930,7 @@ mod tests {
     struct FakeDaemon {
         status: StatusResponse,
         /// `PUT /api/control` 的应答，按次序给。脚本用完还有请求，是测试写错了。
-        control: VecDeque<Result<ControlView, ClientError>>,
+        control: RefCell<VecDeque<Result<ControlView, ClientError>>>,
         /// 事件端点是不是回 503（存储降级中）。
         events_down: bool,
         requests: RefCell<Vec<String>>,
@@ -1937,7 +1979,7 @@ mod tests {
 
         fn control(&self, patch: &ControlPatch) -> Result<ControlView, ClientError> {
             self.requests.borrow_mut().push(format!("PUT /api/control {}", serde_json::to_string(patch).unwrap()));
-            self.control.front().cloned().expect("控制请求没有安排应答")
+            self.control.borrow_mut().pop_front().expect("控制请求没有安排应答")
         }
     }
 
@@ -1960,7 +2002,7 @@ mod tests {
     }
 
     /// 起好会话、画一帧、逐个出键；每步之间只过 100 毫秒，免得撞上周期刷新。
-    fn play(daemon: &FakeDaemon, keys: &[Key]) -> (Session<'_>, Scripted) {
+    fn play<'a>(daemon: &'a FakeDaemon, keys: &[Key]) -> (Session<'a>, Scripted) {
         const START_MS: i64 = 1_700_000_000_000;
         let mut session = Session::new(daemon);
         session.load(START_MS).unwrap();
@@ -1981,17 +2023,17 @@ mod tests {
         let first = &console.frames[0];
         let status = first.status.as_ref().expect("第一帧就有状态");
         assert_eq!((status.control.target_cpu, first.events.len(), first.history.len()), (30.0, 1, 1));
-        assert_eq!(daemon.requests(), ["GET /api/status", "GET /api/events?limit=50", "GET /api/history?from=1699991000000&to=1700000000000"]);
+        assert_eq!(daemon.requests(), ["GET /api/status", "GET /api/events?limit=50", "GET /api/history?from=1699999100000&to=1700000000000"]);
     }
 
     #[test]
     fn keys_put_the_request_and_the_answer_replaces_the_control_section() {
         let daemon = FakeDaemon {
-            control: VecDeque::from([
+            control: RefCell::new(VecDeque::from([
                 FakeDaemon::accepts(ControlView { enabled: false, target_cpu: 30.0, overridden: true, ..Default::default() }),
                 FakeDaemon::accepts(ControlView { enabled: false, target_cpu: 31.0, overridden: true, ..Default::default() }),
                 FakeDaemon::accepts(ControlView { enabled: false, target_cpu: 32.0, overridden: true, ..Default::default() }),
-            ]),
+            ])),
             ..FakeDaemon::online()
         };
         let (_, console) = play(&daemon, &[Key::Toggle, Key::Up, Key::Up]);
@@ -2005,7 +2047,7 @@ mod tests {
     #[test]
     fn a_rejected_request_keeps_the_old_value_and_explains() {
         let daemon = FakeDaemon {
-            control: VecDeque::from([FakeDaemon::rejects("control.deadband", "必须小于 min(target_cpu, 100 − target_cpu)，实际 5")]),
+            control: RefCell::new(VecDeque::from([FakeDaemon::rejects("control.deadband", "必须小于 min(target_cpu, 100 − target_cpu)，实际 5")])),
             ..FakeDaemon::online()
         };
         let (session, console) = play(&daemon, &[Key::Up]);
@@ -2029,7 +2071,7 @@ mod tests {
         let mut session = Session::new(&daemon);
         session.refresh_history(1_700_000_000_000);
         session.refresh_history(1_700_000_000_100);
-        assert_eq!(daemon.requests(), ["GET /api/history?from=1699991000000&to=1700000000000", "GET /api/history?from=1699997000100&to=1700000000100"]);
+        assert_eq!(daemon.requests(), ["GET /api/history?from=1699999100000&to=1700000000000", "GET /api/history?from=1699999100100&to=1700000000100"]);
     }
 
     #[test]
@@ -2041,13 +2083,13 @@ mod tests {
         // 还没到点：什么都不取
         session.step(None, 10_500);
         assert_eq!(daemon.requests().len(), 3);
-        assert_eq!(session.wait(10_500), Duration::from_millis(500));
+        assert_eq!(session.wait(10_500), Duration::from_millis(250));
         // 一秒到点：取状态与事件，不取历史
         session.step(None, 11_000);
         assert_eq!(daemon.requests()[3..], ["GET /api/status", "GET /api/events?limit=50"]);
         // 五秒到点：三个都取
         session.step(None, 15_000);
-        assert_eq!(daemon.requests()[5..], ["GET /api/status", "GET /api/events?limit=50", "GET /api/history?from=14000&to=15000"]);
+        assert_eq!(daemon.requests()[5..], ["GET /api/status", "GET /api/events?limit=50", "GET /api/history?from=-885000&to=15000"]);
         // 下一次刷新在一秒之后，但最多只等 250 毫秒：窗口大小变了要尽快重画
         assert_eq!(session.wait(15_001), Duration::from_millis(250));
         assert_eq!(session.wait(15_900), Duration::from_millis(100));
@@ -2105,9 +2147,13 @@ mod tests {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-80/E-81/E-84/E-85）：`wait(10_500)` 期望写成了 500 毫秒，与同函数末行自证的「最多等 250 毫秒」矛盾——改 `250`（`LONGEST_WAIT_MS` 上限）；三处历史查询的期望起点少了/错位数字——`load` 的窗口是 `1699999100000`，开停各 100 毫秒那次是 `1699999100100`，五秒到点那次是从当前时间倒推 15 分钟再回放 15 秒的 `-885000`；`FakeDaemon.control` 的脚本要被请求消耗掉，`front().cloned()` 既不消耗（第二次按键还是旧应答）又要求 `ClientError: Clone`——字段与两处构造都包 `RefCell`，方法里 `borrow_mut().pop_front()`；`play` 的返回类型带着 `Session<'_>`，匿名生命周期进不了返回位置（E0106）——显式写 `<'a>`。
+
 - [ ] **Step 2：确认失败**
 
-Run: `cargo test -p resguard tui::console tui::run`
+Run: `cargo test -p resguard tui::`
+
+> 勘误（2026-12-16，总览 E-79）：cargo test 只收一个过滤词（同 E-38/E-62），两个模块前缀改成一个公共前缀 `tui::`。
 
 预期：构建失败：`cannot find function key_of`；`run.rs` 的测试里 `cannot find trait Api`、`cannot find type Session`、`not found trait Console`。
 
@@ -2121,7 +2167,7 @@ Run: `cargo test -p resguard tui::console tui::run`
 use std::io::{self, IsTerminal};
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use super::model::{Key, Model};
 
@@ -2157,7 +2203,8 @@ impl Drop for TermConsole {
 
 impl Console for TermConsole {
     fn draw(&mut self, model: &Model, now_ms: i64) -> io::Result<()> {
-        self.terminal.draw(|frame| super::view::draw(frame, model, now_ms))
+        self.terminal.draw(|frame| super::view::draw(frame, model, now_ms))?;
+        Ok(())
     }
 
     fn next_key(&mut self, timeout: Duration) -> io::Result<Option<Key>> {
@@ -2194,7 +2241,50 @@ pub fn key_of(event: Event) -> Option<Key> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+
+    fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
+        Event::Key(KeyEvent::new(code, modifiers))
+    }
+
+    #[test]
+    fn the_documented_keys_are_recognized() {
+        assert_eq!(key_of(press(KeyCode::Char('s'), KeyModifiers::NONE)), Some(Key::Toggle));
+        assert_eq!(key_of(press(KeyCode::Char('+'), KeyModifiers::SHIFT)), Some(Key::Up), "Shift 与 = 打出来的是 +");
+        assert_eq!(key_of(press(KeyCode::Char('='), KeyModifiers::NONE)), Some(Key::Up));
+        assert_eq!(key_of(press(KeyCode::Up, KeyModifiers::NONE)), Some(Key::Up));
+        assert_eq!(key_of(press(KeyCode::Char('-'), KeyModifiers::NONE)), Some(Key::Down));
+        assert_eq!(key_of(press(KeyCode::Down, KeyModifiers::NONE)), Some(Key::Down));
+        assert_eq!(key_of(press(KeyCode::Char('5'), KeyModifiers::NONE)), Some(Key::Digit(5)));
+        assert_eq!(key_of(press(KeyCode::Char('q'), KeyModifiers::NONE)), Some(Key::Quit));
+        assert_eq!(key_of(press(KeyCode::Esc, KeyModifiers::NONE)), Some(Key::Quit));
+        assert_eq!(key_of(press(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Key::Quit), "原始模式下终端不再自己处理 Ctrl-C");
+    }
+
+    #[test]
+    fn everything_else_is_ignored() {
+        let held = Event::Key(KeyEvent::new_with_kind(KeyCode::Char('s'), KeyModifiers::NONE, KeyEventKind::Repeat));
+        let released = Event::Key(KeyEvent::new_with_kind(KeyCode::Char('s'), KeyModifiers::NONE, KeyEventKind::Release));
+        for event in [
+            press(KeyCode::Char('x'), KeyModifiers::NONE),
+            press(KeyCode::Char('9'), KeyModifiers::NONE),
+            press(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            press(KeyCode::Enter, KeyModifiers::NONE),
+            held,
+            released,
+            Event::Resize(80, 24),
+        ] {
+            assert_eq!(key_of(event), None);
+        }
+    }
+}
 ```
+
+> 勘误（2026-12-16，总览 E-82/E-86）：`Terminal::draw` 返回 `io::Result<CompletedFrame>`，要 `?; Ok(())` 才对得上 `Console::draw` 的签名；计划的 `console.rs` 没带测试，实现按 TDD 补了 `key_of` 的两个测试——`KeyEvent` 只在测试里用，顶层导入会在非测试构建报 unused（clippy `-D warnings` 拒收），移进测试模块。
 
 `tui/run.rs` 在测试模块上方写入：
 
@@ -2207,7 +2297,7 @@ use std::io;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use resguard::client::{Client, ClientError};
+use crate::client::{Client, ClientError};
 use resguard_api::proto::{ControlPatch, ControlView, EventDto, HistoryPointDto, Patch, StatusResponse};
 use resguard_core::time::now_ms;
 
@@ -2319,14 +2409,18 @@ impl<'a> Session<'a> {
         };
     }
 
-    fn refresh_status(&mut self, now_ms: i64) {
+    fn refresh_status(&mut self, now_ms: i64) -> Result<(), ClientError> {
         match self.api.status() {
             Ok(status) => {
                 self.model = std::mem::take(&mut self.model).with_status(status, now_ms);
                 self.refreshed_ms = now_ms;
+                Ok(())
             }
-            // 取不到：旧数据留着，把原因告诉看的人
-            Err(error) => self.show_failure("取状态", error, now_ms),
+            // 取不到：旧数据留着，把原因告诉看的人；只有刚连上那次算失败
+            Err(error) => {
+                self.show_failure("取状态", &error, now_ms);
+                Err(error)
+            }
         }
     }
 
@@ -2398,9 +2492,13 @@ fn report(result: Result<(), ClientError>) -> ExitCode {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-78/E-83）：`run.rs` 也是库内模块，`use resguard::client::…` 要 `crate::client::…`（E0433）；`load` 里 `self.refresh_status(now_ms)?;` 用了 `?`，`refresh_status` 就得返回 `Result<(), ClientError>`——出错时既记提示（`show_failure`）又把错误传回去，周期刷新那一路用 `let _ =` 接住。
+
 - [ ] **Step 4：确认通过**
 
-Run: `cargo test -p resguard tui::console tui::run`
+Run: `cargo test -p resguard tui::`
+
+> 勘误（2026-12-16，总览 E-79）：同上，命令改成一个公共前缀 `tui::`。
 
 预期：`tui::console` 为 `2 passed`，`tui::run` 为 `8 passed`。
 
@@ -5176,7 +5274,8 @@ use axum::routing::get;
 use axum::Router;
 use rust_embed::RustEmbed;
 
-use crate::{api_router, proto::{ApiError, Backend}};
+use crate::proto::{ApiError, Backend};
+use crate::router::api_router;
 
 /// 响应头 `Content-Security-Policy` 的值。页面不带内联脚本与内联样式（Task 42 的测试守着），
 /// 所以可以一律禁止：脚本与样式只认本站，接口只连本站，不嵌进别人的页面，也不提交表单。
@@ -5200,7 +5299,7 @@ async fn index() -> Response {
 
 /// `GET /<文件>`：页面引到的脚本、样式、图表库。路径不合格或文件不存在都是 404。
 async fn asset(Path(path): Path<String>) -> Response {
-    match asset_path(&path) {
+    match asset_path(&format!("/{path}")) {
         Some(name) => file(name, false),
         None => ApiError::NotFound.into_response(),
     }
@@ -5243,6 +5342,8 @@ fn content_type(name: &str) -> String {
     if textual { format!("{mime}; charset=utf-8") } else { mime }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-88/E-89）：`api_router` 定义在 `router` 模块里、未在 crate 根重导出——`use crate::{api_router, …}` 编不过，改 `use crate::router::api_router;`；axum 0.8 的 `{*path}` 通配捕获不带前导斜杠（如 `app.mjs`），而 `asset_path` 收的是带斜杠的 URL 路径——处理器里补上 `format!("/{path}")`。
 
 写法依据（对照 rust-embed 8.14.0、mime_guess 2.0.5、axum 0.8.1 的源码核实过，执行时仍以编译器为准）：
 
@@ -5291,7 +5392,8 @@ fn run(runtime_dir: &Path, args: &[&str]) -> Output {
 }
 
 /// `source` 里用双引号写着的站内路径：HTML 里是 `src="/…"`、`href="/…"`，模块里是 `from "./…"`。
-/// 都换成以 `/` 开头。API 的路径（`/api/…`）不是文件，跳过。
+/// 都换成以 `/` 开头。API 的路径（`/api/…`）不是文件，跳过；不是普通路径字符的也不收——
+/// 模块里会有带双引号的正则（csv.mjs 的 CSV 转义），按引号劈开会劈出 `/g, '` 这样的碎片（勘误 E-91）。
 fn quoted_paths(source: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(source);
     let mut paths = Vec::new();
@@ -5300,7 +5402,8 @@ fn quoted_paths(source: &[u8]) -> Vec<String> {
             Some(name) => format!("/{name}"),
             None => rest.to_owned(),
         };
-        if path.starts_with('/') && !path.starts_with("/api/") && !paths.contains(&path) {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_');
+        if path.starts_with('/') && !path.starts_with("/api/") && path.chars().all(plain) && !paths.contains(&path) {
             paths.push(path);
         }
     }
@@ -5368,6 +5471,8 @@ fn every_file_the_page_reaches_for_is_served_over_http() {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-91）：`quoted_paths` 只按引号劈开会把模块里带双引号的正则（`csv.mjs` 的 CSV 转义 `/"/g`）劈成 `/g, '` 这样的碎片去请求——加一道「普通路径字符」（字母数字与 `/` `.` `-` `_`）的过滤，断言语义不动。
+
 - [ ] **Step 7：确认失败**
 
 Run: `cargo test -p resguard --test web`
@@ -5378,13 +5483,14 @@ Run: `cargo test -p resguard --test web`
 
 只改 `crates/resguard/src/daemon/launch.rs`，两处。
 
-(a) `use super::{ … }` 的列表里，`shared::DaemonShared,` 之后加一行 `web,`。
+(a) `launch.rs` 自己的 `use resguard_api::{ … }` 列表里加上 `web`（`daemon/mod.rs` 没有 `web` 这个子模块，`use super::` 解析不到）。
 
 (b) `serve_until_signal` 里，从 `let backend` 到 `tokio::pin!(http);` 的六行换成：
 
 ```rust
     // 两个路由（架构说明 §6）：Unix socket 上只有 API；网页连 API 一起走 HTTP
-    let backend: Arc<dyn Backend> = Arc::clone(shared);
+    // 计划写成 `Arc::clone(shared)`：泛型推断处不做 unsize 强转，还是得经 `shared.clone()`（勘误 E-90）
+    let backend: Arc<dyn Backend> = shared.clone();
     let unix = serve::serve_unix(socket, api_router(Arc::clone(&backend)));
     tokio::pin!(unix);
     let http = serve::supervise_http(shared.http_wanted(), listen, web::http_router(backend), Arc::clone(shared), HTTP_RETRY);
