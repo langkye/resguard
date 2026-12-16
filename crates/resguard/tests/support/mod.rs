@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use resguard::client::{Client, ClientError};
-use resguard_api::proto::StatusResponse;
+use resguard_api::proto::{EventDto, StatusResponse};
 
 /// 控制与内存维持都关掉：守护进程只采样，最省机器。不需要负载子进程的测试用它。
 pub const QUIET: &str = "[control]\nenabled = false\n[memory]\nenabled = false\n";
@@ -106,6 +106,27 @@ impl Daemon {
     /// 它的 stderr（写进了一个文件）。
     pub fn stderr_text(&self) -> String {
         std::fs::read_to_string(&self.stderr).unwrap_or_default()
+    }
+
+    /// 覆写配置文件。`via_rename` 为真时走编辑器那种「写临时文件再改名」的保存方式。
+    pub fn write_config(&self, text: &str, via_rename: bool) {
+        if via_rename {
+            let tmp = self.config_path.with_extension("toml.tmp");
+            std::fs::write(&tmp, text).unwrap();
+            std::fs::rename(&tmp, &self.config_path).unwrap();
+        } else {
+            std::fs::write(&self.config_path, text).unwrap();
+        }
+    }
+
+    /// 等一条 `accept` 认可的事件出现，返回它。事件新的在前，所以先看到的是最新的那条。
+    pub fn wait_for_event(&self, accept: impl Fn(&EventDto) -> bool, what: &str) -> EventDto {
+        self.poll(what, || self.client().ok()?.events(None).ok()?.into_iter().find(|event| accept(event)))
+    }
+
+    /// 事件里「配置已重载」的条数。
+    pub fn reloads(&self) -> usize {
+        self.client().unwrap().events(None).unwrap().iter().filter(|event| event.message == "配置已重载").count()
     }
 
     fn send(&self, signal: libc::c_int) {

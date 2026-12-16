@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::sync::mpsc;
 
 use resguard_api::{proto::Backend, router::api_router};
 use resguard_core::{collector, config, time::now_ms};
@@ -29,6 +30,8 @@ pub const EXIT_FAILURE: u8 = 1;
 const TICK: Duration = Duration::from_secs(1);
 /// HTTP 起不来时多久试一次。
 const HTTP_RETRY: Duration = Duration::from_secs(10);
+/// 文件监听事件的去抖窗口（`config::reload::WATCH_DEBOUNCE_MS` 换成 `Duration`）。
+const WATCH_QUIET: Duration = Duration::from_millis(config::reload::WATCH_DEBOUNCE_MS as u64);
 
 /// `resguard daemon [--config PATH]`。
 pub fn daemon(config_path: Option<PathBuf>) -> ExitCode {
@@ -57,6 +60,8 @@ struct Ready {
     listen: String,
     /// 启动时的事件，服务开始后第一个打到 stderr。
     events: Vec<Event>,
+    /// 启动时读的那个配置文件；用的是默认值时为 `None`（没有文件可监听，SIGHUP 也无从读起）。
+    config_file: Option<PathBuf>,
     /// 一直持有到进程结束：丢弃即放开单实例锁。
     _lock: InstanceLock,
 }
@@ -84,12 +89,15 @@ impl fmt::Display for StartError {
 }
 
 fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, StartError> {
-    let (config, write_to, initial) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
-        // 写回的就是启动时读的这个文件：符号链接也算它（Task 24 写的时候跟到真正的文件）
-        Source::File { path, bytes, config } => (config, Some(path), Some(bytes)),
+    let (config, config_file, initial, write_to) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
+        Source::File { path, bytes, config } => {
+            // 启动时读的这个文件：监听它所在的目录，运行时修改也写回它
+            let write_to = Some(path.clone());
+            (config, Some(path), Some(bytes), write_to)
+        }
         Source::Defaults => {
             eprintln!("resguard: 没有找到配置文件，全部使用默认值（文件放在哪里见 README「配置」一节）");
-            (config::Config::default(), config_file::write_target(env, is_root()), None)
+            (config::Config::default(), None, None, config_file::write_target(env, is_root()))
         }
     };
     // 先拿锁，再做别的（定案 M3）：同一目录已有实例时不留下任何痕迹
@@ -112,7 +120,7 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
     let socket = instance.socket_path().to_path_buf();
     let shared = DaemonShared::new(core).into_shared();
     warn_foreign_instances(&socket);
-    Ok(Ready { shared, socket, listen, events, _lock: instance })
+    Ok(Ready { shared, socket, listen, events, config_file, _lock: instance })
 }
 
 /// 以 root 运行的是系统实例（总览 D-19）：没有配置文件时，运行时修改写到系统级位置。
@@ -132,8 +140,9 @@ fn warn_foreign_instances(own_socket: &Path) {
     }
 }
 
-/// 要处理的信号。`Signal` 的 `recv` 要 `&mut`，放进结构体免得在主循环里到处借用。
+/// 要处理的三个信号。`Signal` 的 `recv` 要 `&mut`，放进结构体免得在主循环里到处借用。
 struct Signals {
+    hangup: Signal,
     terminate: Signal,
     interrupt: Signal,
 }
@@ -141,19 +150,29 @@ struct Signals {
 impl Signals {
     /// 只能在运行时里调用。
     fn install() -> io::Result<Self> {
-        Ok(Self { terminate: signal(SignalKind::terminate())?, interrupt: signal(SignalKind::interrupt())? })
+        Ok(Self {
+            hangup: signal(SignalKind::hangup())?,
+            terminate: signal(SignalKind::terminate())?,
+            interrupt: signal(SignalKind::interrupt())?,
+        })
     }
 }
 
-/// 主循环：每秒一拍；HTTP 按应有状态启停；Unix socket 常驻。SIGTERM / SIGINT 到了就走退出流程。
+/// 主循环：每秒一拍；HTTP 按应有状态启停；Unix socket 常驻；SIGHUP 与文件监听重载配置。
+/// SIGTERM / SIGINT 到了就走退出流程。
 async fn serve_until_signal(ready: Ready) -> ExitCode {
     // 只借不拆：`ready` 要整体活到函数结束，单实例锁才不会在服务中途被放开
-    let Ready { shared, socket, listen, events, .. } = &ready;
+    let Ready { shared, socket, listen, events, config_file, .. } = &ready;
     DaemonShared::print(events);
     let mut signals = match Signals::install() {
         Ok(signals) => signals,
         Err(error) => return failed(format!("注册不了信号处理：{error}")),
     };
+    // 文件监听在它自己的线程里（notify 的回调是同步的），经这个通道叫醒运行时。句柄留着：丢弃即停止监听
+    let (reload_tx, mut reload_rx) = mpsc::unbounded_channel::<()>();
+    let _watcher = watch_config(config_file.as_deref(), move || {
+        let _ = reload_tx.send(());
+    });
     let backend: Arc<dyn Backend> = shared.clone();
     let router = api_router(backend);
     let unix = serve::serve_unix(socket, router.clone());
@@ -170,6 +189,9 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
                 let events = shared.tick(now_ms());
                 DaemonShared::print(&events);
             }
+            // 两条路都落到 reload：内容没变不重载，非法配置保留旧配置（都在 reload_config 里）
+            _ = signals.hangup.recv() => reload(shared, config_file.as_deref()),
+            Some(()) = reload_rx.recv() => reload(shared, config_file.as_deref()),
             _ = signals.terminate.recv() => break None,
             _ = signals.interrupt.recv() => break None,
             // 两个服务自己返回都是意外的（一般的 accept 错误 axum 自己重试）。
@@ -196,5 +218,30 @@ fn stopped(served: io::Result<()>) -> String {
     match served {
         Ok(()) => "监听器关闭".to_owned(),
         Err(error) => error.to_string(),
+    }
+}
+
+/// 监听配置文件所在的目录，变化平息之后叫一次 `on_change`。
+/// 没有配置文件，或监听起不来时返回 `None`：SIGHUP 仍然可以重载。
+fn watch_config(config_file: Option<&Path>, on_change: impl Fn() + Send + 'static) -> Option<config::watch::Watcher> {
+    let path = config_file?;
+    match config::watch::spawn(path.to_path_buf(), WATCH_QUIET, on_change) {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            eprintln!("resguard: 监听不了配置文件所在的目录（{}）：{error}。改完配置后用 SIGHUP 重载", path.display());
+            None
+        }
+    }
+}
+
+/// SIGHUP 与文件监听都落到这里（L3）：读文件，交给 `reload_config`——内容没变不重载，非法配置保留旧配置。
+fn reload(shared: &DaemonShared, config_file: Option<&Path>) {
+    let Some(path) = config_file else {
+        eprintln!("resguard: 收到重载请求，但启动时没有配置文件（用的是默认值）：写好文件后重启才生效");
+        return;
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => shared.reload_config(&bytes, now_ms()),
+        Err(error) => eprintln!("resguard: 读不了配置文件 {}，继续用旧配置：{error}", path.display()),
     }
 }
