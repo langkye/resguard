@@ -5250,17 +5250,23 @@ impl Daemon {
     }
 
     /// 每 50 毫秒问一次，直到 `probe` 返回 `Some`；最多 10 秒。
-    /// 超时或子进程已退出时，带着它的 stderr 一起失败。
+    /// 子进程退出就立刻带着退出状态与 stderr 失败，不等 10 秒；到时仍没成，也带着 stderr 失败。
     pub fn poll<T>(&self, what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(value) = probe() {
                 return value;
             }
+            if let Some(status) = self.child.borrow_mut().try_wait().expect("查询子进程状态")
+            {
+                panic!(
+                    "没能{what}：子进程已退出（{status}）。stderr：\n{}",
+                    self.stderr_text()
+                );
+            }
             assert!(
                 Instant::now() < deadline,
-                "10 秒内没能{what}。子进程状态 {:?}；stderr：\n{}",
-                self.child.borrow_mut().try_wait().expect("查询子进程状态"),
+                "10 秒内没能{what}。stderr：\n{}",
                 self.stderr_text()
             );
             std::thread::sleep(Duration::from_millis(50));
@@ -5345,6 +5351,8 @@ pub fn spawn(config_path: &Path, runtime_dir: &Path, stderr: Stdio) -> Child {
 ```
 
 > 勘误（2026-12-16，总览 E-51、E-56）：E-51，`child: Child` 加 `poll(&self)` 调 `self.child.try_wait()`，而 `try_wait` 要 `&mut`（E0596）；把 `poll` 改成 `&mut self` 又与借走 `&self` 的探测闭包冲突（E0502），`wait_for` 也跟着要 `&mut`，Task 34 的测试全是 `daemon.wait_for(...)`。字段改成 `RefCell<Child>`，计划的方法签名一个没动；E-56，`&[self.socket.clone()]` 是多余克隆（clippy），改成 `std::slice::from_ref`。
+>
+> 勘误（2026-12-16，总览 E-60）：`poll` 原来只在 10 秒超时的断言里看一眼子进程状态，守护进程在等待期间退出（配置非法、崩溃、被杀）要空等满 10 秒才失败（O-2，用户裁定修）。改为每轮探测先查 `try_wait`，退出就立刻带着退出状态与 stderr 失败；超时兜底不变。
 
 (5) `crates/resguard/tests/daemon.rs`：
 
@@ -5864,6 +5872,8 @@ fn stopped(served: io::Result<()>) -> String {
 > 勘误（2026-12-16，总览 E-45、E-49、E-54、E-55）：E-45，`api_router` 从 `router` 模块导入；E-49，`resguard_core` 没有 `paths` 模块，它是本 crate 的 `daemon::paths`，从 `super` 导入；E-54，`Arc::clone(shared)` 同 E-48，改成 `shared.clone()`；E-55，函数尾表达式写成 `unsafe { … } == 0` 解析不过，先把 `euid` 绑定到局部变量。
 >
 > 另（总览 E-50）：Step 1(2) 挪过来的两行声明在这一步加——`daemon/mod.rs` 追加 `pub mod launch;`，`crates/resguard/src/lib.rs` 追加 `pub mod cli;`。
+>
+> 勘误（2026-12-16，总览 E-61）：`warn_foreign_instances` 的告警只看 `/run` 与 `/run/user/*`，本机（macOS、非 root、`/run` 不存在）触发不了，这一行没有被任何集成测试或冒烟实际执行过（O-3）；`paths` 的单测覆盖了判定本身。真机路径的覆盖暂缓到子计划 5 的 Linux 容器 e2e（用户裁定）。
 
 - [ ] **Step 4：确认通过**
 
@@ -5907,14 +5917,44 @@ git commit -m "feat: resguard daemon——启动、单实例与退出"
 `tests/support/mod.rs`：导入改成 `use resguard_api::proto::{EventDto, StatusResponse};`，`impl Daemon` 里追加三个方法：
 
 ```rust
-    /// 覆写配置文件。`via_rename` 为真时走编辑器那种「写临时文件再改名」的保存方式。
-    pub fn write_config(&self, text: &str, via_rename: bool) {
+    /// 以「打补丁」的方式改配置文件：把 `patch` 里的表合并进当前文件（表内按键合并，键没提到的保留），
+    /// 其余部分原样不动。脚手架统一给出的库文件路径、HTTP 开关与内存开关因此不会被整份覆写冲掉，
+    /// 重载也就不会把它们送回默认值。`patch` 本身不是合法 TOML 的（有的用例就是要喂非法内容），原文写入。
+    /// `via_rename` 为真时走编辑器那种「写临时文件再改名」的保存方式。
+    pub fn write_config(&self, patch: &str, via_rename: bool) {
+        let merged = match patch.parse::<toml_edit::DocumentMut>() {
+            Ok(patch_doc) => {
+                let mut doc = std::fs::read_to_string(&self.config_path)
+                    .ok()
+                    .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+                    .unwrap_or_default();
+                for (key, item) in patch_doc.iter() {
+                    let merged_into_table = item.as_table().is_some()
+                        && doc
+                            .get_mut(key)
+                            .is_some_and(|existing| match existing.as_table_mut() {
+                                Some(table) => {
+                                    for (name, value) in item.as_table().unwrap().iter() {
+                                        table.insert(name, value.clone());
+                                    }
+                                    true
+                                }
+                                None => false,
+                            });
+                    if !merged_into_table {
+                        doc.insert(key, item.clone());
+                    }
+                }
+                doc.to_string()
+            }
+            Err(_) => patch.to_string(),
+        };
         if via_rename {
             let tmp = self.config_path.with_extension("toml.tmp");
-            std::fs::write(&tmp, text).unwrap();
+            std::fs::write(&tmp, merged).unwrap();
             std::fs::rename(&tmp, &self.config_path).unwrap();
         } else {
-            std::fs::write(&self.config_path, text).unwrap();
+            std::fs::write(&self.config_path, merged).unwrap();
         }
     }
 
@@ -5944,9 +5984,10 @@ use resguard_api::proto::{ControlPatch, Patch};
 
 use support::Daemon;
 
-/// 控制关着、目标由参数给出：只验证配置怎么生效，不产生负载。
+/// 控制关着、内存维持关着，目标由参数给出：只验证配置怎么生效，不产生负载。
+/// （内存维持不带就落在默认值上——开；不许被测的守护进程在测试里做内存控制。）
 fn config_with_target(target: u32) -> String {
-    format!("[control]\nenabled = false\ntarget_cpu = {target}\n")
+    format!("[control]\nenabled = false\ntarget_cpu = {target}\n[memory]\nenabled = false\n")
 }
 
 #[test]
@@ -5983,6 +6024,18 @@ fn an_edited_file_is_reloaded_without_a_signal_and_unchanged_content_is_not() {
     assert_eq!(daemon.reloads(), 2, "45 一次、50 一次；内容没变的保存不计");
 }
 
+/// 重载只应改动测试写的那一部分：脚手架统一给出的库文件路径、HTTP 开关与内存开关，
+/// 不因重载回到默认值（整份覆写会让 HTTP 以默认值重新打开、内存维持重新开启）。
+#[test]
+fn a_reload_only_changes_the_parts_the_test_wrote() {
+    let daemon = Daemon::start(&config_with_target(30));
+    daemon.write_config(&config_with_target(40), false);
+    daemon.hang_up();
+    let status = daemon.wait_for(|status| status.control.target_cpu == 40.0, "SIGHUP 触发重载");
+    assert!(!status.http.enabled, "{status:?}");
+    assert!(!status.memory.enabled, "{status:?}");
+}
+
 #[test]
 fn a_rejected_reload_keeps_the_old_config_and_says_why() {
     let mut daemon = Daemon::start(&config_with_target(30));
@@ -6004,6 +6057,8 @@ fn a_rejected_reload_keeps_the_old_config_and_says_why() {
 ```
 
 > 勘误（总览 E-58）：前两个测试只调 `&self` 的方法，`let mut daemon` 的 `mut` 是多余的（`-D warnings` 报错），去掉。第三个测试调 `signal(&mut self)`，保留。
+>
+> 勘误（2026-12-16，总览 E-59）：`write_config` 原是整份覆写，会把脚手架统一给出的库文件路径、HTTP 开关与内存开关一起冲掉——重载之后守护进程以默认值重新打开 HTTP（127.0.0.1:7788）、重新开启内存维持（O-1，用户裁定修）。改为打补丁式合并（`toml_edit`：补丁里的表按键合并进现有文件，键没提到的保留；补丁不是合法 TOML 时按原文写入）；`config_with_target` 补上 `[memory] enabled = false`；追加测试 `a_reload_only_changes_the_parts_the_test_wrote`（重载后 HTTP 与内存维持仍是关着的）。
 
 - [ ] **Step 2：确认失败**
 
