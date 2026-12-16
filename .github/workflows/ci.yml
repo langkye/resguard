@@ -39,14 +39,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-      - uses: mlugg/setup-zig@v1
-        with:
-          # 不钉版本时这个 action 默认解析到开发快照（master），镜像上经常没有：
-          # 逐个 404/503 之后 zig 装不上，build 作业红（勘误 E-97）。钉 0.17.1：
-          # 与本机开发同一版本，cargo-zigbuild 0.25.0 + zig 0.17.1 的组合在每个
-          # 提交的 musl 交叉编译里实测可用；上游 latest cargo-zigbuild 也是
-          # 0.25.0，与本机一致，不必另钉。
-          version: 0.17.1
+      # 不用 mlugg/setup-zig（勘误 E-97、E-98）：它的 v1 按旧规则 `zig-<os>-<arch>-<版本>`
+      # 自己拼文件名、官方兜底走 ziglang.org/builds，取 0.17.1 必然 404。脚本直接取官方
+      # 发行包，按官方 index.json 的 sha256 校验。0.17.1 与本机开发同一版本：
+      # cargo-zigbuild 0.25.0 + zig 0.17.1 每个提交都在 musl 交叉编译里实测可用；
+      # 上游 latest cargo-zigbuild 也是 0.25.0，与本机一致。
+      - run: bash scripts/ci-install-zig.sh 0.17.1 "$RUNNER_TEMP/zig"
       - uses: taiki-e/install-action@cargo-zigbuild
       - run: bash scripts/build-static.sh
       - uses: actions/upload-artifact@v4
