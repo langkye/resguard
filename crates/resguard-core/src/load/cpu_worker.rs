@@ -1,0 +1,194 @@
+//! CPU worker 的主循环：每个预算周期忙到预算用完，然后睡到周期结束（定案 H1 方案 A）。
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::budget::{Budget, BUDGET_PERIOD_US};
+use super::clock::{CpuClock, SystemClock};
+use super::lines::Line;
+
+/// worker 的 nice。Phase 1 不依赖特权，没有 cgroup 上限（定案 1b）。
+pub const WORKER_NICE: libc::c_int = 10;
+/// 多久收不到父进程的控制帧就自退。孤儿保护的心跳兜底（架构说明 §5：10 秒）。
+pub const HEARTBEAT_TIMEOUT_US: i64 = 10_000_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitReason {
+    /// 父进程关闭了 stdin，或通道断开。
+    ParentGone,
+    HeartbeatLost,
+}
+
+#[derive(Deserialize)]
+struct DutyFrame {
+    duty: f32,
+}
+
+/// 控制帧 `{"duty":0.6}`。解析不了返回 `None`——帧本身仍然算心跳。
+pub fn parse_duty(text: &str) -> Option<f32> {
+    serde_json::from_str::<DutyFrame>(text).ok().map(|frame| frame.duty)
+}
+
+/// 一个周期的执行：忙到预算用完，返回 (CPU 使用量, 结算后的预算)。
+/// 预算不为正（欠账超过本期）时整个周期休息，预算原样带过。
+pub fn run_period(clock: &dyn CpuClock, budget: Budget) -> (i64, Budget) {
+    let grant = budget.grant_us();
+    if grant <= 0 {
+        return (0, budget);
+    }
+    let cpu_start = clock.thread_cpu_us();
+    let used = loop {
+        let used = clock.thread_cpu_us() - cpu_start;
+        if used >= grant {
+            break used;
+        }
+        std::hint::spin_loop();
+    };
+    (used, budget.settle(used))
+}
+
+/// 主循环：固定 100 ms 网格，每个周期开头执行预算，其余时间休息。
+pub fn run_loop(clock: &dyn CpuClock, control: &Receiver<Line>, heartbeat_timeout_us: i64) -> ExitReason {
+    let mut budget = Budget::new(0.0);
+    let mut last_frame_us = clock.monotonic_us();
+    let mut period_start_us = last_frame_us;
+    loop {
+        let (_, settled) = run_period(clock, budget);
+        budget = settled;
+        let period_end_us = period_start_us + BUDGET_PERIOD_US;
+        let exit = rest_until(clock, control, period_end_us, &mut budget, &mut last_frame_us, heartbeat_timeout_us);
+        if let Some(reason) = exit {
+            return reason;
+        }
+        period_start_us = period_end_us;
+    }
+}
+
+/// 休息到周期结束。期间收到的帧立即更新占空比，但不提前结束休息。
+/// 返回 `Some` 表示应当退出。
+fn rest_until(clock: &dyn CpuClock, control: &Receiver<Line>, period_end_us: i64, budget: &mut Budget, last_frame_us: &mut i64, heartbeat_timeout_us: i64) -> Option<ExitReason> {
+    loop {
+        let wait_us = (period_end_us - clock.monotonic_us()).max(0);
+        if wait_us == 0 {
+            return None;
+        }
+        match control.recv_timeout(Duration::from_micros(wait_us as u64)) {
+            Ok(Line::Eof) | Err(RecvTimeoutError::Disconnected) => return Some(ExitReason::ParentGone),
+            Ok(Line::Data(text)) => {
+                if let Some(duty) = parse_duty(&text) {
+                    *budget = budget.with_duty(duty);
+                }
+                *last_frame_us = clock.monotonic_us();
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                // 整个休息期没有收到任何帧：超过心跳时限就自退
+                let silent_us = clock.monotonic_us() - *last_frame_us;
+                return (silent_us > heartbeat_timeout_us).then_some(ExitReason::HeartbeatLost);
+            }
+        }
+    }
+}
+
+/// worker 启动即降低自身优先级（规格 §7）。
+pub fn apply_nice(nice: libc::c_int) -> std::io::Result<()> {
+    // SAFETY: setpriority 只作用于本进程，参数由调用方给出。
+    let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::load::clock::FakeClock;
+    use std::sync::mpsc;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    fn spawn_loop(rx: mpsc::Receiver<Line>) -> std::thread::JoinHandle<(ExitReason, i64, i64)> {
+        std::thread::spawn(move || {
+            let clock = SystemClock;
+            let wall = std::time::Instant::now();
+            let cpu = clock.thread_cpu_us();
+            let reason = run_loop(&clock, &rx, HEARTBEAT_TIMEOUT_US);
+            (reason, clock.thread_cpu_us() - cpu, wall.elapsed().as_micros() as i64)
+        })
+    }
+
+    #[test]
+    fn a_period_burns_exactly_the_granted_budget() {
+        let clock = FakeClock::new(1_000);
+        let (used, next) = run_period(&clock, Budget::new(0.3));
+        assert_eq!(used, 30_000);
+        assert_eq!(next.carry_us, 0);
+    }
+
+    #[test]
+    fn credit_from_the_previous_period_is_spent_too() {
+        let clock = FakeClock::new(1_000);
+        let credit = Budget { budget_us: 30_000, carry_us: 20_000 };
+        let (used, _) = run_period(&clock, credit);
+        assert_eq!(used, 50_000);
+    }
+
+    #[test]
+    fn debt_pauses_the_period() {
+        let clock = FakeClock::new(1_000);
+        let debt = Budget { budget_us: 30_000, carry_us: -40_000 };
+        assert_eq!(run_period(&clock, debt), (0, debt));
+    }
+
+    #[test]
+    fn a_control_frame_sets_the_duty_and_garbage_is_only_a_heartbeat() {
+        assert!(parse_duty(r#"{"duty":0.6}"#).is_some_and(|duty| close(duty, 0.6)));
+        assert_eq!(parse_duty("not json"), None);
+    }
+
+    #[test]
+    fn the_loop_burns_roughly_the_granted_share_and_stops_when_the_parent_closes() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Line::Data(r#"{"duty":0.3}"#.into())).unwrap();
+        let worker = spawn_loop(rx);
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        tx.send(Line::Eof).unwrap();
+        let (reason, cpu_us, wall_us) = worker.join().unwrap();
+        assert_eq!(reason, ExitReason::ParentGone);
+        let share = cpu_us as f64 / wall_us as f64;
+        assert!((0.2..=0.4).contains(&share), "占空比 0.3，实测 {share}");
+    }
+
+    #[test]
+    fn zero_duty_burns_almost_nothing() {
+        let (tx, rx) = mpsc::channel();
+        let worker = spawn_loop(rx);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        tx.send(Line::Eof).unwrap();
+        let (reason, cpu_us, _) = worker.join().unwrap();
+        assert_eq!(reason, ExitReason::ParentGone);
+        assert!(cpu_us < 30_000, "300 ms 空转用了 {cpu_us} 微秒 CPU");
+    }
+
+    #[test]
+    fn the_loop_exits_when_heartbeats_stop() {
+        let (tx, rx) = mpsc::channel();
+        let start = std::time::Instant::now();
+        assert_eq!(run_loop(&SystemClock, &rx, 150_000), ExitReason::HeartbeatLost);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        drop(tx);
+    }
+
+    #[test]
+    fn nice_can_be_raised_for_the_worker() {
+        apply_nice(WORKER_NICE).unwrap();
+        // SAFETY: getpriority 只读取本进程的 nice 值。
+        let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        assert!(nice >= WORKER_NICE, "{nice}");
+    }
+}
