@@ -57,11 +57,13 @@ pub struct MemState {
     pub backoff_until: i64,
     /// Normal 状态连续 tick 数（退避复位用）。
     pub normal_ticks: u32,
+    /// holder 崩溃风暴暂停的截止时间（Unix 毫秒）。期间不重建、持有量不动；底线迟滞照常（子计划 3 Task 25）。
+    pub suspended_until: i64,
 }
 
 impl MemState {
     pub fn new() -> Self {
-        Self { held_cmd: 0, phase: MemPhase::Normal, last_available: u64::MAX, holder_expected: false, trips: 0, backoff_until: 0, normal_ticks: 0 }
+        Self { held_cmd: 0, phase: MemPhase::Normal, last_available: u64::MAX, holder_expected: false, trips: 0, backoff_until: 0, normal_ticks: 0, suspended_until: 0 }
     }
 }
 
@@ -106,6 +108,7 @@ pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cf
     let total = s.mem_total;
     let floor = pct_bytes(total, cfg.safety_floor_percent);
     let resume = pct_bytes(total, cfg.safety_floor_percent + FLOOR_RESUME_MARGIN_PERCENT);
+    let suspended = now_ms < state.suspended_until;
 
     // 定案 M1：holder 被 OOM 杀或异常退出后 held 立即清零——旧进程的内存已不存在。
     if state.holder_expected && !holder_alive {
@@ -143,7 +146,7 @@ pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cf
     // S1：死区以实测利用率为准。误差 = 目标 − mem_used。
     let err = pct_bytes(total, cfg.target_percent) as i64 - s.mem_used as i64;
     let inside = err.unsigned_abs() <= pct_bytes(total, cfg.deadband_percent);
-    let held_cmd = if allow_change && !inside {
+    let held_cmd = if allow_change && !suspended && !inside {
         // 速率限幅：恢复期减半
         let (up, down) = if phase == MemPhase::Recovering { (STEP_UP_BYTES / 2, STEP_DOWN_BYTES / 2) } else { (STEP_UP_BYTES, STEP_DOWN_BYTES) };
         // M4：需要的驻留量 = 实际驻留 + 误差。命令量向它逼近，单 tick 不超过限幅。
@@ -155,7 +158,7 @@ pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cf
     // 退避复位：Normal 连续满 60 tick
     let normal_ticks = if phase == MemPhase::Normal { state.normal_ticks.saturating_add(1) } else { 0 };
     let trips = if normal_ticks >= BACKOFF_RESET_NORMAL_TICKS { 0 } else { state.trips };
-    let rebuild_holder = !holder_alive && held_cmd > 0;
+    let rebuild_holder = !holder_alive && held_cmd > 0 && !suspended;
     let holder_expected = state.holder_expected || rebuild_holder;
     let next = MemState { held_cmd, phase, trips, backoff_until, normal_ticks, last_available: s.mem_available, holder_expected, ..state };
     (next, MemAction { target_bytes: held_cmd, rebuild_holder, holder_needed: true })
@@ -388,5 +391,33 @@ mod tests {
         assert_eq!(state.trips, 4);
         state = step(state, &snap(TARGET + state.held_cmd), state.held_cmd, true, &cfg(), 59_000, true).0;
         assert_eq!(state.trips, 0);
+    }
+
+    #[test]
+    fn while_suspended_the_holder_is_not_rebuilt_and_the_hold_does_not_move() {
+        // holder 在常规状态下退出并清账之后，进入崩溃风暴暂停（子计划 3 Task 25）：不重建、持有量不动
+        let suspended = MemState { suspended_until: 60_000, ..MemState::new() };
+        let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 5_000, true);
+        assert!(!action.rebuild_holder);
+        assert_eq!(next.held_cmd, 0);
+        // 暂停结束：按常规控制律重填
+        let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 60_000, true);
+        assert!(action.rebuild_holder);
+        assert_eq!(next.held_cmd, 64 * MIB);
+    }
+
+    #[test]
+    fn suspension_keeps_the_floor_logic_and_the_half_rate_refill() {
+        // 恢复期内进入暂停：底线迟滞照常，减半速率不丢
+        let suspended = MemState { phase: MemPhase::Recovering, suspended_until: 60_000, ..MemState::new() };
+        let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 5_000, true);
+        assert_eq!(next.phase, MemPhase::Recovering);
+        assert_eq!(next.held_cmd, 0);
+        assert!(!action.rebuild_holder);
+        let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 60_000, true);
+        assert!(action.rebuild_holder);
+        assert_eq!(next.held_cmd, 32 * MIB, "重填速率仍减半");
+        let (next, _) = step(suspended, &snap(8 * GIB - 900 * MIB), 0, false, &cfg(), 5_000, true);
+        assert_eq!(next.phase, MemPhase::FloorTripped, "暂停期内跌破底线照常处理");
     }
 }
