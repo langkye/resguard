@@ -1,0 +1,159 @@
+//! README「命令」一节里的三个客户端命令，对着真的守护进程：`status`、`http`、`cleanup`。
+
+mod support;
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use support::{free_address, http_request, Daemon, QUIET};
+
+/// 跑一次 `resguard <args…>`，运行时目录是 `runtime_dir`。
+fn run(runtime_dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_resguard"))
+        .args(args)
+        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .output()
+        .expect("启动 resguard")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// 回环地址 `listen` 上的 `/api/status`；没人监听或应答不是 200 时为 `None`。
+fn status_over_http(listen: &str) -> Option<serde_json::Value> {
+    let response = http_request(listen, "GET", "/api/status")?;
+    (response.status == 200)
+        .then(|| serde_json::from_slice(&response.body).ok())
+        .flatten()
+}
+
+#[test]
+fn status_prints_the_state_and_json_is_machine_readable() {
+    let daemon = Daemon::start(QUIET);
+    let output = run(&daemon.root, &["status"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.starts_with("采样时间  20"), "{text}");
+    assert!(text.contains("CPU       目标 30.0%"), "{text}");
+    assert!(text.contains("控制已关闭"), "测试配置里控制是关的：{text}");
+    assert!(text.contains("服务      存储 正常"), "{text}");
+
+    let output = run(&daemon.root, &["status", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("--json 输出是合法 JSON");
+    assert_eq!(json["control"]["target_cpu"], 30.0);
+    assert_eq!(json["control"]["enabled"], false);
+    assert!(
+        json["snapshot"]["mem_total"].as_u64().unwrap() > 0,
+        "{json}"
+    );
+    assert_eq!(json["http"]["enabled"], false);
+}
+
+#[test]
+fn http_on_opens_the_port_and_off_closes_it() {
+    let listen = free_address();
+    let daemon = Daemon::start_with_http(QUIET, &listen);
+    // 开：命令等到真的监听上才返回，顺带给出地址
+    let output = run(&daemon.root, &["http", "on"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output).trim(),
+        format!("HTTP 服务已开启：http://{listen}/")
+    );
+    assert_eq!(
+        status_over_http(&listen).unwrap()["http"]["listening"],
+        true
+    );
+    // 关：端口随即放开。开关两次都写回了配置文件（子计划 3 Task 31）：内存与文件一致
+    let output = run(&daemon.root, &["http", "off"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "HTTP 服务已关闭");
+    assert!(
+        status_over_http(&listen).is_none(),
+        "关了之后不该还有人监听"
+    );
+    let status = daemon.status().unwrap();
+    assert_eq!(
+        (status.http.enabled, status.http.overridden),
+        (false, false),
+        "开关写回了配置文件：内存与文件一致"
+    );
+    let text = std::fs::read_to_string(&daemon.config_path).unwrap();
+    assert!(
+        text.contains("http_enabled = false")
+            && text.contains(&format!("http_listen = \"{listen}\"")),
+        "写回只换了开关，监听地址那一行原样保留：{text}"
+    );
+}
+
+#[test]
+fn http_on_an_occupied_port_is_reported_as_not_listening() {
+    // 先把这个地址占住
+    let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = squatter.local_addr().unwrap().to_string();
+    let daemon = Daemon::start_with_http(QUIET, &listen);
+    let output = run(&daemon.root, &["http", "on"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "没监听上算失败：{}",
+        stdout(&output)
+    );
+    assert!(
+        stderr(&output).contains("还没监听上"),
+        "{}",
+        stderr(&output)
+    );
+    // 开关本身拨过去了，也写回了配置文件：面板上看得出「开着，但没在监听」
+    let status = daemon.wait_for(|status| status.http.enabled, "开关已打开");
+    assert_eq!(
+        (status.http.listening, status.http.overridden),
+        (false, false)
+    );
+}
+
+#[test]
+fn cleanup_deletes_by_retention_and_rejects_a_bad_age() {
+    let daemon = Daemon::start(QUIET);
+    // 刚起的库：没有可清理的东西。不带参数时用配置里的保留期（默认 7 天）
+    let output = run(&daemon.root, &["cleanup"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "没有可清理的数据（保留 7 天）");
+    let output = run(&daemon.root, &["cleanup", "--older-than", "3"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "没有可清理的数据（保留 3 天）");
+    // 越界的保留期由守护进程拒绝（L9 的范围）：命令把原因原样带出来
+    let output = run(&daemon.root, &["cleanup", "--older-than", "0"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output).trim(),
+        "resguard: older_than_days：必须在 1–3650 之间"
+    );
+}
+
+#[test]
+fn without_a_daemon_every_command_fails_with_a_hint() {
+    // 客户端最后还会去试 /run/resguard.sock。那上面真有实例在跑时不能拿它做「连不上」的测试
+    if std::os::unix::net::UnixStream::connect("/run/resguard.sock").is_ok() {
+        eprintln!("跳过：/run/resguard.sock 上有实例在运行");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let attempts: [&[&str]; 3] = [&["status"], &["http", "on"], &["cleanup"]];
+    for args in attempts {
+        let output = run(dir.path(), args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr(&output).contains("连不上守护进程"),
+            "{args:?}：{}",
+            stderr(&output)
+        );
+    }
+}

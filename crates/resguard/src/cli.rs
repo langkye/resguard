@@ -17,6 +17,13 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// `resguard http on|off` 的参数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     /// 守护进程，前台运行（常驻交给 systemd）
@@ -24,6 +31,23 @@ pub enum Command {
         /// 配置文件路径。不给则依次找 ~/.config/resguard/config.toml、/etc/resguard/config.toml，都没有就用默认值
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
+    },
+    /// 一次性查询状态，适合脚本
+    Status {
+        /// 以 JSON 输出
+        #[arg(long)]
+        json: bool,
+    },
+    /// 开关 HTTP 服务
+    Http {
+        #[arg(value_enum)]
+        state: Switch,
+    },
+    /// 手动清理历史数据
+    Cleanup {
+        /// 删除多少天之前的数据；不给则用配置里的保留期
+        #[arg(long, value_name = "DAYS")]
+        older_than: Option<u32>,
     },
     /// 内部使用：守护进程把自己再拉起来一次，扮演 CPU worker 或内存 holder
     #[command(hide = true)]

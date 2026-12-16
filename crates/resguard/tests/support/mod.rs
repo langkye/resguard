@@ -5,11 +5,14 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
+use std::io::BufReader;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use resguard::client::{Client, ClientError};
+use resguard_api::http1;
 use resguard_api::proto::{EventDto, StatusResponse};
 
 /// 控制与内存维持都关掉：守护进程只采样，最省机器。不需要负载子进程的测试用它。
@@ -30,12 +33,25 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// 用 `sections` 起一个守护进程，等它拿出第一个成功采样。
-    /// 库文件与 HTTP 开关由这里统一给出（HTTP 关着），`sections` 接在后面。
+    /// 用 `sections` 起一个守护进程，等它拿出第一个成功采样。HTTP 关着，地址是默认值。
     pub fn start(sections: &str) -> Self {
+        Self::launch(sections, "[api]\nhttp_enabled = false\n")
+    }
+
+    /// 同上，但把 HTTP 的监听地址指定成 `listen`（开关仍是关的）：要开 HTTP 的测试用它。
+    /// **不要传默认的 7788**：开发机上那上面可能正跑着真的守护进程。用 `free_address()` 让内核挑端口。
+    pub fn start_with_http(sections: &str, listen: &str) -> Self {
+        Self::launch(
+            sections,
+            &format!("[api]\nhttp_enabled = false\nhttp_listen = \"{listen}\"\n"),
+        )
+    }
+
+    /// 库文件路径与 `api` 一节由这里统一给出，`sections` 接在后面。
+    fn launch(sections: &str, api: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let text = format!(
-            "[store]\npath = \"{}\"\n[api]\nhttp_enabled = false\n{}",
+            "[store]\npath = \"{}\"\n{api}{}",
             dir.path().join("history.db").display(),
             sections
         );
@@ -244,4 +260,23 @@ pub fn spawn(config_path: &Path, runtime_dir: &Path, stderr: Stdio) -> Child {
         .stderr(stderr)
         .spawn()
         .expect("拉起 resguard daemon")
+}
+
+/// 一个现在空着的回环地址：让内核挑一个端口，再放开。
+pub fn free_address() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string()
+}
+
+/// 连上 HTTP 发一个不带正文的请求，读回整个应答（状态码、响应头、正文）。
+/// 读超时 2 秒；连不上、超时或应答不完整都是 `None`。
+pub fn http_request(listen: &str, method: &str, path: &str) -> Option<http1::Message> {
+    let mut stream = TcpStream::connect(listen).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    http1::write_request(&mut stream, method, path, None).ok()?;
+    let mut reader = BufReader::new(stream);
+    http1::read_message(&mut reader).ok()
 }
