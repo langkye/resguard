@@ -61,7 +61,7 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 ### 3.2 采集实现
 
 - Linux：`/proc/stat` 两点差分算百分比，`/proc/meminfo`，`/proc/loadavg`，自有 worker、holder 读 `/proc/<pid>/stat`。
-- macOS（开发用）：`sysctl` + `host_statistics64`，worker、holder 用 `proc_pid_rusage`。
+- macOS（开发用）：CPU ticks 走 Mach `host_statistics(HOST_CPU_LOAD_INFO)` 直接 FFI（mach2 0.8 未导出该常量与结构，本机也没有 `kern.cp_time`）；内存走 mach2 的 `host_statistics64(HOST_VM_INFO64)`，`mem_available` = free + inactive + speculative；worker、holder 用 `proc_pid_rusage`。
 - 采样失败不 panic：记 warning，跳过该点；连续 10 次失败判异常并暂停控制回路增减。
 
 ### 3.3 存储
@@ -197,3 +197,4 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 | 运行时修改 | `PUT /api/control`、`PUT /api/http` 的修改写回配置文件，再走一次配置重载；写不进去时只在内存里生效并记 error（§5.2、§6） | 2026-12-16 计划评审定案：否决「只在内存里生效」的提议。修改要留得住，重启之后还在；配置文件仍是唯一的事实来源 |
 | 底线恢复后的重填 | 回到恢复线之后先等一段再重填：5 秒起，连续触底每次翻倍，上限 2 分钟；连续 60 拍正常后清零 | 2026-12-16 计划评审定案：底线触发后立刻重填会来回触底；先等一等，让外部占用有机会回落。此前（2026-12-15）定为「留给实现计划」 |
 | `max_workers` 默认值 | 跟随可见核数，可显式配置更小的上限 | 2026-12-16 计划评审定案：放弃 `min(ncpu, 4)`——13 核以上的机器上够不着默认的 30% 目标，见 §4.1 |
+| macOS CPU 来源 | CPU ticks 走 Mach `host_statistics(HOST_CPU_LOAD_INFO)` 直接 FFI，32 位回绕在 32 位域差分后转宽 | 2026-12-16：用户在 item 5 批准的更正（option c）。mach2 0.8 未导出该常量与结构，本机 `kern.cp_time` 不存在，故 §3.2 原文「sysctl」改为实际来源 |

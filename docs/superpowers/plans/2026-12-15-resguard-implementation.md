@@ -316,6 +316,7 @@ resguard/
 - **e2e 在真机器上的占比**：仿真是 95% 以上，真机器上有采样噪声。
 - **网页的真实下载**（CSV）、亮暗主题与窄窗口的最终观感、读屏软件的朗读：靠 Task 43 的人工检查。
 - **经编码的路径穿越**（`/%2e%2e/` 一类）：测试只断言「不是 200」，没有逐一验证 `Path` 提取器的解码行为。
+- **Task 6 的 macOS 采集器**（2026-12-16 起已实现并核对）：CPU ticks 走 Mach `host_statistics(HOST_CPU_LOAD_INFO=3)` 直接 FFI（mach2 0.8 未导出该常量与结构、本机无 `kern.cp_time`），内存走 mach2 0.8 的 `host_statistics64`，32 位回绕在 32 位域差分后转宽。真机冒烟：ncpu=14、1 秒 ticks 增量 1401≈1400、cpu_total 9.42%、mem_total 68.7 GB、mem_available 18.6 GB。
 
 ---
 
@@ -337,3 +338,4 @@ resguard/
 | E-10 | Task 21 `the_retention_policy_takes_effect_after_a_change` 测试改写（用户裁定）：原测试假设保留期清理直接删原始 `samples`，与 spec §3.4（原始行超 15 分钟由聚合任务删除；保留期清理作用于 `samples_1m` 与 `events`）及 Task 20 实现矛盾。改为：auto off 时原始行 2→1（聚合删除超窗原始行）、过期聚合点数 = 1；auto on 后再 maintain，过期聚合点数 = 0、近期原始行仍在。新增 `count_minutes_before` 测试辅助按过期点统计，不断言 `samples_1m` 总数；测试意图（auto_cleanup 开关与保留期重载生效）不变 | 子计划 2 Task 21 Step 1 的测试块 |
 | E-11 | Task 21 `degrade` 的双重可变借用：`self.buffer(std::mem::take(&mut self.pending))` 无法编译（E0499），改为先 `let pending = std::mem::take(&mut self.pending);` 再 `self.buffer(pending)`；逻辑未动 | 子计划 2 Task 21 Step 3 的实现块 |
 | E-12 | Task 14 真实 CPU 测量测试的并行隔离：macOS 的 `SystemClock` 用 `getrusage(RUSAGE_SELF)` 计全进程 CPU，默认并行下兄弟测试忙循环污染测量。测试侧新增 `TestClock`（macOS 用 `thread_info(THREAD_BASIC_INFO)` 测本线程 CPU，与 Linux `CLOCK_THREAD_CPUTIME_ID` 同语义；其他平台别名 `SystemClock`），`spawn_loop` 改用它。断言与生产代码未动 | 子计划 2 Task 14 Step 1 的测试块 |
+| E-13 | Task 6 macOS 采集器按实际 API 与用户裁定（item 5 option c）落地：CPU ticks 走 Mach `host_statistics(HOST_CPU_LOAD_INFO=3)` 直接 FFI（mach2 0.8 未导出该常量与结构，本机无 `kern.cp_time`）；内存走 mach2 的 `host_statistics64`（mach_host 模块，`HOST_VM_INFO64` 取自 libc）；`integer_t` 在 `mach2::vm_types`、`sysctl` 的 `oldlenp`/`size` 是 `*mut usize`；32 位回绕在 32 位域差分后转宽并补测试；`a_missing_process_counts_as_zero` 两拍之间补 120 ms 真实间隔避免零增量回 Warmup。语义未动 | 子计划 1 Task 6 的 macos 实现块、测试块与 mod.rs |
