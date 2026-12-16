@@ -1,0 +1,390 @@
+//! API 协议（架构说明 §6）：Unix socket 与 HTTP 共用的 JSON 形状、请求体、错误体，以及路由背后的 `Backend`。
+//! 这里没有任何 IO：守护进程与测试假实现各自实现 `Backend`，路由只认这个 trait。
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use resguard_core::model::Snapshot;
+use resguard_core::store::{EventRow, HistoryPoint};
+
+/// 运行时补丁里的一个字段。`Keep` = 请求里没带（不动）；`Set(None)` = 显式 `null`（放弃这个字段上写回配置文件失败的修改，
+/// 回到文件里的值）；`Set(Some(v))` = 新值。运行时修改怎么写回配置文件见子计划 3 Task 24。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Patch<T> {
+    Keep,
+    Set(Option<T>),
+}
+
+impl<T> Default for Patch<T> {
+    fn default() -> Self {
+        Patch::Keep
+    }
+}
+
+impl<T: Copy> Patch<T> {
+    /// 应用到当前值上。
+    pub fn applied(self, current: Option<T>) -> Option<T> {
+        match self {
+            Patch::Keep => current,
+            Patch::Set(value) => value,
+        }
+    }
+}
+
+/// 配合 `#[serde(default, deserialize_with = "patch_field")]`：字段缺省时走 `Default`（Keep）；
+/// 出现时用不带 default 的 `Option` 反序列化，`null` 才能与「缺省」区分开。
+fn patch_field<'de, T, D>(deserializer: D) -> Result<Patch<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Patch::Set)
+}
+
+fn serialize_field<M, T>(fields: &mut M, name: &'static str, patch: Patch<T>) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    T: Serialize,
+{
+    match patch {
+        Patch::Keep => Ok(()),
+        Patch::Set(value) => fields.serialize_entry(name, &value),
+    }
+}
+
+/// `PUT /api/control` 的请求体：`{"enabled":true}`、`{"target_cpu":30}`。字段可省略；`null` 表示放弃这个字段上写回失败的修改。
+/// 修改写回配置文件（总览 §4）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ControlPatch {
+    #[serde(default, deserialize_with = "patch_field")]
+    pub enabled: Patch<bool>,
+    #[serde(default, deserialize_with = "patch_field")]
+    pub target_cpu: Patch<f32>,
+}
+
+impl Serialize for ControlPatch {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut fields = serializer.serialize_map(None)?;
+        serialize_field(&mut fields, "enabled", self.enabled)?;
+        serialize_field(&mut fields, "target_cpu", self.target_cpu)?;
+        fields.end()
+    }
+}
+
+/// `PUT /api/http` 的请求体：`{"enabled":false}`。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpPatch {
+    #[serde(default, deserialize_with = "patch_field")]
+    pub enabled: Patch<bool>,
+}
+
+impl Serialize for HttpPatch {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut fields = serializer.serialize_map(None)?;
+        serialize_field(&mut fields, "enabled", self.enabled)?;
+        fields.end()
+    }
+}
+
+/// `POST /api/cleanup` 的请求体。不带 `older_than_days` 时用配置里的保留期。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanupBody {
+    #[serde(default)]
+    pub older_than_days: Option<u32>,
+}
+
+/// `GET /api/status`：快照 + 控制状态 + worker 数 + HTTP 开关状态（规格 §5.2）。
+///
+/// 这些应答类型都派生了 `Default`：客户端（子计划 4）的测试夹具靠 `..Default::default()` 只写关心的字段。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatusResponse {
+    /// 生成这份状态的时间（Unix 毫秒）。
+    pub ts: i64,
+    /// 最近一次成功的采样；还没有采样时为 null。
+    pub snapshot: Option<Snapshot>,
+    pub control: ControlView,
+    pub memory: MemoryView,
+    /// 采样连续失败后，控制回路暂停增减（架构说明 §7）。
+    pub paused: bool,
+    pub fail_streak: u32,
+    pub store_degraded: bool,
+    pub http: HttpView,
+    pub uptime_ms: i64,
+}
+
+/// CPU 控制状态。`PUT /api/control` 成功时原样返回它。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ControlView {
+    pub enabled: bool,
+    pub target_cpu: f32,
+    pub deadband: f32,
+    pub max_workers: u32,
+    /// `below` / `inside` / `above`；首个成功采样之前为 `warmup`
+    pub zone: String,
+    /// 占空比总预算 D，单位：满负荷 worker 当量。
+    pub d: f32,
+    /// 运行中的 worker 数。
+    pub workers: u32,
+    /// 运行中的 worker 的 pid。诊断用（例如 `ps -o ni= -p <pid>` 核对 nice 10）。
+    pub worker_pids: Vec<u32>,
+    /// D 已到上限仍达不到目标。属正常状态（架构说明 §4.5）。
+    pub saturated: bool,
+    /// 一个满负荷 worker 贡献的整机百分比（在线估计）。
+    pub worker_gain: f32,
+    /// 崩溃风暴：一分钟内 worker 退出超过 3 次，60 秒内不增加 D。
+    pub suspended: bool,
+    /// `enabled` 或 `target_cpu` 的生效值与配置文件不一致：运行时修改写回失败，只在内存里生效。
+    pub overridden: bool,
+}
+
+/// 内存控制状态。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryView {
+    pub enabled: bool,
+    pub target_percent: f32,
+    pub deadband_percent: f32,
+    pub safety_floor_percent: f32,
+    /// `normal` / `floor-tripped` / `backoff` / `recovering`
+    pub phase: String,
+    /// holder 的实际驻留量（字节）。
+    pub held_bytes: u64,
+    /// 命令持有量（字节）。
+    pub held_target_bytes: u64,
+    pub holder_alive: bool,
+    /// holder 的 pid；没有 holder 时为 null。
+    pub holder_pid: Option<u32>,
+    /// holder 崩溃风暴：一分钟内退出超过 3 次，60 秒内不重建。
+    pub suspended: bool,
+}
+
+/// HTTP 开关状态。`PUT /api/http` 成功时原样返回它。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HttpView {
+    /// 应有状态：配置文件里的值；写回失败的运行时修改只在内存里生效。
+    pub enabled: bool,
+    pub listen: String,
+    /// 实际是否在监听。开着但端口被占用时为 false。
+    pub listening: bool,
+    /// 开关的生效值与配置文件不一致（写回失败）。
+    pub overridden: bool,
+}
+
+/// `GET /api/history` 的一个点。原始点与聚合点同一种形状，原始点的 min / max 就是它自己。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistoryPointDto {
+    /// Unix 毫秒
+    pub ts: i64,
+    pub cpu_total: f32,
+    pub cpu_min: f32,
+    pub cpu_max: f32,
+    pub mem_used: u64,
+    pub load_worker: f32,
+    pub load_holder: f32,
+}
+
+impl From<HistoryPoint> for HistoryPointDto {
+    fn from(point: HistoryPoint) -> Self {
+        Self {
+            ts: point.ts,
+            cpu_total: point.cpu_total,
+            cpu_min: point.cpu_min,
+            cpu_max: point.cpu_max,
+            mem_used: point.mem_used,
+            load_worker: point.load_worker,
+            load_holder: point.load_holder,
+        }
+    }
+}
+
+/// `GET /api/events` 的一条事件，新的在前。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventDto {
+    /// Unix 毫秒
+    pub ts: i64,
+    /// `info` / `warn` / `error` / `control`（架构说明 §3 events 表的注释）
+    pub kind: String,
+    pub message: String,
+}
+
+impl From<EventRow> for EventDto {
+    fn from(row: EventRow) -> Self {
+        Self { ts: row.ts, kind: row.kind, message: row.message }
+    }
+}
+
+/// `POST /api/cleanup` 的结果。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanupView {
+    pub older_than_days: u32,
+    /// 删掉的 1 分钟聚合点数。
+    pub samples_1m: i64,
+    /// 删掉的事件数。
+    pub events: i64,
+}
+
+/// 所有端点共用的错误形状：`{"code":"…","message":"…","field":"…"}`（没有字段名时省略 `field`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+    /// 出错的请求参数或配置字段；没有就不输出。
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub field: String,
+}
+
+/// 端点返回的错误。`IntoResponse` 把它变成带状态码的 JSON。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ApiError {
+    BadRequest { field: String, message: String },
+    NotFound,
+    MethodNotAllowed,
+    /// 存储不可用：降级中，或读写失败。
+    StoreUnavailable(String),
+    Internal(String),
+}
+
+impl ApiError {
+    pub fn bad_request(field: &str, message: impl Into<String>) -> Self {
+        ApiError::BadRequest { field: field.into(), message: message.into() }
+    }
+
+    pub fn status(&self) -> StatusCode {
+        match self {
+            ApiError::BadRequest { .. } => StatusCode::BAD_REQUEST,
+            ApiError::NotFound => StatusCode::NOT_FOUND,
+            ApiError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            ApiError::StoreUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            ApiError::BadRequest { .. } => "invalid_request",
+            ApiError::NotFound => "not_found",
+            ApiError::MethodNotAllowed => "method_not_allowed",
+            ApiError::StoreUnavailable(_) => "store_unavailable",
+            ApiError::Internal(_) => "internal",
+        }
+    }
+
+    pub fn body(&self) -> ErrorBody {
+        let message = match self {
+            ApiError::BadRequest { message, .. } | ApiError::StoreUnavailable(message) | ApiError::Internal(message) => message.clone(),
+            ApiError::NotFound => "没有这个路径".into(),
+            ApiError::MethodNotAllowed => "这个路径不支持该请求方法".into(),
+        };
+        let field = match self {
+            ApiError::BadRequest { field, .. } => field.clone(),
+            _ => String::new(),
+        };
+        ErrorBody { code: self.code().into(), message, field }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status(), Json(self.body())).into_response()
+    }
+}
+
+/// 路由与守护进程之间的边界。路由只做 HTTP 解析与 JSON 编码，业务都在实现方里：
+/// 守护进程用 `DaemonCore`（`crates/resguard/src/daemon/shared.rs`），测试用内存里的假实现。
+pub trait Backend: Send + Sync + 'static {
+    fn status(&self) -> StatusResponse;
+    /// `from_ms` / `to_ms` 为空时取默认窗口（最近一小时，总览 C-2）。单位：Unix 毫秒。
+    fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>) -> Result<Vec<HistoryPointDto>, ApiError>;
+    /// `limit` 为空时取最近 100 条。
+    fn events(&self, limit: Option<u32>) -> Result<Vec<EventDto>, ApiError>;
+    fn control(&self, patch: &ControlPatch) -> Result<ControlView, ApiError>;
+    fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ApiError>;
+    fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_field_keeps_the_current_value() {
+        let patch: ControlPatch = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert_eq!(patch, ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep });
+    }
+
+    #[test]
+    fn a_null_field_is_an_explicit_clear_not_a_missing_one() {
+        let patch: ControlPatch = serde_json::from_str(r#"{"target_cpu":null}"#).unwrap();
+        assert_eq!(patch.target_cpu, Patch::Set(None));
+        assert_eq!(patch.enabled, Patch::Keep);
+    }
+
+    #[test]
+    fn an_unknown_field_is_rejected() {
+        assert!(serde_json::from_str::<ControlPatch>(r#"{"target":30}"#).is_err());
+        assert!(serde_json::from_str::<HttpPatch>(r#"{"enabled":true,"extra":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_wrong_type_is_rejected() {
+        assert!(serde_json::from_str::<HttpPatch>(r#"{"enabled":"off"}"#).is_err());
+        assert!(serde_json::from_str::<ControlPatch>(r#"{"target_cpu":"30"}"#).is_err());
+    }
+
+    #[test]
+    fn the_cleanup_body_is_optional() {
+        assert_eq!(serde_json::from_str::<CleanupBody>(r#"{}"#).unwrap(), CleanupBody { older_than_days: None });
+        assert_eq!(serde_json::from_str::<CleanupBody>(r#"{"older_than_days":3}"#).unwrap(), CleanupBody { older_than_days: Some(3) });
+    }
+
+    #[test]
+    fn a_patch_serializes_only_the_fields_it_sets() {
+        let json = serde_json::to_value(ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep }).unwrap();
+        assert_eq!(json, serde_json::to_value(serde_json::json!({ "enabled": false })).unwrap());
+        let json = serde_json::to_value(HttpPatch { enabled: Patch::Set(None) }).unwrap();
+        assert_eq!(json, serde_json::json!({ "enabled": null }));
+        assert_eq!(serde_json::to_value(ControlPatch::default()).unwrap(), serde_json::json!({}));
+    }
+
+    #[test]
+    fn store_rows_convert_to_dtos() {
+        let point = HistoryPointDto::from(HistoryPoint {
+            ts: 1_000,
+            cpu_total: 30.0,
+            cpu_min: 20.0,
+            cpu_max: 35.0,
+            mem_used: 1 << 30,
+            load_worker: 25.0,
+            load_holder: 0.5,
+        });
+        assert_eq!(
+            serde_json::to_value(&point).unwrap(),
+            serde_json::json!({ "ts": 1000, "cpu_total": 30.0, "cpu_min": 20.0, "cpu_max": 35.0, "mem_used": 1073741824, "load_worker": 25.0, "load_holder": 0.5 })
+        );
+        let event = EventDto::from(EventRow { ts: 1_000, kind: "error".into(), message: "x".into() });
+        assert_eq!(event, EventDto { ts: 1_000, kind: "error".into(), message: "x".into() });
+    }
+
+    #[test]
+    fn errors_render_as_json_with_status_and_code() {
+        let error = ApiError::bad_request("control.target_cpu", "必须在 1–99 之间");
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(error.code(), "invalid_request");
+        let json = serde_json::to_value(error.body()).unwrap();
+        assert_eq!(json, serde_json::json!({ "code": "invalid_request", "message": "必须在 1–99 之间", "field": "control.target_cpu" }));
+
+        let error = ApiError::NotFound;
+        assert_eq!(error.status(), StatusCode::NOT_FOUND);
+        let json = serde_json::to_value(error.body()).unwrap();
+        assert_eq!(json, serde_json::json!({ "code": "not_found", "message": "没有这个路径" }), "没有字段名时不输出 field");
+
+        assert_eq!(ApiError::MethodNotAllowed.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(ApiError::StoreUnavailable("存储降级中".into()).status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(ApiError::Internal("boom".into()).status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
