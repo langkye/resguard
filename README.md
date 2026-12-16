@@ -27,20 +27,39 @@ ResGuard 就是为这些场景准备的：**低占用、单二进制、无外部
 
 ## 快速开始
 
-> 本节将在 Phase 1 实现后补全。目前仓库处于设计阶段。
+**1. 安装**（构建产物为全静态 musl 二进制，不依赖系统库）：
 
 ```bash
-# Linux（构建产物为全静态 musl 二进制）
 curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-linux-amd64 -o resguard
 chmod +x resguard
 sudo mv resguard /usr/local/bin/
+```
 
-# 启动守护进程（建议配合 systemd，见 packaging/resguard.service）
+ARM64 机器把文件名换成 `resguard-linux-arm64`。
+
+**2. 装成系统服务**（推荐）：
+
+```bash
+curl -L https://github.com/langkye/resguard/releases/latest/download/resguard.service -o resguard.service
+sudo install -m 644 resguard.service /etc/systemd/system/resguard.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now resguard
+```
+
+系统服务以 root 运行，它的 socket 文件只有 root 能连：命令行与终端面板都要加 `sudo`。也可以不装系统服务，在用户会话里直接跑前台命令；系统实例与用户实例并存时，Phase 1 只探测并告警。
+
+**3. 看面板**：
+
+```bash
+sudo resguard tui          # 终端面板
+sudo resguard http on      # 打开网页，然后访问 http://127.0.0.1:7788
+sudo resguard status       # 一次性查询，适合脚本
+```
+
+没有 systemd 的环境直接跑前台命令，用 `nohup`、`tmux` 一类工具挂着：
+
+```bash
 resguard daemon
-
-# 打开面板
-resguard tui            # 终端面板
-# 或浏览器打开 http://127.0.0.1:7788
 ```
 
 ## 命令
@@ -109,6 +128,10 @@ http_listen = "127.0.0.1:7788"
 - 不限制、不暂停、不杀死 ResGuard 以外的任何进程
 - 本期不提供远程访问和鉴权（HTTP 只绑回环地址）
 - 本期不在容器内自动识别 cgroup 配额
+
+## 第三方声明
+
+网页面板引带的 uPlot 1.6.32（`web/vendor/`）以 MIT 许可发布，许可原文见 [web/vendor/LICENSE.uplot](web/vendor/LICENSE.uplot)。本项目自身的许可见 [LICENSE](LICENSE)。
 
 ## License
 

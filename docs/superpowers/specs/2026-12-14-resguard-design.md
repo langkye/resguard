@@ -1,7 +1,7 @@
 # ResGuard 设计规格
 
 - 日期：2026-12-14
-- 状态：已批准基线（2026-12-15：用户批准经 H1、H2、M1、M3 定案修订后的基线；同日第二轮定案 1b——可选 cgroup 硬上限推迟到 Phase 2——已落入本文。定案原文与落实位置见[设计定案记录](../../reviews/2026-12-15-design-decisions.md)。2026-12-16 计划评审的三项定案——运行时修改写回配置文件、底线恢复后重填前指数退避、`max_workers` 默认跟随可见核数——已落入本文 §4.1、§5.2、§6、§11，设计与取舍见[实现计划](../plans/2026-12-15-resguard-implementation.md) §4、§5。批准基线不构成实现授权，进入 writing-plans 需另行授权。此前的「已确认，待实现」为文档自述，不构成用户批准，依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
+- 状态：已批准基线（2026-12-15：用户批准经 H1、H2、M1、M3 定案修订后的基线；同日第二轮定案 1b——可选 cgroup 硬上限推迟到 Phase 2——已落入本文；审查 L5（去掉 `--daemon`）已按定案记录落入 §6 与 §11。定案原文与落实位置见[设计定案记录](../../reviews/2026-12-15-design-decisions.md)。2026-12-16 计划评审的三项定案——运行时修改写回配置文件、底线恢复后重填前指数退避、`max_workers` 默认跟随可见核数——已落入本文 §4.1、§5.2、§6、§11，设计与取舍见[实现计划](../plans/2026-12-15-resguard-implementation.md) §4、§5。批准基线不构成实现授权，进入 writing-plans 需另行授权。此前的「已确认，待实现」为文档自述，不构成用户批准，依据见[设计审查摘要](../../reviews/2026-12-15-design-review.md)）
 - 关联：[架构说明](../../architecture.md)、[README](../../../README.md)、[文档导航](../../README.md)、[技术路线图](../../roadmap.md)、[设计审查摘要](../../reviews/2026-12-15-design-review.md)、[设计定案记录](../../reviews/2026-12-15-design-decisions.md)
 
 ## 1. 目标与背景
@@ -135,7 +135,7 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 
 生命周期：
 
-- systemd `Type=simple`，`Restart=always`，`RestartSec=2`；另有 `--daemon` 兜底。
+- systemd `Type=simple`，`Restart=always`，`RestartSec=2`；没有 systemd 的环境把前台进程挂在 `nohup`、`tmux` 一类工具下。不设 `--daemon` 开关。
 - `SIGTERM`/`SIGINT`：kill worker → flush → 退出，< 2 秒。
 - 孤儿保护：`PR_SET_PDEATHSIG` + 10 秒心跳；macOS 用 kqueue。
 
@@ -198,3 +198,4 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 | 底线恢复后的重填 | 回到恢复线之后先等一段再重填：5 秒起，连续触底每次翻倍，上限 2 分钟；连续 60 拍正常后清零 | 2026-12-16 计划评审定案：底线触发后立刻重填会来回触底；先等一等，让外部占用有机会回落。此前（2026-12-15）定为「留给实现计划」 |
 | `max_workers` 默认值 | 跟随可见核数，可显式配置更小的上限 | 2026-12-16 计划评审定案：放弃 `min(ncpu, 4)`——13 核以上的机器上够不着默认的 30% 目标，见 §4.1 |
 | macOS CPU 来源 | CPU ticks 走 Mach `host_statistics(HOST_CPU_LOAD_INFO)` 直接 FFI，32 位回绕在 32 位域差分后转宽 | 2026-12-16：用户在 item 5 批准的更正（option c）。mach2 0.8 未导出该常量与结构，本机 `kern.cp_time` 不存在，故 §3.2 原文「sysctl」改为实际来源 |
+| 守护方式 | `resguard daemon` 前台运行，常驻交给 systemd（以 root 运行的系统单元）或 `nohup` 一类工具；去掉 `--daemon` | 2026-12-15 审查 L5：开关与子命令重复。系统实例的 socket 在 `/run` 下，只有 root 能建 |
