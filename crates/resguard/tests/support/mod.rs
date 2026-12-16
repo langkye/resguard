@@ -120,14 +120,44 @@ impl Daemon {
         std::fs::read_to_string(&self.stderr).unwrap_or_default()
     }
 
-    /// 覆写配置文件。`via_rename` 为真时走编辑器那种「写临时文件再改名」的保存方式。
-    pub fn write_config(&self, text: &str, via_rename: bool) {
+    /// 以「打补丁」的方式改配置文件：把 `patch` 里的表合并进当前文件（表内按键合并，键没提到的保留），
+    /// 其余部分原样不动。脚手架统一给出的库文件路径、HTTP 开关与内存开关因此不会被整份覆写冲掉，
+    /// 重载也就不会把它们送回默认值。`patch` 本身不是合法 TOML 的（有的用例就是要喂非法内容），原文写入。
+    /// `via_rename` 为真时走编辑器那种「写临时文件再改名」的保存方式。
+    pub fn write_config(&self, patch: &str, via_rename: bool) {
+        let merged = match patch.parse::<toml_edit::DocumentMut>() {
+            Ok(patch_doc) => {
+                let mut doc = std::fs::read_to_string(&self.config_path)
+                    .ok()
+                    .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+                    .unwrap_or_default();
+                for (key, item) in patch_doc.iter() {
+                    let merged_into_table = item.as_table().is_some()
+                        && doc
+                            .get_mut(key)
+                            .is_some_and(|existing| match existing.as_table_mut() {
+                                Some(table) => {
+                                    for (name, value) in item.as_table().unwrap().iter() {
+                                        table.insert(name, value.clone());
+                                    }
+                                    true
+                                }
+                                None => false,
+                            });
+                    if !merged_into_table {
+                        doc.insert(key, item.clone());
+                    }
+                }
+                doc.to_string()
+            }
+            Err(_) => patch.to_string(),
+        };
         if via_rename {
             let tmp = self.config_path.with_extension("toml.tmp");
-            std::fs::write(&tmp, text).unwrap();
+            std::fs::write(&tmp, merged).unwrap();
             std::fs::rename(&tmp, &self.config_path).unwrap();
         } else {
-            std::fs::write(&self.config_path, text).unwrap();
+            std::fs::write(&self.config_path, merged).unwrap();
         }
     }
 

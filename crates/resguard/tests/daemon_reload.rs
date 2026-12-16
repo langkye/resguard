@@ -10,9 +10,10 @@ use resguard_api::proto::{ControlPatch, Patch};
 
 use support::Daemon;
 
-/// 控制关着、目标由参数给出：只验证配置怎么生效，不产生负载。
+/// 控制关着、内存维持关着，目标由参数给出：只验证配置怎么生效，不产生负载。
+/// （内存维持不带就落在默认值上——开；不许被测的守护进程在测试里做内存控制。）
 fn config_with_target(target: u32) -> String {
-    format!("[control]\nenabled = false\ntarget_cpu = {target}\n")
+    format!("[control]\nenabled = false\ntarget_cpu = {target}\n[memory]\nenabled = false\n")
 }
 
 #[test]
@@ -95,6 +96,21 @@ fn an_edited_file_is_reloaded_without_a_signal_and_unchanged_content_is_not() {
         50.0
     );
     assert_eq!(daemon.reloads(), 2, "45 一次、50 一次；内容没变的保存不计");
+}
+
+/// 重载只应改动测试写的那一部分：脚手架统一给出的库文件路径、HTTP 开关与内存开关，
+/// 不因重载回到默认值（整份覆写会让 HTTP 以默认值重新打开、内存维持重新开启）。
+#[test]
+fn a_reload_only_changes_the_parts_the_test_wrote() {
+    let daemon = Daemon::start(&config_with_target(30));
+    daemon.write_config(&config_with_target(40), false);
+    daemon.hang_up();
+    let status = daemon.wait_for(
+        |status| status.control.target_cpu == 40.0,
+        "SIGHUP 触发重载",
+    );
+    assert!(!status.http.enabled, "{status:?}");
+    assert!(!status.memory.enabled, "{status:?}");
 }
 
 #[test]
