@@ -5,9 +5,11 @@
 
 use std::path::PathBuf;
 
-use resguard_api::proto::{ApiError, ControlView, EventDto, HistoryPointDto, HttpView, MemoryView, StatusResponse};
+use resguard_api::proto::{
+    ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, MemoryView, StatusResponse,
+};
 use resguard_core::collector::{Collector, ProcIds, SampleResult};
-use resguard_core::config::Config;
+use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
 use resguard_core::controller::{cpu, memory, ControlDecision, Controller, MAX_CONSECUTIVE_FAILURES};
 use resguard_core::load::manager::{LoadCommand, LoadEvent, LoadManager};
 use resguard_core::model::Snapshot;
@@ -15,6 +17,7 @@ use resguard_core::store::resilient::{Notice, StoreHandle};
 use resguard_core::store::StoreError;
 
 use super::settings::Settings;
+use super::settings::WriteBack;
 use super::storm::{Storm, STORM_EXITS, STORM_HOLD_MS};
 
 /// 同一条告警重复出现的最小间隔：采样持续失败、拉起子进程持续失败时，不每秒刷屏。
@@ -73,6 +76,8 @@ pub struct DaemonCore {
     next_spawn_error_ms: i64,
     /// 本拍产生的事件，等调用方取走。
     log: Vec<Event>,
+    /// 配置重载的去重（L3）。
+    reload: ReloadGate,
 }
 
 impl DaemonCore {
@@ -102,6 +107,7 @@ impl DaemonCore {
             next_failure_warn_ms: 0,
             next_spawn_error_ms: 0,
             log: Vec::new(),
+            reload: ReloadGate::default(),
         };
         core.emit(now_ms, "info", "ResGuard 已启动");
         for notice in &notices {
@@ -204,6 +210,114 @@ impl DaemonCore {
     /// holder 的块尺寸（M5）。
     pub fn block_size(&self) -> usize {
         self.block_size
+    }
+
+    /// `PUT /api/control`（总览 §4）：修改写回配置文件，再走一次配置重载；写不进去就只在内存里生效。
+    /// 校验与配置文件是同一套规则（L9）：越界的值被拒，文件不动，也不记事件。新目标在下一拍的决策里生效。
+    pub fn control(&mut self, patch: &ControlPatch, now_ms: i64) -> Result<ControlView, ApiError> {
+        let written = self.settings.set_control(patch).map_err(config_error)?;
+        self.after_write_back(written, now_ms);
+        let view = self.status().control;
+        self.emit(now_ms, "control", format!("CPU 控制更新：enabled = {}，target_cpu = {:.1}", view.enabled, view.target_cpu));
+        Ok(view)
+    }
+
+    /// HTTP 的应有状态：内存里生效的值（写回成功的，就是配置文件里的值）。`run.rs` 据此启停 HTTP 服务。
+    pub fn http_wanted(&self) -> bool {
+        self.settings.http_enabled()
+    }
+
+    /// `PUT /api/http`（总览 §4）：同 `control`。
+    pub fn set_http(&mut self, patch: &HttpPatch, now_ms: i64) -> Result<HttpView, ApiError> {
+        let written = self.settings.set_http(patch);
+        self.after_write_back(written, now_ms);
+        self.emit(now_ms, "control", if self.http_wanted() { "HTTP 开关：开" } else { "HTTP 开关：关" });
+        Ok(self.status().http)
+    }
+
+    /// 运行时修改写回之后（总览 §4）。写成了：把写进去的字节当一次配置重载——与 SIGHUP 同一条路，
+    /// 去重也记下它，文件监听稍后的触发不算第二次（L3）。没写进去：修改只在内存里生效，记一条 error。
+    fn after_write_back(&mut self, written: WriteBack, now_ms: i64) {
+        match written {
+            WriteBack::Saved(bytes) => self.reload_config(&bytes, now_ms),
+            WriteBack::Unchanged => {}
+            WriteBack::Failed(error) => {
+                self.emit(now_ms, "error", format!("运行时修改写回配置文件失败，只在内存里生效，重启后回到文件里的值：{error}"));
+            }
+        }
+    }
+
+    /// serve 一侧的回报：HTTP 开始监听了，或者已经停了。状态没变就不记事件。
+    pub fn report_listening(&mut self, listening: bool, now_ms: i64) {
+        if self.http_listening == listening {
+            return;
+        }
+        self.http_listening = listening;
+        let message = if listening {
+            format!("HTTP 开始监听 {}", self.settings.config.api.http_listen)
+        } else {
+            "HTTP 已停止监听".to_owned()
+        };
+        self.emit(now_ms, "info", message);
+    }
+
+    /// serve 一侧的回报：HTTP 应当开着，却起不来（多半是端口被占用）。面板上仍显示「没在监听」。
+    pub fn report_http_failure(&mut self, reason: &str, now_ms: i64) {
+        self.http_listening = false;
+        self.emit(now_ms, "error", format!("HTTP 起不来，稍后重试：{reason}"));
+    }
+
+    /// `POST /api/cleanup`：不带 `older_than_days` 时用配置里的保留期。
+    pub fn cleanup(&mut self, body: &CleanupBody, now_ms: i64) -> Result<CleanupView, ApiError> {
+        let days = body.older_than_days.unwrap_or(self.settings.config.store.retention_days);
+        if !(limits::RETENTION_DAYS.0..=limits::RETENTION_DAYS.1).contains(&days) {
+            return Err(ApiError::bad_request(
+                "older_than_days",
+                format!("必须在 {}–{} 之间", limits::RETENTION_DAYS.0, limits::RETENTION_DAYS.1),
+            ));
+        }
+        match self.store.cleanup(days, now_ms) {
+            Ok(report) => {
+                self.emit(
+                    now_ms,
+                    "control",
+                    format!("手动清理：保留 {days} 天，删除 {} 个聚合点、{} 条事件", report.samples_1m, report.events),
+                );
+                Ok(CleanupView { older_than_days: days, samples_1m: report.samples_1m, events: report.events })
+            }
+            Err((error, notices)) => {
+                for notice in notices {
+                    self.notice(now_ms, &notice);
+                }
+                Err(store_error(error))
+            }
+        }
+    }
+
+    /// 记下启动时那份配置的内容：之后文件没变就不算一次重载。
+    pub fn prime_reload(&mut self, bytes: &[u8]) {
+        self.reload.admit(bytes);
+    }
+
+    /// 配置重载（SIGHUP 或文件监听，L3）。内容没变什么都不做。
+    /// 非法配置保留旧配置并记 error（架构说明 §5）；需要重启才生效的字段维持旧值并告警。
+    pub fn reload_config(&mut self, bytes: &[u8], now_ms: i64) {
+        if self.reload.admit(bytes).is_none() {
+            return;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        match config::parse(&text) {
+            Ok(new) => {
+                let restart = self.settings.reload(new);
+                let store = &self.settings.config.store;
+                self.store.set_retention_policy(store.retention_days, store.auto_cleanup);
+                self.emit(now_ms, "info", "配置已重载");
+                if !restart.is_empty() {
+                    self.emit(now_ms, "warn", format!("有配置项要重启才生效，仍是旧值：{}", restart.join("、")));
+                }
+            }
+            Err(error) => self.emit(now_ms, "error", format!("新配置被拒，继续用旧配置：{error}")),
+        }
     }
 
     /// 回收到的异常退出。worker 记入风暴计数；holder 另记一条 warn——清账在随后内存控制律的 M1 分支里。
@@ -323,13 +437,18 @@ fn store_error(error: StoreError) -> ApiError {
     ApiError::StoreUnavailable(error.to_string())
 }
 
+fn config_error(error: ConfigError) -> ApiError {
+    ApiError::BadRequest { field: error.field, message: error.message }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::daemon::testsupport::{
-        close, idle, kinds, low_memory, machine, parts, storm_errors, tight_memory, wait_until, FakeCollector, Rig, GIB, MIB,
+        block_write_back, close, idle, kinds, low_memory, machine, parts, storm_errors, tight_memory, wait_until, CONFIG, FakeCollector, Rig,
+        GIB, MIB,
     };
-    use resguard_api::proto::ApiError;
+    use resguard_api::proto::{ApiError, Patch};
     use resguard_core::collector::ProcIds;
     use resguard_core::config;
 
@@ -562,5 +681,207 @@ mod tests {
         }
         assert_eq!(spawn_errors, 2, "第一拍报一次，60 秒后再报一次");
         core.shutdown(70_000);
+    }
+
+    #[test]
+    fn a_new_target_is_written_to_the_config_file_and_takes_effect_on_the_next_tick() {
+        let mut rig = Rig::new(FakeCollector::steady(idle()));
+        rig.tick();
+        assert_eq!(rig.core.status().control.workers, 1, "目标 30：D = 0.8");
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(60.0)) };
+        let view = rig.core.control(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.target_cpu, view.overridden), (60.0, false), "写回了文件：内存与文件一致");
+        // 配置文件里是新值；原有的 HTTP 开关那一行还在
+        let text = std::fs::read_to_string(&rig.config_path).unwrap();
+        assert_eq!(config::parse(&text).unwrap().control.target_cpu, 60.0, "{text}");
+        assert!(text.contains("http_enabled = false"), "{text}");
+        // 命令产生的事件由下一拍带出：写回之后走了一次配置重载（info），命令本身一条 control；
+        // 新目标也在这一拍的决策里生效：D = 0.8 + 50 / 23.3 ≈ 2.9，向上取整是 3 个 worker
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["info", "control", "control"], "{events:?}");
+        assert!(events[1].message.contains("target_cpu = 60.0"), "{events:?}");
+        assert!(events[2].message.contains("CPU worker 数 1 → 3"), "{events:?}");
+    }
+
+    #[test]
+    fn disabling_control_releases_the_workers_but_keeps_the_holder() {
+        let mut rig = Rig::new(FakeCollector::steady(idle()));
+        rig.tick();
+        let patch = ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep };
+        let view = rig.core.control(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.enabled, view.d), (false, 0.8), "命令本身不改 D：下一拍的决策才改");
+        assert_eq!(kinds(&rig.tick()), ["info", "control", "control"]);
+        let status = rig.core.status();
+        assert_eq!((status.control.workers, status.control.d), (0, 0.0), "关掉 CPU 维持：worker 全部结束");
+        assert!(status.memory.holder_alive, "内存维持不受影响");
+    }
+
+    #[test]
+    fn an_invalid_patch_is_rejected_and_leaves_no_trace() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(150.0)) };
+        // 文案来自 `config::validate`：API 与配置文件报的是同一套错
+        assert_eq!(rig.core.control(&patch, rig.now_ms), Err(ApiError::bad_request("control.target_cpu", "必须在 1–99 之间，实际 150")));
+        assert!(rig.tick().is_empty(), "被拒的命令不记事件");
+        assert_eq!(rig.core.status().control.target_cpu, 30.0);
+        assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "被拒的请求不碰文件");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_written_takes_effect_in_memory_and_null_drops_it() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let _obstacle = block_write_back(&rig.config_path);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let view = rig.core.control(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.target_cpu, view.overridden), (45.0, true), "写不进去：修改只在内存里生效，状态里看得出来");
+        // 新目标 45 高于夹具的 30%：下一拍多拉起一个 worker，那是回路的 control，不是命令的
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["error", "control", "control"], "{events:?}");
+        assert!(events[0].message.contains("运行时修改写回配置文件失败"), "{events:?}");
+        assert!(events[2].message.contains("CPU worker 数 0 → 1"), "{events:?}");
+        assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "写不进去，文件没动");
+        // null：放弃这份修改，回到文件里的值。没有要写的了，不碰文件，也就没有重载
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(None) };
+        let view = rig.core.control(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.target_cpu, view.overridden), (30.0, false));
+        assert_eq!(kinds(&rig.tick()), ["control"]);
+    }
+
+    #[test]
+    fn a_later_change_that_can_be_written_takes_the_failed_one_along() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let obstacle = block_write_back(&rig.config_path);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        rig.core.control(&patch, rig.now_ms).unwrap();
+        rig.tick();
+        assert!(rig.core.status().control.overridden, "上一次没写回去");
+        // 障碍撤掉，改另一个开关：上一次没写成的目标一起落盘，重载之后内存与文件一致
+        std::fs::remove_dir(obstacle).unwrap();
+        let patch = HttpPatch { enabled: Patch::Set(Some(true)) };
+        let view = rig.core.set_http(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.enabled, view.overridden), (true, false));
+        let status = rig.core.status();
+        assert_eq!((status.control.target_cpu, status.control.overridden), (45.0, false));
+        let text = std::fs::read_to_string(&rig.config_path).unwrap();
+        let parsed = config::parse(&text).unwrap();
+        assert_eq!((parsed.control.target_cpu, parsed.api.http_enabled), (45.0, true), "{text}");
+        // 目标还是 45，而夹具的 CPU 恒为 30%：D 每一拍继续上调，又多一个 worker（回路的 control）
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["info", "control", "control"], "{events:?}");
+        assert!(events[2].message.contains("CPU worker 数 1 → 2"), "{events:?}");
+    }
+
+    #[test]
+    fn the_http_switch_reports_whether_the_server_is_really_listening() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        assert!(!rig.core.http_wanted(), "配置里 HTTP 是关的");
+        let patch = HttpPatch { enabled: Patch::Set(Some(true)) };
+        let view = rig.core.set_http(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.enabled, view.listening, view.overridden), (true, false, false), "写回了文件；serve 一侧还没监听上");
+        assert!(rig.core.http_wanted());
+        assert_eq!(kinds(&rig.tick()), ["info", "control"], "写回之后的重载是一条 info");
+        // 端口被占用，起不来：serve 一侧回报一次失败，面板上仍是「没在监听」
+        rig.core.report_http_failure("Address already in use", rig.now_ms);
+        assert!(!rig.core.status().http.listening);
+        assert_eq!(kinds(&rig.tick()), ["error"]);
+        // 起来了：开始监听是一条 info
+        rig.core.report_listening(true, rig.now_ms);
+        assert!(rig.core.status().http.listening);
+        assert_eq!(kinds(&rig.tick()), ["info"]);
+        // 关掉：serve 一侧停了之后回报，又是一条 info
+        let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
+        assert!(!rig.core.set_http(&patch, rig.now_ms).unwrap().enabled);
+        assert_eq!(kinds(&rig.tick()), ["info", "control"]);
+        rig.core.report_listening(false, rig.now_ms);
+        assert_eq!(kinds(&rig.tick()), ["info"]);
+    }
+
+    #[test]
+    fn cleanup_validates_its_argument_and_defaults_to_the_configured_retention() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let error = rig.core.cleanup(&CleanupBody { older_than_days: Some(0) }, rig.now_ms).unwrap_err();
+        assert_eq!(error, ApiError::bad_request("older_than_days", "必须在 1–3650 之间"));
+        assert!(rig.tick().is_empty(), "被拒的命令不记事件");
+        let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
+        assert_eq!(report, CleanupView { older_than_days: 7, samples_1m: 0, events: 0 }, "不带参数：用配置里的保留期");
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["control"]);
+        assert!(events[0].message.contains("保留 7 天"), "{events:?}");
+    }
+
+    #[test]
+    fn cleanup_on_a_degraded_store_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let collector = FakeCollector::steady(low_memory());
+        let mut parts = parts(&collector, dir.path());
+        // 父目录的位置上是一个普通文件：库打不开（父目录只是不存在的话，`Store::open` 会顺手建出来）
+        std::fs::write(dir.path().join("nope"), b"not a directory").unwrap();
+        parts.store_path = dir.path().join("nope").join("history.db");
+        let (mut core, _) = DaemonCore::new(parts);
+        assert_eq!(
+            core.cleanup(&CleanupBody { older_than_days: None }, 1_000),
+            Err(ApiError::StoreUnavailable("存储降级中".into()))
+        );
+        core.shutdown(2_000);
+    }
+
+    #[test]
+    fn a_reload_takes_effect_at_once_and_the_file_wins() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        rig.core.control(&patch, rig.now_ms).unwrap();
+        rig.tick();
+        // 运行时修改已经写回文件，内存与文件一致。之后文件被改了：重载之后以文件为准
+        let text = "[control]\ntarget_cpu = 50.0\n[store]\nretention_days = 3\n[api]\nhttp_enabled = false\n";
+        rig.core.reload_config(text.as_bytes(), rig.now_ms);
+        // 目标从 45 提到 50：这一拍再多一个 worker（回路的 control）
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["info", "control"], "{events:?}");
+        assert!(events[1].message.contains("CPU worker 数 1 → 2"), "{events:?}");
+        assert_eq!(rig.core.status().control.target_cpu, 50.0);
+        assert!(!rig.core.status().control.overridden);
+        // 保留期立即生效：不带参数的清理用的是新值
+        let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
+        assert_eq!(report.older_than_days, 3);
+    }
+
+    #[test]
+    fn fields_that_need_a_restart_are_reported_and_keep_their_old_values() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let text = "[api]\nhttp_listen = \"127.0.0.1:7789\"\nhttp_enabled = false\n[store]\nretention_days = 2\n";
+        rig.core.reload_config(text.as_bytes(), rig.now_ms);
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["info", "warn"], "{events:?}");
+        assert!(events[1].message.contains("api.http_listen"), "{events:?}");
+        assert_eq!(rig.core.status().http.listen, "127.0.0.1:7788", "监听地址要重启才生效，仍是旧值");
+        // 不需要重启的字段照常生效
+        let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
+        assert_eq!(report.older_than_days, 2);
+    }
+
+    #[test]
+    fn unchanged_content_is_not_a_reload_and_a_rejected_config_keeps_the_old_one() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        // 与启动时同一份内容：不算重载
+        rig.core.reload_config(CONFIG.as_bytes(), rig.now_ms);
+        assert!(rig.tick().is_empty(), "内容没变");
+        // 非法配置：拒绝，保留旧配置，记 error
+        rig.core.reload_config(b"[control]\ntarget_cpu = 200\n", rig.now_ms);
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["error"], "{events:?}");
+        assert!(events[0].message.contains("control.target_cpu"), "{events:?}");
+        assert_eq!(rig.core.status().control.target_cpu, 30.0);
+        // 改对了：这一份内容放行
+        rig.core.reload_config(b"[control]\ntarget_cpu = 35\n[api]\nhttp_enabled = false\n", rig.now_ms);
+        assert_eq!(kinds(&rig.tick()), ["info"]);
+        assert_eq!(rig.core.status().control.target_cpu, 35.0);
     }
 }

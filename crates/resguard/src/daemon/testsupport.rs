@@ -137,10 +137,20 @@ const REAL_TICK_MS: u64 = 20;
 /// `tick_until` 最多走多少拍（真实 3 秒）。
 const MAX_WAIT_TICKS: usize = 150;
 
+/// 让 `path` 上的写回失败（总览 §4 的「写不进去」）：用一个目录占住临时文件的位置。
+/// 谁来写都写不进去，root 也一样——CI 的 Linux 任务就是 root。返回那个目录，撤掉障碍时删它。
+pub fn block_write_back(path: &Path) -> PathBuf {
+    let temporary = crate::daemon::config_write::temporary_path(path);
+    std::fs::create_dir_all(&temporary).unwrap();
+    temporary
+}
+
 impl Rig {
-    /// 默认配置（`CONFIG`）。
+    /// 默认配置（`CONFIG`），并把这份内容记进重载去重：之后同样的内容不算一次重载。
     pub fn new(collector: FakeCollector) -> Self {
-        Self::with_config(collector, config::parse(CONFIG).unwrap())
+        let mut rig = Self::with_config(collector, config::parse(CONFIG).unwrap());
+        rig.core.prime_reload(CONFIG.as_bytes());
+        rig
     }
 
     /// 只换内存里的配置，不动磁盘上的文件。用它的测试不要发 `PUT`：那会把内存与文件的差异写回文件。

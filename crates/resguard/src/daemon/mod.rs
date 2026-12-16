@@ -5,6 +5,7 @@ pub mod core;
 pub mod lock;
 pub mod paths;
 pub mod settings;
+pub mod shared;
 pub mod storm;
 pub mod worker_main;
 #[cfg(test)]
