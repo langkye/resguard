@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::mpsc;
 
-use resguard_api::{proto::Backend, router::api_router};
+use resguard_api::{proto::Backend, router::api_router, web};
 use resguard_core::{collector, config, time::now_ms};
 
 use super::{
@@ -207,14 +207,15 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
     let _watcher = watch_config(config_file.as_deref(), move || {
         let _ = reload_tx.send(());
     });
+    // 两个路由（架构说明 §6）：Unix socket 上只有 API；网页连 API 一起走 HTTP
+    // 计划写成 `Arc::clone(shared)`：泛型推断处不做 unsize 强转，还是得经 `shared.clone()`（勘误 E-80）
     let backend: Arc<dyn Backend> = shared.clone();
-    let router = api_router(backend);
-    let unix = serve::serve_unix(socket, router.clone());
+    let unix = serve::serve_unix(socket, api_router(Arc::clone(&backend)));
     tokio::pin!(unix);
     let http = serve::supervise_http(
         shared.http_wanted(),
         listen,
-        router,
+        web::http_router(backend),
         Arc::clone(shared),
         HTTP_RETRY,
     );
