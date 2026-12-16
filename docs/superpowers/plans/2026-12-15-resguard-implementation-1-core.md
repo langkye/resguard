@@ -609,10 +609,6 @@ mod tests {
         CpuTimes { user, idle, ..Default::default() }
     }
 
-    fn reading(user: u64, idle: u64, cores: usize) -> (CpuTimes, Vec<CpuTimes>) {
-        (times(user, idle), vec![times(user, idle); cores])
-    }
-
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
     }
@@ -1974,7 +1970,7 @@ git commit -m "feat: 内存状态机（底线迟滞、M1 重建门控、S1 死�
     #[test]
     fn block_size_is_one_percent_of_total_memory_clamped_to_1_to_64_mib() {
         // M5：小内存机器上 64 MB 的块比内存死区还大，会造成量化振荡
-        assert_eq!(block_size_for(512 * MIB), 512 * MIB / 100);
+        assert_eq!(block_size_for(512 * MIB), (512 * MIB / 100) as usize);
         assert_eq!(block_size_for(64 * MIB), 1024 * 1024); // 下限 1 MiB
         assert_eq!(block_size_for(8 * GIB), 64 * 1024 * 1024); // 上限 64 MiB
     }
@@ -2311,7 +2307,7 @@ mod tests {
 
     #[test]
     fn pausing_again_while_paused_is_not_a_new_event() {
-        let pause = PauseState { fail_streak: 10, paused: true };
+        let pause = PauseState { fail_streak: 10, paused: true, ..PauseState::default() };
         assert!(!pause.on_failure().1);
     }
 }
@@ -2559,7 +2555,7 @@ fn memory_converges_to_the_target_and_stays_inside_the_deadband() {
     }
     assert!(largest_step <= 64 * 1024 * 1024, "单 tick 变化 {largest_step}");
     let used = sim.plant.external + sim.plant.resident;
-    assert!((used as i64 - 32 * GIB as i64 / 10).abs() <= 3 * 8 * GIB / 100, "used {used}");
+    assert!((used as i64 - 32 * GIB as i64 / 10).abs() <= (3 * 8 * GIB / 100) as i64, "used {used}");
 }
 
 #[test]
@@ -2745,7 +2741,7 @@ http_listen = "127.0.0.1:7788"
 "#;
 
     fn err(text: &str) -> ConfigError {
-        parse(text).err().expect("应被拒绝")
+        parse(text).expect_err("应被拒绝")
     }
 
     #[test]
@@ -2830,7 +2826,7 @@ http_listen = "127.0.0.1:7788"
 
     #[test]
     fn load_reports_an_unreadable_file() {
-        let e = load(Path::new("/nonexistent/resguard.toml")).err().expect("应失败");
+        let e = load(Path::new("/nonexistent/resguard.toml")).expect_err("应失败");
         assert!(e.message.contains("读取"), "{e}");
     }
 
