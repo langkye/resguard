@@ -218,6 +218,12 @@ impl Store {
         self.conn.query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0)).unwrap_or(-1)
     }
 
+    /// 测试用：samples_1m 里早于 cutoff 的聚合点数（保留期清理的作用对象）。
+    #[cfg(test)]
+    pub fn count_minutes_before(&self, cutoff_ms: i64) -> i64 {
+        self.conn.query_row("SELECT COUNT(*) FROM samples_1m WHERE ts < ?1", rusqlite::params![cutoff_ms], |row| row.get(0)).unwrap_or(-1)
+    }
+
     /// 读一个整数 PRAGMA（如 `page_count`）。
     pub fn pragma_i64(&self, name: &str) -> i64 {
         self.conn.pragma_query_value(None, name, |row| row.get(0)).unwrap_or(-1)
