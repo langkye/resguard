@@ -2,5 +2,7 @@
 
 pub mod cli;
 pub mod client;
+pub mod commands;
 pub mod daemon;
+pub mod fmt;
 pub mod timefmt;
