@@ -32,6 +32,11 @@ impl Storm {
     pub fn holding(&self, now_ms: i64) -> bool {
         now_ms < self.hold_until
     }
+
+    /// 当前暂停的截止时间（Unix 毫秒）；没有暂停时是 0 或过去的某一刻。
+    pub fn deadline(&self) -> i64 {
+        self.hold_until
+    }
 }
 
 #[cfg(test)]
@@ -59,6 +64,7 @@ mod tests {
         assert!(triggered);
         assert!(storm.holding(62_999));
         assert!(!storm.holding(63_000), "60 秒后结束");
+        assert_eq!(storm.deadline(), 63_000, "控制律里的 suspended_until 直接取它");
     }
 
     #[test]

@@ -1,0 +1,566 @@
+//! `DaemonCore`：守护进程的控制回路（架构说明 §1、§5、§7）。每秒一拍：回收 → 采样 → 决策 → 执行 → 记账。
+//!
+//! 不开线程、不读真实时间、不碰 tokio：时间由 `tick(now_ms)` 传入，采集器与负载程序是构造参数，
+//! 测试可以直接喂采样序列。真实的时间与线程在 `run.rs`，API 一侧的包装在 `shared.rs`。
+
+use std::path::PathBuf;
+
+use resguard_api::proto::{ApiError, ControlView, EventDto, HistoryPointDto, HttpView, MemoryView, StatusResponse};
+use resguard_core::collector::{Collector, ProcIds, SampleResult};
+use resguard_core::config::Config;
+use resguard_core::controller::{cpu, memory, ControlDecision, Controller, MAX_CONSECUTIVE_FAILURES};
+use resguard_core::load::manager::{LoadCommand, LoadEvent, LoadManager};
+use resguard_core::model::Snapshot;
+use resguard_core::store::resilient::{Notice, StoreHandle};
+use resguard_core::store::StoreError;
+
+use super::settings::Settings;
+use super::storm::{Storm, STORM_EXITS, STORM_HOLD_MS};
+
+/// 同一条告警重复出现的最小间隔：采样持续失败、拉起子进程持续失败时，不每秒刷屏。
+pub const ERROR_REPEAT_MS: i64 = 60_000;
+/// `GET /api/history` 不带窗口时取最近一小时（总览 C-2）。
+pub const HISTORY_WINDOW_MS: i64 = 3_600_000;
+
+/// `DaemonCore` 发出的一条事件：已经写进 events 表，调用方再把它打到 stderr。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    /// Unix 毫秒
+    pub ts: i64,
+    /// info / warn / error / control
+    pub kind: String,
+    pub message: String,
+}
+
+/// 构造参数。
+pub struct Parts {
+    pub collector: Box<dyn Collector>,
+    /// 本二进制的路径：`LoadManager` 用它把自己再拉起来，扮演 worker 与 holder。
+    pub program: PathBuf,
+    pub config: Config,
+    /// 运行时修改写回的配置文件（Task 24）。没有地方可写时为 `None`。
+    pub config_path: Option<PathBuf>,
+    /// 已经展开 `~` 的库文件路径。
+    pub store_path: PathBuf,
+    pub now_ms: i64,
+}
+
+pub struct DaemonCore {
+    collector: Box<dyn Collector>,
+    load: LoadManager,
+    store: StoreHandle,
+    settings: Settings,
+    controller: Controller,
+    /// 两类子进程各有一个崩溃风暴计数（Task 25）。
+    worker_storm: Storm,
+    holder_storm: Storm,
+    started_ms: i64,
+    last_tick_ms: i64,
+    /// 最近一次成功的采样。
+    last: Option<Snapshot>,
+    /// 最近一次决策的区间；还没有决策过时为 `None`。
+    zone: Option<cpu::Zone>,
+    saturated: bool,
+    /// 上一拍末尾的状态：`status()` 不带时间参数，读的是它们。
+    cpu_suspended: bool,
+    mem_suspended: bool,
+    http_listening: bool,
+    block_size: usize,
+    block_total: Option<u64>,
+    /// 下一次允许重复报「采样仍在失败」的时刻。
+    next_failure_warn_ms: i64,
+    /// 下一次允许重复报「拉起失败」的时刻。
+    next_spawn_error_ms: i64,
+    /// 本拍产生的事件，等调用方取走。
+    log: Vec<Event>,
+}
+
+impl DaemonCore {
+    /// 打开库（打不开就降级）、记一条启动事件。**这个函数不失败**（总览 D-14）。
+    pub fn new(parts: Parts) -> (DaemonCore, Vec<Event>) {
+        let Parts { collector, program, config, config_path, store_path, now_ms } = parts;
+        let ncpu = collector.ncpu();
+        let (store, notices) = StoreHandle::open(&store_path, config.store.retention_days, config.store.auto_cleanup, now_ms);
+        let mut core = Self {
+            collector,
+            load: LoadManager::new(program, memory::block_size_for(0)),
+            store,
+            settings: Settings::new(config, config_path, ncpu),
+            controller: Controller::new(ncpu),
+            worker_storm: Storm::default(),
+            holder_storm: Storm::default(),
+            started_ms: now_ms,
+            last_tick_ms: now_ms,
+            last: None,
+            zone: None,
+            saturated: false,
+            cpu_suspended: false,
+            mem_suspended: false,
+            http_listening: false,
+            block_size: memory::block_size_for(0),
+            block_total: None,
+            next_failure_warn_ms: 0,
+            next_spawn_error_ms: 0,
+            log: Vec::new(),
+        };
+        core.emit(now_ms, "info", "ResGuard 已启动");
+        for notice in &notices {
+            core.notice(now_ms, notice);
+        }
+        let events = std::mem::take(&mut core.log);
+        (core, events)
+    }
+
+    /// 走一拍，返回这一拍产生的事件。
+    pub fn tick(&mut self, now_ms: i64) -> Vec<Event> {
+        self.last_tick_ms = now_ms;
+        let exits = self.load.reap();
+        self.settle_exits(now_ms, &exits);
+        let procs = self.load.proc_ids();
+        match self.collector.sample(&procs, now_ms) {
+            SampleResult::Data(snapshot) => self.on_sample(*snapshot, now_ms),
+            // 首采样点（或失败后的第一个采样点）只记了基线：没有决策可执行，只补发心跳
+            SampleResult::Warmup => self.load.heartbeat(),
+            SampleResult::Failed(reason) => self.on_failure(now_ms, &reason),
+        }
+        self.cpu_suspended = self.worker_storm.holding(now_ms);
+        self.mem_suspended = self.holder_storm.holding(now_ms);
+        std::mem::take(&mut self.log)
+    }
+
+    /// SIGTERM / SIGINT：结束全部子进程，把缓冲里的采样落盘（架构说明 §5：目标 2 秒内）。返回产生的事件。
+    pub fn shutdown(&mut self, now_ms: i64) -> Vec<Event> {
+        self.load.shutdown();
+        for notice in self.store.flush(now_ms) {
+            self.notice(now_ms, &notice);
+        }
+        self.emit(now_ms, "info", "ResGuard 已停止");
+        std::mem::take(&mut self.log)
+    }
+
+    pub fn status(&self) -> StatusResponse {
+        let cpu = self.settings.cpu();
+        let memory = self.settings.memory();
+        let mem = &self.controller.mem;
+        let load = self.load.worker_state();
+        let pids = self.load.proc_ids();
+        StatusResponse {
+            ts: self.last.as_ref().map_or(self.started_ms, |snapshot| snapshot.ts),
+            snapshot: self.last.clone(),
+            control: ControlView {
+                enabled: cpu.enabled,
+                target_cpu: cpu.target,
+                deadband: cpu.deadband,
+                max_workers: cpu.max_workers,
+                zone: self.zone.map_or("warmup", cpu::Zone::label).into(),
+                d: self.controller.cpu.d,
+                workers: pids.workers.len() as u32,
+                worker_pids: pids.workers,
+                saturated: self.saturated,
+                worker_gain: self.controller.cpu.gain,
+                suspended: self.cpu_suspended,
+                overridden: self.settings.control_overridden(),
+            },
+            memory: MemoryView {
+                enabled: memory.enabled,
+                target_percent: memory.target_percent,
+                deadband_percent: memory.deadband_percent,
+                safety_floor_percent: memory.safety_floor_percent,
+                phase: mem.phase.label().into(),
+                // M4：面板上的持有量是 holder 的实际驻留量
+                held_bytes: load.holder_resident,
+                held_target_bytes: mem.held_cmd,
+                holder_alive: load.holder_alive,
+                holder_pid: pids.holder,
+                suspended: self.mem_suspended,
+            },
+            paused: self.controller.pause.paused,
+            fail_streak: self.controller.pause.fail_streak,
+            store_degraded: self.store.degraded(),
+            http: HttpView {
+                enabled: self.settings.http_enabled(),
+                listen: self.settings.config.api.http_listen.clone(),
+                listening: self.http_listening,
+                overridden: self.settings.http_overridden(),
+            },
+            uptime_ms: (self.last_tick_ms - self.started_ms).max(0),
+        }
+    }
+
+    /// 历史查询。`to_ms` 缺省是现在，`from_ms` 缺省是往前一小时。
+    pub fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>, now_ms: i64) -> Result<Vec<HistoryPointDto>, ApiError> {
+        let to_ms = to_ms.unwrap_or(now_ms);
+        let from_ms = from_ms.unwrap_or(to_ms - HISTORY_WINDOW_MS);
+        let points = self.store.history(from_ms, to_ms, now_ms).map_err(store_error)?;
+        Ok(points.into_iter().map(HistoryPointDto::from).collect())
+    }
+
+    /// 最近的事件，新的在前。存储降级中不可用。
+    pub fn events(&self, limit: u32) -> Result<Vec<EventDto>, ApiError> {
+        let rows = self.store.recent_events(limit).map_err(store_error)?;
+        Ok(rows.into_iter().map(EventDto::from).collect())
+    }
+
+    /// holder 的块尺寸（M5）。
+    pub fn block_size(&self) -> usize {
+        self.block_size
+    }
+
+    /// 回收到的异常退出。worker 记入风暴计数；holder 另记一条 warn——清账在随后内存控制律的 M1 分支里。
+    fn settle_exits(&mut self, now_ms: i64, exits: &[LoadEvent]) {
+        for exit in exits {
+            match exit {
+                LoadEvent::WorkerExited => {
+                    let (storm, started) = std::mem::take(&mut self.worker_storm).record(now_ms);
+                    self.worker_storm = storm;
+                    // 暂停期内再次触发只是延长，不重复报
+                    self.controller.cpu.suspended_until = self.worker_storm.deadline();
+                    if started {
+                        self.emit(now_ms, "error", format!("CPU worker 崩溃风暴：一分钟内退出超过 {STORM_EXITS} 次，暂停期内只降不升 D"));
+                    }
+                }
+                LoadEvent::HolderExited => {
+                    let (storm, started) = std::mem::take(&mut self.holder_storm).record(now_ms);
+                    self.holder_storm = storm;
+                    self.controller.mem.suspended_until = self.holder_storm.deadline();
+                    if started {
+                        self.emit(now_ms, "error", format!("内存 holder 崩溃风暴：一分钟内退出超过 {STORM_EXITS} 次，{hold} 秒内不重建", hold = STORM_HOLD_MS / 1000));
+                    } else if !self.holder_storm.holding(now_ms) {
+                        self.emit(now_ms, "warn", "内存 holder 已退出，持有量清零");
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_sample(&mut self, sample: Snapshot, now_ms: i64) {
+        self.last = Some(sample.clone());
+        // M5：块尺寸跟着总内存走，只影响之后拉起的 holder
+        if self.block_total != Some(sample.mem_total) {
+            self.block_total = Some(sample.mem_total);
+            self.block_size = memory::block_size_for(sample.mem_total);
+            self.load.set_block_size(self.block_size);
+        }
+        let before = self.controller.mem.phase;
+        let decision = self.controller.on_sample(&sample, &self.load.worker_state(), &self.settings.cpu(), &self.settings.memory(), now_ms);
+        self.zone = Some(decision.cpu.zone);
+        self.saturated = decision.cpu.saturated;
+        if decision.resumed {
+            self.emit(now_ms, "info", "采样恢复，控制回路继续增减");
+        }
+        if self.controller.mem.phase == memory::MemPhase::FloorTripped && before != memory::MemPhase::FloorTripped {
+            let available = 100.0 * sample.mem_available as f32 / sample.mem_total.max(1) as f32;
+            self.emit(now_ms, "warn", format!("可用内存 {available:.1}%，跌破安全底线 {}%：holder 释放全部持有", self.settings.memory().safety_floor_percent));
+        }
+        for notice in self.store.push(sample, now_ms) {
+            self.notice(now_ms, &notice);
+        }
+        for notice in self.store.maintain(now_ms) {
+            self.notice(now_ms, &notice);
+        }
+        self.apply(decision, now_ms);
+    }
+
+    /// 采样失败：跳过这一拍，只补发心跳。每次失败记 warn；进入暂停记 error；暂停期间每分钟提醒一次。
+    fn on_failure(&mut self, now_ms: i64, reason: &str) {
+        self.load.heartbeat();
+        if self.controller.on_failure() {
+            self.next_failure_warn_ms = now_ms + ERROR_REPEAT_MS;
+            self.emit(now_ms, "error", format!("采样连续失败 {MAX_CONSECUTIVE_FAILURES} 次，控制回路暂停增减：{reason}"));
+        } else if !self.controller.pause.paused {
+            self.emit(now_ms, "warn", format!("采样失败，跳过这一拍：{reason}"));
+        } else if now_ms >= self.next_failure_warn_ms {
+            self.next_failure_warn_ms = now_ms + ERROR_REPEAT_MS;
+            let streak = self.controller.pause.fail_streak;
+            self.emit(now_ms, "warn", format!("采样仍在失败（已连续 {streak} 次）：{reason}"));
+        }
+    }
+
+    /// 执行决策：让进程布局与命令一致。拉起失败不影响下一拍重试，但按分钟限频报 error。
+    fn apply(&mut self, decision: ControlDecision, now_ms: i64) {
+        let holder_alive = self.load.holder_alive();
+        let command = LoadCommand::from_decision(&decision.cpu, &decision.mem, holder_alive);
+        let before = self.load.proc_ids();
+        let Err(error) = self.load.apply(&command) else {
+            self.report_changes(now_ms, &before, decision.cpu.d);
+            return;
+        };
+        if now_ms >= self.next_spawn_error_ms {
+            self.next_spawn_error_ms = now_ms + ERROR_REPEAT_MS;
+            self.emit(now_ms, "error", format!("拉起负载子进程失败，下一拍重试：{error}"));
+        }
+    }
+
+    /// worker 增减与 holder 启停记 control 事件（规格 §3.3）。
+    fn report_changes(&mut self, now_ms: i64, before: &ProcIds, d: f32) {
+        let after = self.load.proc_ids();
+        if after.workers.len() != before.workers.len() {
+            self.emit(now_ms, "control", format!("CPU worker 数 {} → {}（D = {d:.2}）", before.workers.len(), after.workers.len()));
+        }
+        if before.holder.is_none() && after.holder.is_some() {
+            self.emit(now_ms, "control", "内存 holder 已启动");
+        }
+        if before.holder.is_some() && after.holder.is_none() {
+            self.emit(now_ms, "control", "内存 holder 已结束");
+        }
+    }
+
+    /// 记一条事件：写进 events 表；存储因此报出的告警也是事件。都留给调用方打到 stderr。
+    fn emit(&mut self, now_ms: i64, kind: &str, message: impl Into<String>) {
+        let message = message.into();
+        self.log.push(Event { ts: now_ms, kind: kind.into(), message: message.clone() });
+        for notice in self.store.add_event(now_ms, kind, &message) {
+            self.notice(now_ms, &notice);
+        }
+    }
+
+    fn notice(&mut self, now_ms: i64, notice: &Notice) {
+        self.log.push(Event { ts: now_ms, kind: notice.kind().into(), message: notice.message().to_string() });
+    }
+}
+
+fn store_error(error: StoreError) -> ApiError {
+    ApiError::StoreUnavailable(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::testsupport::{
+        close, idle, kinds, low_memory, machine, parts, storm_errors, tight_memory, wait_until, FakeCollector, Rig, GIB, MIB,
+    };
+    use resguard_api::proto::ApiError;
+    use resguard_core::collector::ProcIds;
+    use resguard_core::config;
+
+    #[test]
+    fn the_first_sample_only_records_a_baseline() {
+        // L2：首采样点只记基线——不决策、不拉起负载，只补发心跳
+        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(machine(30.0, 4 * GIB)))]));
+        assert!(rig.tick().is_empty(), "预热拍不产生事件");
+        let status = rig.core.status();
+        assert_eq!(status.control.zone, "warmup");
+        assert!(status.snapshot.is_none(), "还没有可用的快照");
+        assert_eq!(status.control.workers, 0);
+        assert!(!status.memory.holder_alive);
+        assert_eq!((status.http.enabled, status.http.listening), (false, false), "配置里关着 HTTP");
+        assert!(rig.tick().is_empty(), "CPU 与内存都在目标带里：不产生事件");
+        assert_eq!(rig.core.status().control.zone, "inside");
+    }
+
+    #[test]
+    fn a_good_sample_drives_the_load_and_lands_in_the_store() {
+        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(idle()))]));
+        rig.tick();
+        let events = rig.tick();
+        let status = rig.core.status();
+        assert_eq!(status.control.zone, "below");
+        assert_eq!(status.control.workers, 1, "D = (30 − 10) / 25 = 0.8，向上取整是 1 个 worker");
+        assert_eq!(status.control.worker_pids.len(), 1);
+        assert!(status.memory.holder_alive, "内存低于目标：需要 holder");
+        assert_eq!(status.memory.held_target_bytes, 64 * MIB, "单 tick 最多申请 64 MiB");
+        let snapshot = status.snapshot.expect("已有快照");
+        assert_eq!((snapshot.cpu_total, snapshot.ts), (10.0, rig.now_ms));
+        assert_eq!(kinds(&events), ["control", "control"], "worker 增加与 holder 启动各记一条");
+        // 采样先进缓冲；shutdown 不等批量间隔，立即落盘。
+        // 查询区间是半开的 `[from, to)`：查询时刻取采样之后的一毫秒，最新的点才落在窗口里
+        assert!(rig.core.history(None, None, rig.now_ms + 1).unwrap().is_empty(), "还没到 5 秒批量提交");
+        assert_eq!(kinds(&rig.core.shutdown(rig.now_ms)), ["info"]);
+        let points = rig.core.history(None, None, rig.now_ms + 1).unwrap();
+        assert_eq!(points.iter().map(|point| point.ts).collect::<Vec<_>>(), [rig.now_ms]);
+        let status = rig.core.status();
+        assert_eq!(status.control.workers, 0, "shutdown 结束全部子进程");
+        assert!(!status.memory.holder_alive);
+    }
+
+    #[test]
+    fn the_collector_sees_the_live_worker_pids() {
+        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(idle())), SampleResult::Data(Box::new(idle()))]));
+        rig.tick();
+        rig.tick();
+        // 采样在前、拉起在后：决策的那一拍，采集器看到的还是上一拍的进程布局
+        assert_eq!(rig.collector.seen()[1], ProcIds::default());
+        rig.tick();
+        let status = rig.core.status();
+        let seen = rig.collector.seen()[2].clone();
+        assert_eq!(seen.workers.len(), 1);
+        assert_eq!(seen.holder, status.memory.holder_pid);
+    }
+
+    #[test]
+    fn failed_samples_skip_the_tick_and_ten_in_a_row_pause_the_loop() {
+        let failed = || SampleResult::Failed("读 /proc/stat 失败".into());
+        let mut script = vec![SampleResult::Warmup, SampleResult::Data(Box::new(idle()))];
+        // 10 次失败进入暂停，暂停期里再失败 60 次
+        script.extend(std::iter::repeat_with(failed).take(70));
+        script.extend([
+            SampleResult::Warmup,
+            SampleResult::Data(Box::new(idle())),
+            SampleResult::Data(Box::new(idle())),
+            SampleResult::Data(Box::new(idle())),
+        ]);
+        let mut rig = Rig::new(FakeCollector::scripted(script));
+        rig.tick();
+        rig.tick();
+        assert_eq!(rig.core.status().control.workers, 1);
+        // 暂停之前：每次失败记一条 warn，负载维持原样
+        assert_eq!(kinds(&rig.events_of(9)), vec!["warn"; 9]);
+        assert!(!rig.core.status().paused);
+        // 第 10 次：进入暂停，记 error（这一拍不再另记 warn）
+        assert_eq!(kinds(&rig.tick()), ["error"]);
+        let status = rig.core.status();
+        assert!(status.paused);
+        assert_eq!(status.fail_streak, 10);
+        assert_eq!(status.control.workers, 1, "采样失败不改变负载");
+        assert!(status.memory.holder_alive);
+        // 暂停期间每分钟提醒一次，不每秒刷屏
+        assert_eq!(kinds(&rig.events_of(60)), ["warn"]);
+        // 恢复：采集器失败后丢掉基线，第一次成功是 Warmup——不计入恢复所需的 3 次成功
+        assert!(rig.tick().is_empty());
+        assert!(rig.core.status().paused);
+        let events = rig.events_of(2);
+        assert!(events.is_empty(), "暂停期内 D 与持有量不动：{events:?}");
+        assert!(rig.core.status().paused);
+        assert_eq!(rig.core.status().control.workers, 1, "没有上调 D");
+        assert_eq!(kinds(&rig.tick()), ["info", "control"]);
+        let status = rig.core.status();
+        assert!(!status.paused, "连续 3 次成功之后恢复");
+        assert_eq!(status.fail_streak, 0);
+        assert_eq!(status.control.workers, 2, "恢复后 D 继续上调");
+    }
+
+    #[test]
+    fn a_crashing_worker_storm_slows_the_loop_and_is_reported_once() {
+        // worker 的上限显式放宽到 64：默认上限跟着可见核数走，小机器上只有几个，D 会在风暴之前就顶到它，之后就验不出「暂停结束后 D 继续上调」
+        let config = config::parse("[control]\nmax_workers = 64\n[api]\nhttp_enabled = false\n").unwrap();
+        let mut rig = Rig::with_config(FakeCollector::steady(idle()), config);
+        rig.tick();
+        assert_eq!(rig.core.status().control.workers, 1);
+        std::fs::write(rig.dir.path().join("crash"), "cpu").unwrap();
+        // 一分钟内第 4 次退出：进入暂停，报一次 error
+        let events = rig.tick_until(|core| core.status().control.suspended);
+        assert_eq!(storm_errors(&events), 1, "进入暂停时只报一次：{events:?}");
+        let held_d = rig.core.status().control.d;
+        // 暂停期内继续崩（又过了 10 秒）：worker 照常补回，暂停一再被延长，D 不上调，也不再重复报
+        let events = rig.settle(10);
+        assert_eq!(storm_errors(&events), 0, "{events:?}");
+        let status = rig.core.status();
+        assert!(status.control.suspended, "还在崩，暂停一直在延长");
+        assert!(close(status.control.d, held_d), "暂停期内 D 不上调：{}", status.control.d);
+        assert!(status.control.workers > 0, "崩溃的 worker 下一拍就补回");
+        // 不崩了：60 秒内没有新的退出，暂停结束，D 恢复上调
+        std::fs::write(rig.dir.path().join("crash"), "").unwrap();
+        let _ = rig.tick_until(|core| !core.status().control.suspended);
+        let status = rig.core.status();
+        assert!(status.control.d > held_d, "暂停结束后 D 继续上调：{}", status.control.d);
+    }
+
+    #[test]
+    fn a_dead_holder_is_rebuilt_on_the_next_tick_and_the_loss_is_logged() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let holder = rig.core.status().memory.holder_pid.expect("内存低于目标：holder 已拉起");
+        // SAFETY: 只向本测试拉起的子进程发信号。
+        assert_eq!(unsafe { libc::kill(holder as libc::pid_t, libc::SIGKILL) }, 0);
+        // 进程退出是异步的：走到「发现 holder 已经退出」的那一拍为止
+        let events = rig.tick_until(|core| !core.status().memory.holder_alive);
+        let losses = events.iter().filter(|event| event.kind == "warn" && event.message.contains("holder 已退出")).count();
+        assert_eq!(losses, 1, "holder 退出记一条 warn：{events:?}");
+        assert!(events.iter().all(|event| event.kind != "error"), "单次退出不是风暴：{events:?}");
+        let status = rig.core.status();
+        assert_eq!(status.memory.held_target_bytes, 0, "定案 M1：账面立即清零");
+        assert!(!status.memory.suspended);
+        // 不处于底线状态：下一拍直接重建，按常规控制律重填
+        assert_eq!(kinds(&rig.tick()), ["control"]);
+        let status = rig.core.status();
+        assert!(status.memory.holder_alive);
+        assert_ne!(status.memory.holder_pid, Some(holder));
+        assert_eq!(status.memory.held_target_bytes, 64 * MIB);
+    }
+
+    #[test]
+    fn a_crashing_holder_suspends_rebuilds_for_a_minute() {
+        // D-12：holder 一分钟内退出超过 3 次 → 60 秒内不重建
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        // 正在运行的 holder 看到开关后 0.2 秒内退出；之后每次重建都是一启动就退
+        std::fs::write(rig.dir.path().join("crash"), "mem").unwrap();
+        let events = rig.tick_until(|core| core.status().memory.suspended);
+        assert_eq!(storm_errors(&events), 1, "{events:?}");
+        // 暂停期内不重建，也不重复报
+        let events = rig.settle(10);
+        assert!(events.is_empty(), "{events:?}");
+        assert!(!rig.core.status().memory.holder_alive);
+        // 60 秒内没有新的退出：暂停结束，下一拍重建
+        let _ = rig.tick_until(|core| !core.status().memory.suspended);
+        rig.tick_until(|core| core.status().memory.holder_alive);
+        assert!(!rig.core.status().memory.suspended);
+    }
+
+    #[test]
+    fn tripping_the_floor_releases_the_hold_and_the_refill_runs_at_half_speed() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        assert_eq!(rig.core.status().memory.held_target_bytes, 64 * MIB);
+        // 可用内存跌破 12%：holder 立即释放全部持有，进程留着
+        rig.collector.push(SampleResult::Data(Box::new(tight_memory())));
+        assert_eq!(kinds(&rig.tick()), ["warn"]);
+        let status = rig.core.status();
+        assert_eq!(status.memory.phase, "floor-tripped");
+        assert_eq!(status.memory.held_target_bytes, 0);
+        assert!(status.memory.holder_alive, "底线状态：holder 还在就留着，不在也不重建（定案 M1）");
+        // 回到恢复线以上：先退避一段（子计划 1 Task 10），再按减半的速率重填，所以用 tick_until
+        rig.tick_until(|core| core.status().memory.held_target_bytes == 32 * MIB);
+        assert_eq!(rig.core.status().memory.phase, "recovering");
+    }
+
+    #[test]
+    fn a_broken_store_degrades_instead_of_failing_and_the_loop_keeps_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let collector = FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(low_memory()))]);
+        let mut parts = parts(&collector, dir.path());
+        // 父目录的位置上是一个普通文件：库打不开（父目录只是不存在的话，`Store::open` 会顺手建出来）。守护进程照样启动，只是存储降级
+        std::fs::write(dir.path().join("nope"), b"not a directory").unwrap();
+        parts.store_path = dir.path().join("nope").join("history.db");
+        let (mut core, events) = DaemonCore::new(parts);
+        assert_eq!(kinds(&events), ["info", "error"]);
+        assert!(core.tick(1_000).is_empty());
+        assert_eq!(kinds(&core.tick(2_000)), ["control"]);
+        let status = core.status();
+        assert!(status.store_degraded, "面板据此标出「存储降级」");
+        assert!(status.memory.holder_alive, "存储坏了不影响维持");
+        assert_eq!(core.events(10), Err(ApiError::StoreUnavailable("存储降级中".into())), "降级期间事件查询不可用");
+        // 降级期间事件不落盘，stderr 是唯一的去处——上面的事件都已经交给调用方
+        core.shutdown(3_000);
+    }
+
+    #[test]
+    fn the_block_size_follows_the_total_memory_of_the_latest_sample() {
+        // M5：块尺寸 = 总内存的 1%，限 1–64 MiB，只影响之后拉起的 holder
+        let small = Snapshot { mem_total: 2_000_000_000, mem_used: 512 * MIB, mem_available: 2_000_000_000 - 512 * MIB, ..low_memory() };
+        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(small))]));
+        rig.tick();
+        assert_eq!(kinds(&rig.tick()), ["control"]);
+        let argv = || std::fs::read_to_string(rig.dir.path().join("argv.log")).unwrap_or_default();
+        wait_until(|| argv().contains("--role mem --block-size 20000000"));
+        assert_eq!(rig.core.block_size(), 20_000_000);
+    }
+
+    #[test]
+    fn a_missing_program_is_reported_at_most_once_a_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let collector = FakeCollector::steady(low_memory());
+        let mut parts = parts(&collector, dir.path());
+        parts.program = dir.path().join("no-such-program");
+        let (mut core, events) = DaemonCore::new(parts);
+        assert_eq!(kinds(&events), ["info"]);
+        let mut spawn_errors = 0;
+        for second in 1..=70 {
+            if kinds(&core.tick(second * 1_000)).contains(&"error") {
+                spawn_errors += 1;
+            }
+        }
+        assert_eq!(spawn_errors, 2, "第一拍报一次，60 秒后再报一次");
+        core.shutdown(70_000);
+    }
+}
