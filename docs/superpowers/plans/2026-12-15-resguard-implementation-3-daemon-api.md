@@ -5989,4 +5989,3 @@ git commit -m "feat: SIGHUP 与文件监听热重载配置"
 - [ ] `cargo test --workspace` 全绿；`cargo clippy --workspace --all-targets -- -D warnings` 无输出。
 - [ ] `resguard daemon --config <一个临时配置>` 能启动、经 Unix socket 应答、收到 SIGTERM 后 2 秒内退出并删掉 socket 文件；同一运行时目录的第二个实例以退出码 1 结束；SIGHUP 与修改配置文件都能重载，非法配置保留旧值；`PUT /api/control` 的修改写进了配置文件，重启之后还在。
 - [ ] `git log --oneline` 能看到 Task 22–34 各自的提交。
-
