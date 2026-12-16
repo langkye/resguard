@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { CHART_HEIGHT, chartOptions, dashedLine, fillBand, pointerInFrame, tooltipPosition } from "../chart.mjs";
+import { coresTitle, meters } from "../cores.mjs";
 
 /** `web/vendor/` 下两个运行时文件：uPlot 1.6.32 发布包里的原样，不许手改（执行约定第七条）。 */
 const VENDOR = [
@@ -133,4 +134,19 @@ test("the tooltip sits beside the pointer and stays inside the frame", () => {
   // uPlot 的指针坐标相对绘图区：加上绘图区在图框里的偏移
   const { u } = fakePlot();
   assert.deepEqual(pointerInFrame(u, 2), { left: 65, top: 72.5 });
+});
+
+test("every core gets a whole-number percent inside zero to one hundred", () => {
+  assert.deepEqual(
+    meters([0, 12.4, 99.6, 150, -3]),
+    [
+      { index: 0, percent: 0 },
+      { index: 1, percent: 12 },
+      { index: 2, percent: 100 },
+      { index: 3, percent: 100 },
+      { index: 4, percent: 0 },
+    ],
+  );
+  assert.deepEqual(meters([]), []);
+  assert.equal(coresTitle([1, 2, 3]), "各核 CPU（3 个）");
 });
