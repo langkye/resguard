@@ -23,6 +23,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # 运行时修改写回配置文件：按原文改值（Task 24）
 toml_edit = "0.22"
+libc = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
