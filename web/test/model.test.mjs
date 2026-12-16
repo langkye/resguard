@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  DEFAULT_WINDOW,
+  TARGET_RANGE,
+  WINDOWS,
+  cpuRows,
+  formatAxisTime,
+  formatBytes,
+  formatDuration,
+  formatPercent,
+  formatTime,
+  memoryRows,
+  nextTarget,
+  parseRange,
+  toLocalInput,
+  windowRange,
+} from "../model.mjs";
+
+test("windows match the tui keys and the default is fifteen minutes", () => {
+  assert.deepEqual(WINDOWS.map((window) => window.id), ["min5", "min15", "hour1", "hour6", "day24"]);
+  assert.deepEqual(WINDOWS.map((window) => window.ms), [300_000, 900_000, 3_600_000, 21_600_000, 86_400_000]);
+  assert.equal(DEFAULT_WINDOW, "min15");
+  assert.deepEqual(windowRange("hour1", 10_000_000), [6_400_000, 10_000_000]);
+  // 认不得的窗口按默认的算
+  assert.deepEqual(windowRange("nope", 10_000_000), windowRange("min15", 10_000_000));
+});
+
+test("a custom range needs two real times in order", () => {
+  const from = new Date(2026, 11, 15, 9).getTime();
+  const to = new Date(2026, 11, 15, 10).getTime();
+  // 输入框给的是本地时间
+  assert.deepEqual(parseRange("2026-12-15T09:00", "2026-12-15T10:00"), { ok: true, from, to });
+  assert.deepEqual(parseRange("", "2026-12-15T10:00"), { ok: false, reason: "请把起始和结束时间都填上" });
+  assert.deepEqual(parseRange("2026-12-15T10:00", "2026-12-15T09:00"), { ok: false, reason: "起始时间要早于结束时间" });
+});
+
+test("history becomes columns with resguard's own share added up", () => {
+  const points = [
+    { ts: 1_000, cpu_total: 30.5, cpu_min: 30, cpu_max: 31, mem_used: 2_000, load_worker: 3.5, load_holder: 0.5 },
+    { ts: 2_000, cpu_total: 40, cpu_min: 40, cpu_max: 40, mem_used: 4_000, load_worker: 10, load_holder: 0 },
+  ];
+  assert.deepEqual(cpuRows(points), [
+    [1_000, 2_000],
+    [30.5, 40],
+    [4, 10],
+  ]);
+  assert.deepEqual(memoryRows(points, 8_000), [
+    [1_000, 2_000],
+    [25, 50],
+  ]);
+  assert.deepEqual(memoryRows(points, 0), [[], []]);
+});
+
+test("bytes durations and percents read like the command line", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(1023), "1023 B");
+  assert.equal(formatBytes(1_536), "1.5 KiB");
+  assert.equal(formatBytes(3 * 2 ** 20), "3.0 MiB");
+  assert.equal(formatBytes(2 ** 30 + 512 * 2 ** 20), "1.5 GiB");
+  assert.equal(formatBytes(2 ** 40), "1.0 TiB");
+  assert.equal(formatDuration(0), "0 秒");
+  assert.equal(formatDuration(45_999), "45 秒");
+  assert.equal(formatDuration(185_000), "3 分 05 秒");
+  assert.equal(formatDuration(7_380_000), "2 小时 03 分");
+  assert.equal(formatDuration(100_800_000), "1 天 4 小时");
+  assert.equal(formatDuration(-5_000), "0 秒");
+  assert.equal(formatPercent(30.04), "30.0%");
+  assert.equal(formatPercent(31.26), "31.3%");
+});
+
+test("times are shown in local time and axis labels grow a date as the ticks spread out", () => {
+  const ms = new Date(2026, 11, 15, 10, 5, 3).getTime();
+  assert.equal(formatTime(ms), "2026-12-15 10:05:03");
+  assert.equal(toLocalInput(ms), "2026-12-15T10:05");
+  // 15 秒一个刻度：写出秒；1 分钟与 5 分钟：只写时分；30 分钟：带上日期；2 天：只有日期
+  assert.equal(formatAxisTime(ms, 15_000), "10:05:03");
+  assert.equal(formatAxisTime(ms, 60_000), "10:05");
+  assert.equal(formatAxisTime(ms, 5 * 60_000), "10:05");
+  assert.equal(formatAxisTime(ms, 30 * 60_000), "12-15 10:05");
+  assert.equal(formatAxisTime(ms, 2 * 24 * 60 * 60_000), "12-15");
+});
+
+test("the target moves one percent and stops at the ends of its range", () => {
+  assert.deepEqual(TARGET_RANGE, [1, 99]);
+  assert.equal(nextTarget(30, 1), 31);
+  assert.equal(nextTarget(30, -1), 29);
+  assert.equal(nextTarget(99, 1), null);
+  assert.equal(nextTarget(1, -1), null);
+});
