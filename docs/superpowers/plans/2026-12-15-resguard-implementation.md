@@ -6,13 +6,13 @@
 
 **Architecture:** 三个 crate 的 workspace。`resguard-core` 是纯逻辑：采集器、控制回路（`controller` 是按值进、按值出的纯函数，可以仿真）、配置、存储。`resguard-api` 是传输：HTTP/1.1 编解码、六个 JSON 端点的路由、Unix socket 与可开关的 HTTP 监听、内嵌网页。`resguard` 是二进制：守护进程装配、命令行、终端面板。面板都是纯客户端，经 Unix socket 或 HTTP 与守护进程对话，守护进程不知道有没有人在看。
 
-**Tech Stack:** Rust stable（edition 2021）、tokio（`current_thread`）、axum 0.8（只开 `http1` / `tokio` / `json`）、rusqlite（bundled）、notify 7、clap 4、ratatui 0.29、crossterm 0.28、rust-embed 8、`mime_guess` 2；网页是原生 ES modules 加 vendored 的 uPlot 1.6.32；构建与发布靠 cargo-zigbuild 与 zig。
+**Tech Stack:** Rust stable（edition 2021）、tokio（`current_thread`）、axum 0.8（只开 `http1` / `tokio` / `json`）、rusqlite（bundled）、notify 7、clap 4、ratatui 0.29、crossterm 0.28、rust-embed 8、`mime_guess` 2、toml_edit 0.22（运行时修改写回配置文件，按原文改值）；网页是原生 ES modules 加 vendored 的 uPlot 1.6.32；构建与发布靠 cargo-zigbuild 与 zig。
 
 ---
 
 ## 1. 怎么用这份计划
 
-设计依据是 `main` @ `48bdc5f` 上的[设计规格](../specs/2026-12-14-resguard-design.md)、[架构说明](../../architecture.md)与 [README](../../../README.md)——已批准基线。仓库里没有实现代码，计划从零开始。
+设计依据是 `main` @ `48bdc5f` 上的[设计规格](../specs/2026-12-14-resguard-design.md)、[架构说明](../../architecture.md)与 [README](../../../README.md)——已批准基线；外加 2026-12-16 计划评审的三项定案（规格 §11 同日的三行）：运行时修改写回配置文件、底线恢复后重填前指数退避、`max_workers` 默认跟随可见核数。三项定案对基线的修订与本计划在同一条分支上。仓库里没有实现代码，计划从零开始。
 
 计划拆成五个子计划、49 个任务，**按编号顺序做**：后面的任务把前面的任务定下的类型与函数名当接口用，不要改名，也不要跳着做。每个任务按五步一组推进（写失败测试 → 确认失败 → 最小实现 → 确认通过 → 提交），任务大就再来一组，步骤编号接着往下排；Task 48 多一步「把覆盖率真的做到 80%」，Task 1 只装工具链、两步、没有提交。每个子计划开头有它的执行约定与完成标准。
 
@@ -20,18 +20,18 @@
 |---|---|---|
 | [1 · 核心逻辑](2026-12-15-resguard-implementation-1-core.md) | 1–12 | 工具链准备、工作区骨架、`Snapshot`、`/proc` 解析、两点差分、Linux 与 macOS 采集器、CPU 控制律、增益在线估计、内存状态机、块尺寸与风暴暂停、`Controller` 仿真、配置校验与重载去重 |
 | [2 · 负载与存储](2026-12-15-resguard-implementation-2-load-store.md) | 13–21 | 占空比预算、CPU worker、持有区、holder、孤儿保护、`LoadManager`、存储打开与损坏恢复、降采样与清理、批量提交与写失败降级 |
-| [3 · 守护进程与 API](2026-12-15-resguard-implementation-3-daemon-api.md) | 22–34 | API 协议类型、配置文件监听、运行时覆盖、崩溃风暴、运行时目录与单实例锁、`resguard worker`、HTTP/1.1 与客户端、路由、`DaemonCore`、控制命令、监听、`resguard daemon`、热重载 |
+| [3 · 守护进程与 API](2026-12-15-resguard-implementation-3-daemon-api.md) | 22–34 | API 协议类型、配置文件监听、运行时修改写回、崩溃风暴、运行时目录与单实例锁、`resguard worker`、HTTP/1.1 与客户端、路由、`DaemonCore`、控制命令、监听、`resguard daemon`、热重载 |
 | [4 · 客户端](2026-12-15-resguard-implementation-4-clients.md) | 35–43 | 命令行（`status`、`http`、`cleanup`）、TUI 四层、网页数据逻辑与 CSV、趋势图与 uPlot、接口封装与面板文字、页面、内嵌网页与 `GET /` |
 | [5 · 交付](2026-12-15-resguard-implementation-5-delivery.md) | 44–49 | systemd 服务单元、Linux 容器 e2e、静态构建脚本、CI 工作流、覆盖率门槛、文档同步 |
 
-本文是总览，只在需要时查：审查事项落在了哪（§3）、哪些提议还等着批（§4）、计划自己定了哪些基线没写的数（§5、§6）。任务正文里的「见总览 D-8」「总览 C-1」指的都是 §6。
+本文是总览，只在需要时查：审查事项落在了哪（§3）、两条提议用户怎么批的、批完之后怎么做（§4）、计划自己定了哪些基线没写的数（§5、§6）。任务正文里的「见总览 D-8」「总览 C-1」指的都是 §6。
 
 **这份计划验证到了什么程度。**
 
-- **Rust 代码一行都没有编译过。** 写计划这一轮的授权只有文档（不写实现代码），所以没有编译，也没有拿工具链试跑任何片段。计划里的 Rust 代码、报错原文、`passed` 的个数，都是照着文档推出来的预期，不是跑出来的结果。实现时以测试为准：测试红了先怀疑计划，再看代码。
+- **Rust 代码一行都没有编译过。** 写计划与三轮修订的授权都只有文档（不写实现代码；工具链已获授权，到阶段 6 才装），所以没有编译，也没有拿工具链试跑任何片段。计划里的 Rust 代码、报错原文、`passed` 的个数，都是照着文档推出来的预期，不是跑出来的结果。实现时以测试为准：测试红了先怀疑计划，再看代码。
 - **网页的 JavaScript 跑过。** 29 个测试是从计划文本里原样抽出来跑的，在 `UTC`、`Asia/Shanghai`、`America/New_York`、`Pacific/Kiritimati`、`Asia/Kolkata` 五个时区下全绿；页面在一个浏览器里对着假接口打开看过（亮色、暗色、窄窗口各一次）。
 - **两个 shell 脚本的试跑跑过**（构建脚本的 `--dry-run` 与它的测试、CI 清单检查）；CI 工作流只验过它能被 YAML 解析器读出来，没有在 GitHub 上跑过。
-- **用到的库的行为查过源码**（axum 0.8.1、rust-embed 8.14.0、mime_guess 2.0.5、uPlot 1.6.32 的发布包），出处写在对应的任务里。没查到的地方任务里注明了。
+- **用到的库的行为查过源码**（axum 0.8.1、rust-embed 8.14.0、mime_guess 2.0.5、uPlot 1.6.32 的发布包；写回配置文件用到的 toml_edit 0.22.27、它依赖的 toml_write 0.1.2，以及 `toml` 0.8.23 对 toml_edit 的依赖声明），出处写在对应的任务里。没查到的地方任务里注明了。
 
 没验证到的东西集中列在 §10.3。
 
@@ -39,7 +39,7 @@
 
 ## 2. 动手之前
 
-- **工具链要单独授权。** Rust、两个 musl target、zig、cargo-zigbuild 的安装是[子计划 1 的 Task 1](2026-12-15-resguard-implementation-1-core.md)，不含代码；用户同意之前不要装任何东西。cargo-llvm-cov（Task 48）同理。2026-12-16 核对：写计划用的这台开发机上已经有 rustup 与 `stable-aarch64-apple-darwin`（2026-12-15 装入，带 rustfmt、clippy），早于计划文档落盘；两个 musl target、zig、cargo-zigbuild 还没有。所以 Task 1 开工前先照它的 Step 2 查一遍，已经装好的那几样可以跳过。
+- **工具链：安装已获授权（2026-12-16），到阶段 6 再装。** Rust、两个 musl target、zig、cargo-zigbuild 的安装是[子计划 1 的 Task 1](2026-12-15-resguard-implementation-1-core.md)，不含代码；修订计划这几轮不装任何东西。2026-12-16 核对：写计划用的这台开发机上已经有 rustup 与 `stable-aarch64-apple-darwin`（2026-12-15 装入，带 rustfmt、clippy），早于计划文档落盘；两个 musl target、zig、cargo-zigbuild 还没有。所以 Task 1 开工前先照它的 Step 2 查一遍，已经装好的那几样可以跳过。cargo-llvm-cov（Task 48）是另一个 cargo 工具，上面的授权没有点名它：装之前确认一句。
 - **Node 只为跑测试。** 网页的 29 个测试用 Node 20 及以上自带的 `node --test`，要写全文件路径（不同版本对「给目录」的处理不一样）。它不是构建链，发布物里没有它。
 - **uPlot 不走 npm。** `web/vendor/` 下的三个文件从 uPlot 1.6.32 的发布包原样复制，SHA-256 写在子计划 4 Task 40 的测试里；手改了测试就红。发布包里的 `LICENSE` 一并带上。
 - **开发机是 macOS，部署目标是 Linux。** 采集器、worker、holder 都要在 Linux 上才算数：macOS 上 `cargo test --workspace` 全绿只说明纯逻辑没问题，负载与 e2e 要等 CI（子计划 5 Task 45、Task 47）。
@@ -56,38 +56,49 @@
 | **M4** | `held` 的账面量与实际驻留不一致（被换出时对不上） | 控制一律以 holder 上报的**实际驻留量**为准，命令量另记；面板上两者不一致时都写出来（D-3） | 子计划 1 Task 9；子计划 2 Task 16；子计划 3 Task 30、Task 31；子计划 4 Task 36、Task 41 |
 | **M5** | 固定 64 MB 的块在小内存机器上比死区还大 | 块尺寸随总内存走：1%，夹在 1–64 MiB；只影响之后拉起的 holder（D-2） | 子计划 1 Task 10（Step 1–5）；子计划 2 Task 15、Task 18；子计划 3 Task 30、Task 31 |
 | **S1** | `deadband_percent` 配置项存在，却没进内存控制律 | 内存死区 = `deadband_percent × 总内存`，以实测利用率判断是否动作（D-4） | 子计划 1 Task 9 |
-| **L1** | e2e 没固定容器核数 | 不固定核数，改成两条前提：worker 上限取可见核数、开跑前机器要够闲。验收数字不动（D-20） | 子计划 5 Task 45 |
+| **L1** | e2e 没固定容器核数 | 不固定核数，改成两条前提：worker 上限等于可见核数（2026-12-16 起这就是默认值，e2e 不再另外写上限）、开跑前机器要够闲。验收数字不动（D-20） | 子计划 5 Task 45 |
 | **L2** | `/proc/stat` 的首采样点没有可差分的区间 | 首次成功读取只记基线、不产出数据，不决策；读取失败后丢掉基线，下一次成功重新预热（D-10） | 子计划 1 Task 5；子计划 3 Task 30 |
-| **L3** | SIGHUP 与文件监听会对同一份内容重复触发 | 去重按内容：原文没变不算一次重载；文件监听另有 500 毫秒的去抖（D-11） | 子计划 1 Task 12；子计划 3 Task 23、Task 31、Task 34 |
-| **L4** | `PUT /api/control` 的运行时修改要不要写回配置文件 | **提议 P-1**：只在内存里生效，不写文件，重启即消失（待批准） | 子计划 3 Task 24、Task 31 |
+| **L3** | SIGHUP 与文件监听会对同一份内容重复触发 | 去重按内容：原文没变不算一次重载；文件监听另有 500 毫秒的去抖（D-11）。运行时修改写回之后的重载也靠它，不会重载两次 | 子计划 1 Task 12；子计划 3 Task 23、Task 31、Task 34 |
+| **L4** | `PUT /api/control` 的运行时修改要不要写回配置文件 | **写回**：先写回配置文件，再走一次配置重载；写不进去时修改只在内存里生效并记 error（2026-12-16 用户否决了「不写回」的提议 P-1，见 §4、D-24）。系统单元为此配 `ConfigurationDirectory=resguard`，`/etc/resguard` 在只读加固下仍可写 | 子计划 3 Task 24、Task 31、Task 33、Task 34；子计划 4 Task 35；子计划 5 Task 44 |
 | **L5** | `--daemon` 开关与 `daemon` 子命令重复 | 去掉开关，守护进程只有 `resguard daemon`（D-15）；基线里两处原文在实现时修订并留痕 | 子计划 3 Task 33；子计划 5 Task 44、Task 49 |
 | **L6** | systemd 单元的 `User`、`RuntimeDirectory`、加固选项都没写 | 以 root 运行的系统单元，不设 `RuntimeDirectory`，加固选项逐条挑过（D-19） | 子计划 5 Task 44 |
-| **L9** | 配置只有示例，没有取值范围与跨字段校验 | 每个字段一个范围，另有两条跨字段规则；配置文件与运行时修改共用同一套校验（D-6） | 子计划 1 Task 12；子计划 3 Task 24；子计划 4 Task 35 |
-| **M1 重填前退避** | 底线触发后立刻重填，会来回触底 | **提议 P-2**：回到恢复线之后先等一段再重填，5 秒起、每次触底翻倍、上限 2 分钟（待批准） | 子计划 1 Task 10（Step 6–10） |
+| **L9** | 配置只有示例，没有取值范围与跨字段校验 | 每个字段一个范围，另有两条跨字段规则；配置文件与运行时修改共用同一套校验，写回之前再过一遍（D-6） | 子计划 1 Task 12；子计划 3 Task 24；子计划 4 Task 35 |
+| **M1 重填前退避** | 底线触发后立刻重填，会来回触底 | 回到恢复线之后先等一段再重填，5 秒起、每次触底翻倍、上限 2 分钟、60 拍正常后清零（2026-12-16 用户批准了提议 P-2） | 子计划 1 Task 10（Step 6–10）；子计划 4 Task 35、Task 41 |
 | **H1 第一点** | 预算周期取多少没定 | 100 毫秒；未用完的预算最多结转一个周期（D-1） | 子计划 2 Task 13 |
 | **H1 第二点** | `load_worker` 要与当时生效的 `D` 配对 | 先更新增益、再更新 `D`：更新之前状态里的 `D` 正是上一个区间生效的预算（D-5） | 子计划 1 Task 8 |
 
 ---
 
-## 4. 待用户批准的提议
+## 4. 用户对两条提议的批复
 
-两条提议在审查里是「给出提议并标注待用户批准」。它们**不是**已批准基线的一部分。批准之前，按各条写明的办法执行。
+两条提议在审查里是「给出提议并标注待用户批准」。**2026-12-16 用户批复：P-1 否决，P-2 批准。** 批复与由此定下的做法如下，实现时照此执行，没有前置条件。两项都已写回基线：规格 §11 各有一行决策记录，规格 §5.2、§6 补了写回的语义。
 
-### P-1 · 运行时修改不写回配置文件
+### P-1 · 运行时修改写回配置文件——否决了「不写回」
 
-`PUT /api/control`（开关、目标）与 `PUT /api/http`（HTTP 开关、监听地址）改的是守护进程**内存里**的生效配置：不写配置文件，守护进程重启就回到文件里的值；字段传 `null` 清除覆盖。
+原提议：`PUT /api/control`（CPU 开关、目标）与 `PUT /api/http`（HTTP 开关）只改守护进程**内存里**的生效配置，不写配置文件，重启就回到文件里的值。
 
-- **为什么这么提**：写回文件要处理权限（系统实例读的是 `/etc/resguard/` 下的文件）、并发写、注释与格式保留，还要和热重载互相触发。面板上的调整更像「现在先这样」，持久化是另一件事。
-- **批准之前怎么执行**：子计划 3 Task 24 先按 P-1 实现。它写在 `crates/resguard/src/daemon/settings.rs` 一个文件里，Task 31 的 `control` / `set_http` 调用它。
-- **若否决**：改动集中在这两处——覆盖层换成「写回文件再走一次重载」。网页与 TUI 不用动。
+**用户否决。** 运行时修改必须写回配置文件，再走一次重载。原提议不写回的四个理由，现在都是要满足的需求。设计如下，落点在子计划 3 Task 24（写回与生效配置）、Task 31（两个命令与重载）、Task 33（写到哪里，以及重启之后还在的集成测试）、Task 34（与文件监听的集成测试）：
 
-### P-2 · 安全底线恢复后、重填之前指数退避
+- **权限——写到哪里。** 写回的目标是启动时读到的那个文件（`--config` 指定的，或按查找顺序找到的，D-16）。启动时没有配置文件的，按实例分：系统实例（以 root 运行，如 systemd 单元）写 `/etc/resguard/config.toml`，root 可写；用户实例写 `~/.config/resguard/config.toml`（设了 `XDG_CONFIG_HOME` 就在它下面）。系统实例不照查找顺序取第一个位置：单元里 `HOME` 指向状态目录 `/var/lib/resguard`，那样会把配置建到那儿去。目录不存在就建；新建的文件权限 `0644`，已有的文件保持它原来的权限。两个环境变量都没有的用户实例没有地方可写：按写回失败处理，错误里说明是这个原因。系统单元是只读加固的（`ProtectSystem=strict`），所以配了 `ConfigurationDirectory=resguard`：`/etc/resguard` 在启动时建出来，并且不在只读范围里（子计划 5 Task 44，真机检查第 7 项）。
+- **并发写。** 守护进程里的写回都在同一把锁下面，是串行的；与外部编辑器之间是「后写覆盖先写」，窗口只有读—改—写之间的那一下。替换是原子的：先写同目录下的 `<文件名>.<pid>.tmp`，再改名盖掉原文件——读文件的人不会读到写了一半的配置，两个实例共用同一个文件时临时文件也互不干扰。配置文件是指向别处的符号链接时，改它指向的那个文件，不把链接换成普通文件。
+- **注释与格式保留。** 用 toml_edit 按原文改值，不走 `toml` 的序列化：注释、空行、键的顺序、`=` 两侧的间距原样保留。已有的键只换值，行尾注释挪到新值上；键或表不存在就建出来，追加在文件末尾（标准的 `[control]`、`[api]` 表）。写成行内表（`control = { … }`）的在里面改。小数按最短写法落盘（`33.3`，不是 `33.29999923706055`）。`toml` 0.8 自己就依赖 toml_edit 0.22，不多出第二份。
+- **与热重载互相触发。** 写回成功之后，守护进程把写进去的内容交给 `reload_config`——SIGHUP 与文件监听走的是同一个函数。所以运行时修改立即生效，并记一条 info「配置已重载」（与 SIGHUP 同义：这次重载里碰到了要重启才生效的字段，照常提示）。文件监听稍后也会为这次保存触发一次：内容没变，被 L3 的按内容去重（子计划 1 Task 12 的 `ReloadGate`，D-11）拦下，不算第二次重载。
+- **先校验、后落盘。** 请求先按配置文件的规则校验（L9），越界就是 400，什么都不改。改完的文本再过一遍同一套校验，通不过就不写——写进文件的一定是一份能用的配置，不会把一个坏文件留在磁盘上。
+- **写失败时。** 没有权限、文件系统只读、文件读不了或已经不是合法 TOML、没有地方可写：修改照样在内存里生效，记一条 error（「运行时修改写回配置文件失败，只在内存里生效，重启后回到文件里的值」加上原因），状态里 `overridden` 为真，`resguard status` 据此显示「修改未写回：是」。这份修改不丢：下一次任何写回成功时一并落盘。重启之后回到文件里的值。
+- **`null` 的意思跟着变。** 原提议里是「清除运行时覆盖」；现在是「放弃这个字段上写回失败的修改」，回到文件里的值，不写文件。
+- **配置重载时以文件为准。** 写回失败的修改只在一种情况下保留：这次重载没有动它那个键（文件里的值与写回失败那一刻相同）。别人在文件里改了同一个键，就以文件为准。
 
-内存维持触到安全底线时 holder 全部释放（定案 M1）。恢复线之上如果立刻按原速重填，很可能再触一次底，来回拉锯。提议：回到恢复线之后**先等一段**再重填——首次 5 秒，连续触底每次翻倍，上限 2 分钟；连续 60 拍正常后清零。
+状态里 `overridden` 的意思也跟着变：不再是「这个值只改了内存」，而是「内存与配置文件不一致」。显示它的只有 `resguard status`（子计划 4 Task 35）：文字由「运行时修改：是」换成「修改未写回：是」。TUI 与网页这一版不显示这个字段，不用动。
 
-- **为什么这么提**：底线优先于目标（规格 §7）。等一等让外部占用有机会回落，比立刻补回更稳；退避上限 2 分钟保证不会因为一次触底就长时间不工作。
-- **批准之前怎么执行**：子计划 1 Task 10 的 Step 6–10 标着「P-2」，**批准后再做**。Step 1–5（M5）与 Step 11–15（holder 崩溃风暴暂停）与它无关，照做。没做 P-2 时 Task 10 末尾的测试数是 `17 passed`，做过是 `21 passed`。
-- **若否决**：不做 Step 6–10，Task 9 的状态机保持原样。
+没做的两件事：写回失败不自动重试，靠下一次运行时修改或手动编辑；启动时没有配置文件、后来由运行时修改建出来的，文件监听与 SIGHUP 仍按「启动时没有配置文件」处理，重启之后才有。
+
+### P-2 · 安全底线恢复后、重填之前指数退避——批准
+
+内存维持触到安全底线时 holder 全部释放（定案 M1）。回到恢复线之后**先等一段**再重填——首次 5 秒，连续触底每次翻倍，上限 2 分钟；连续 60 拍正常后清零。
+
+- **为什么这么定**：底线优先于目标（规格 §7）。等一等让外部占用有机会回落，比立刻补回更稳；退避上限 2 分钟保证不会因为一次触底就长时间不工作。
+- **落点**：子计划 1 Task 10 的 Step 6–10（常数 `BACKOFF_INITIAL_MS`、`BACKOFF_MAX_MS`、`BACKOFF_RESET_NORMAL_TICKS`），照做即可；做完 Task 10 末尾是 `21 passed`。
+- **状态里多了 `backoff` 阶段**（`GET /api/status` 的 `memory.phase`）：命令行与 TUI 的阶段文字（`phase_label`）、网页的告警文字各补一条（子计划 4 Task 35、Task 41）。
 
 ---
 
@@ -98,14 +109,15 @@
 | # | 基线怎么写 | 计划怎么做 | 依据 |
 |---|---|---|---|
 | 1 | 规格 §6、架构说明 §5：「另有 `--daemon` 兜底」 | 没有这个开关。`resguard daemon` 前台运行，常驻交给 systemd 或 `nohup` 一类工具。两处原文在 Task 49 修订，规格 §11 加一行决策记录 | 审查 L5 |
-| 2 | 规格 §6 只给了 `Type=simple`、`Restart=always`、`RestartSec=2` | 系统单元以 **root** 运行，不设 `User`、`RuntimeDirectory`；`HOME=/var/lib/resguard`、`StateDirectory=resguard`、`ReadWritePaths=/run` 与十一条加固选项。后果：别的用户连不上系统实例的 socket，命令行与 TUI 要 `sudo` | 审查 L6；见 D-19 |
+| 2 | 规格 §6 只给了 `Type=simple`、`Restart=always`、`RestartSec=2` | 系统单元以 **root** 运行，不设 `User`、`RuntimeDirectory`；`HOME=/var/lib/resguard`、`StateDirectory=resguard`、`ConfigurationDirectory=resguard`（运行时修改写回 `/etc/resguard` 要用）、`ReadWritePaths=/run` 与十一条加固选项。后果：别的用户连不上系统实例的 socket，命令行与 TUI 要 `sudo` | 审查 L6；见 D-19 |
 | 3 | 架构说明 §4.4：`held += clamp(gap, −128 MB, +64 MB)`，`gap = target − (mem_used − held)` | 按 `gap` 的字面执行，`held` 会每拍无界上涨。计划按「命令量向 `gap` 逼近，单拍不超过限幅」实现，`gap` 里的 `held` 取实际驻留量 | 见 C-1 |
 | 4 | 规格 §8：「e2e：Linux 容器跑 daemon，target = 30%，10 分钟内 cpu 落在 25–35 的占比 ≥ 90%」 | 数字一个不改。没写的部分由计划补：不固定容器核数，改用两条前提；窗口从第一个采样起算，调节时间算在内 | 审查 L1；见 D-20 |
 | 5 | 配置项只有示例值 | 每个字段补了取值范围与两条跨字段规则 | 审查 L9；见 D-6 |
 | 6 | 规格 §5.1：socket 在 `$XDG_RUNTIME_DIR/resguard.sock`，回退 `/run/resguard.sock` | 照做。补了 socket 权限 `0600`、退出时删文件，以及配置文件的查找顺序 | 见 D-16、D-17 |
 | 7 | 规格 §5.4：网页用 vendored 的 uPlot，无构建链 | 照做。补了内容安全策略、静态文件的路径校验与响应头 | 子计划 4 Task 43 |
+| 8 | 第三轮修订前的基线：README 配置示例与规格 §4.1 里 `max_workers = 0` 表示 `min(核数, 4)` | **基线已改**（2026-12-16）：默认跟随可见核数，可显式配置覆盖。计划与改后的基线一致 | 计划评审定案；规格 §11 |
 
-**基线上的一处观察（计划没有改，提请知悉）。** README 的配置示例里 `max_workers = 0` 表示 `min(核数, 4)`。4 个 worker 各跑满一个核，在 14 核及以上的机器上整机最多只有 4 ÷ 14 ≈ 28.6%，够不着默认的 30% 目标，控制环会一直报「饱和」。这是基线数值本身的性质，不是实现问题：面板上如实显示饱和状态，e2e 自己把上限写成可见核数（Task 45）。要不要在 README 的配置示例旁加一句提醒，或把默认上限改成跟核数走，留给用户定；本计划两样都没做。
+**`max_workers` 默认值的来历。** 第三轮修订之前，README 的配置示例里 `max_workers = 0` 表示 `min(核数, 4)`。4 个 worker 各跑满一个核，在 14 核及以上的机器上整机最多只有 4 ÷ 14 ≈ 28.6%，够不着默认的 30% 目标，控制环会一直报「饱和」。这是基线数值本身的性质，不是实现问题。用户 2026-12-16 决定放弃这个保守上限，默认改成跟随可见核数，理由写在规格 §4.1；基线随本分支修订，所以它记在上表第 8 行，不算差异。计划这边跟着改的是：子计划 1 Task 12 的 `max_workers_or_default` 与它的测试、Task 11 仿真用的默认值、子计划 5 Task 45 的 e2e（直接用默认值，不再显式写上限）。
 
 ---
 
@@ -140,13 +152,14 @@
 | D-16 | 配置文件查找：`--config PATH` 最优先，其次 `$XDG_CONFIG_HOME/resguard/config.toml`、`~/.config/resguard/config.toml`、`/etc/resguard/config.toml`。排在前面的文件读不了或不合法，直接报错退出，不往下找 | 子计划 3 Task 33 |
 | D-17 | socket 文件权限 `0600`，退出时删掉 | 子计划 3 Task 32 |
 | D-18 | 守护进程用 tokio 的单线程运行时（`current_thread`）：每秒一拍的时序由一处驱动，阻塞的活儿挪出主循环 | 子计划 3 Task 33 |
-| D-19 | systemd：以 root 运行的系统单元；不设 `User`、`RuntimeDirectory`、`CapabilityBoundingSet`、`ProtectHome`、`PrivateUsers`、`ProtectProc`、`ProcSubset`（L6） | 子计划 5 Task 44 |
-| D-20 | e2e 的前提：worker 上限取可见核数；开跑前机器忙碌比例低于 20%（L1） | 子计划 5 Task 45 |
+| D-19 | systemd：以 root 运行的系统单元；不设 `User`、`RuntimeDirectory`、`CapabilityBoundingSet`、`ProtectHome`、`PrivateUsers`、`ProtectProc`、`ProcSubset`（L6）；`ConfigurationDirectory=resguard`，让 `/etc/resguard` 在 `ProtectSystem=strict` 下建得出来、写得进（L4） | 子计划 5 Task 44 |
+| D-20 | e2e 的前提：worker 上限等于可见核数——2026-12-16 起这就是默认值，不另外配置；开跑前机器忙碌比例低于 20%（L1） | 子计划 5 Task 45 |
 | D-21 | 发布物三个：`resguard-linux-amd64`、`resguard-linux-arm64`、`resguard.service` | 子计划 5 Task 46 |
 | D-22 | worker 设不了 nice 10 或 `oom_score_adj` 就拒绝启动、不产生负载，退出码 2 | 子计划 2 Task 14；子计划 3 Task 27 |
 | D-23 | 同一条告警至少隔 60 秒才重复（`ERROR_REPEAT_MS`） | 子计划 3 Task 30 |
+| D-24 | 运行时修改写回配置文件，再走一次配置重载；写不进去时修改只在内存里生效并记 error，下一次写回成功时一并落盘，`null` 放弃。写回目标：启动时读到的文件；启动时没有配置文件的，系统实例写 `/etc/resguard/config.toml`，用户实例写用户配置目录的第一个位置。全文见 §4（L4） | 子计划 3 Task 24、Task 31、Task 33、Task 34；子计划 4 Task 35 |
 
-D-19、D-20 落实的是审查点名「并入实现计划」的 L6 与 L1，基线里没有可对照的原文；实现前请先看一眼这两条合不合意。
+D-19、D-20、D-24 落实的是审查点名「并入实现计划」的 L6、L1 与 L4，基线里没有可对照的原文。D-20 与 D-24 按用户 2026-12-16 的批复定下；D-19 实现前请先看一眼合不合意。
 
 ### 6.3 其余常数
 
@@ -160,7 +173,7 @@ D-19、D-20 落实的是审查点名「并入实现计划」的 L6 与 L1，基�
 | `FLOOR_RESUME_MARGIN_PERCENT` | 3.0（高出底线多少才恢复重填） | 子计划 1 Task 9 |
 | `MEMORY_HEADROOM_PERCENT` | 8.0（目标 + 底线 + 余量 ≤ 100） | 子计划 1 Task 12 |
 | `ABOVE_TICKS_TO_ACT` | 2（高于死区连续几拍才回收） | 子计划 1 Task 7 |
-| `BACKOFF_INITIAL_MS`、`BACKOFF_MAX_MS`、`BACKOFF_RESET_NORMAL_TICKS` | 5 秒、2 分钟、60 拍（P-2） | 子计划 1 Task 10 |
+| `BACKOFF_INITIAL_MS`、`BACKOFF_MAX_MS`、`BACKOFF_RESET_NORMAL_TICKS` | 5 秒、2 分钟、60 拍（重填前指数退避） | 子计划 1 Task 10 |
 | `STORM_EXITS`、`STORM_WINDOW_MS`、`STORM_HOLD_MS` | 3 次、60 秒、60 秒 | 子计划 3 Task 25 |
 | `WORKER_NICE`、`HEARTBEAT_TIMEOUT_US` | 10（worker 的 nice）、10 秒（收不到心跳自退） | 子计划 2 Task 14 |
 | `OOM_SCORE_ADJ` | 1000（holder 被换出或杀死时优先） | 子计划 2 Task 16 |
@@ -178,6 +191,7 @@ D-19、D-20 落实的是审查点名「并入实现计划」的 L6 与 L1，基�
 | `POLL_INTERVAL` | 100 毫秒（文件监听的轮询间隔） | 子计划 3 Task 23 |
 | `EXIT_OK`、`EXIT_HOLD_FAILED`、`EXIT_SETUP_FAILED` | 0、1、2（负载子进程的退出码） | 子计划 3 Task 27 |
 | `NOTICE_MS` | 8 秒（提示行保留多久） | 子计划 4 Task 36、Task 42 |
+| `NEW_FILE_MODE` | `0o644`（运行时修改第一次把配置文件建出来时的权限） | 子计划 3 Task 24 |
 
 ### 6.4 客户端上由计划定下的选择
 
@@ -226,7 +240,7 @@ resguard/
 │       │   ├── main.rs、cli.rs、fmt.rs
 │       │   ├── client.rs             # Unix socket 上的 API 客户端
 │       │   ├── commands/             # status、http、cleanup
-│       │   ├── daemon/               # 装配、每秒一拍、锁、监听、热重载
+│       │   ├── daemon/               # 装配、每秒一拍、锁、监听、热重载、运行时修改写回
 │       │   └── tui/                  # model、view、console、事件循环
 │       └── tests/                    # 集成测试 + support/mod.rs（拉起真守护进程）
 ├── web/                              # 内嵌网页：index.html、style.css、*.mjs、vendor/、test/
@@ -264,7 +278,7 @@ resguard/
 - [ ] `bash scripts/build-static.sh` 产出 `resguard-linux-amd64`、`resguard-linux-arm64`、`resguard.service`，两个二进制都是全静态。
 - [ ] README「命令」一节的六条命令行为一致；TUI 与网页的人工检查清单（子计划 4 Task 38、Task 43）逐项看过。
 - [ ] systemd 单元在一台真装了 systemd 的 Linux 上按人工检查跑过（子计划 5 Task 44）。
-- [ ] P-1、P-2 有了批复，并按批复执行。
+- [ ] 运行时修改写回了配置文件，重启之后还在（子计划 3 Task 33、Task 34 的集成测试）；写回失败时修改只在内存里生效并记 error（子计划 3 Task 31）。
 
 ---
 
@@ -278,9 +292,9 @@ resguard/
 | §4.1 CPU 控制（死区、比例步进、预算制占空比、增益估计、饱和） | Task 7、Task 8、Task 13、Task 14 |
 | §4.2 内存控制（单 holder、安全底线、底线迟滞、重建门控） | Task 9、Task 10、Task 15–18 |
 | §4.3 可选硬上限 | 不在本期：2026-12-15 定案推迟到 Phase 2，配置项保留、Phase 1 忽略 |
-| §5.1 传输、§5.2 API | Task 22、Task 28–32 |
+| §5.1 传输、§5.2 API | Task 22、Task 24、Task 28–32 |
 | §5.3 TUI、§5.4 网页 | Task 36–38、Task 39–43 |
-| §6 配置与生命周期 | Task 12、Task 23、Task 33、Task 34、Task 44 |
+| §6 配置与生命周期 | Task 12、Task 23、Task 24、Task 31、Task 33、Task 34、Task 44 |
 | §7 安全边界与降级 | Task 17、Task 21、Task 25、Task 26、Task 30 |
 | §8 测试策略 | 仿真 Task 11；存储 Task 19–21；真实拉起 Task 18、Task 33；e2e Task 45；CI Task 47 |
 | §9 分期 Phase 1 清单 | Task 1–49；Phase 2、Phase 3 不做 |
@@ -295,8 +309,9 @@ resguard/
 ### 10.3 没有验证到的
 
 - **全部 Rust 代码**：没有编译、没有运行。报错原文与测试个数是预期。
+- **写回配置文件的几个字节**（Task 24、Task 33）：改完的文件长什么样，是按 toml_edit 0.22.27 与 toml_write 0.1.2 的源码推出来的——已有的键只换值、新键追加在表尾、新建的表前面空一行、小数 `45.0` 与 `33.3` 的写法。没在那个库里真跑过；断言整份文件原文的测试要是红了，先对照库的实际输出，再判断是计划错了还是代码错了。
 - **Task 1 的安装命令在已经装有 rustup 的机器上怎么表现**：没有试，见 §2。
-- **systemd 加固选项**在这台机器上放不放行（Task 44 的人工检查）。
+- **systemd 加固选项**在这台机器上放不放行（Task 44 的人工检查）。`ConfigurationDirectory=resguard` 把 `/etc/resguard` 从 `ProtectSystem=strict` 的只读范围里放出来，是照 systemd 手册写的，没有在真机上试过（人工检查第 7 项）。
 - **GitHub 上的工作流**：各 action 的版本、容器镜像的标签，都要第一次推送后才知道。
 - **e2e 在真机器上的占比**：仿真是 95% 以上，真机器上有采样噪声。
 - **网页的真实下载**（CSV）、亮暗主题与窄窗口的最终观感、读屏软件的朗读：靠 Task 43 的人工检查。

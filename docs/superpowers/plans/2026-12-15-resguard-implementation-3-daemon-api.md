@@ -6,7 +6,7 @@
 
 **Architecture:** 范围、提议与任务索引见[实现计划总览](2026-12-15-resguard-implementation.md)。前置：[子计划 1](2026-12-15-resguard-implementation-1-core.md) 与[子计划 2](2026-12-15-resguard-implementation-2-load-store.md) 已完成。控制回路是同步的 `DaemonCore`——`tick(now_ms)` 与命令处理都在它里面，不开线程、不读真实时间，测试里直接驱动；API 经 `Backend` trait 与它解耦，跑在单线程 tokio 运行时上。设计依据：[架构说明](../../architecture.md) §1、§5、§6、§7，[设计规格](../specs/2026-12-14-resguard-design.md) §5、§6、§7。
 
-**Tech Stack:** Rust stable（edition 2021）、tokio（`current_thread`）、axum 0.8（只开 `http1` / `tokio` / `json`）、notify 7、clap 4、`libc`（`flock`、信号）。
+**Tech Stack:** Rust stable（edition 2021）、tokio（`current_thread`）、axum 0.8（只开 `http1` / `tokio` / `json`）、notify 7、clap 4、`libc`（`flock`、信号）、toml_edit 0.22（运行时修改写回配置文件）。
 
 ---
 
@@ -48,7 +48,7 @@ mod tests {
     }
 
     #[test]
-    fn null_clears_the_runtime_override() {
+    fn a_null_field_is_an_explicit_clear_not_a_missing_one() {
         let patch: ControlPatch = serde_json::from_str(r#"{"target_cpu":null}"#).unwrap();
         assert_eq!(patch.target_cpu, Patch::Set(None));
         assert_eq!(patch.enabled, Patch::Keep);
@@ -139,8 +139,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use resguard_core::model::Snapshot;
 use resguard_core::store::{EventRow, HistoryPoint};
 
-/// 运行时补丁里的一个字段。`Keep` = 请求里没带（不动）；`Set(None)` = 显式 `null`（清除运行时覆盖，回到配置值）；
-/// `Set(Some(v))` = 新值。
+/// 运行时补丁里的一个字段。`Keep` = 请求里没带（不动）；`Set(None)` = 显式 `null`（放弃这个字段上写回配置文件失败的修改，
+/// 回到文件里的值）；`Set(Some(v))` = 新值。运行时修改怎么写回配置文件见子计划 3 Task 24。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Patch<T> {
     Keep,
@@ -184,7 +184,8 @@ where
     }
 }
 
-/// `PUT /api/control` 的请求体：`{"enabled":true}`、`{"target_cpu":30}`。字段可省略；`null` 表示清除运行时覆盖。
+/// `PUT /api/control` 的请求体：`{"enabled":true}`、`{"target_cpu":30}`。字段可省略；`null` 表示放弃这个字段上写回失败的修改。
+/// 修改写回配置文件（总览 §4）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ControlPatch {
@@ -267,7 +268,7 @@ pub struct ControlView {
     pub worker_gain: f32,
     /// 崩溃风暴：一分钟内 worker 退出超过 3 次，60 秒内不增加 D。
     pub suspended: bool,
-    /// `enabled` 或 `target_cpu` 有运行时覆盖（只在内存里，没有写入配置文件）。
+    /// `enabled` 或 `target_cpu` 的生效值与配置文件不一致：运行时修改写回失败，只在内存里生效。
     pub overridden: bool,
 }
 
@@ -278,7 +279,7 @@ pub struct MemoryView {
     pub target_percent: f32,
     pub deadband_percent: f32,
     pub safety_floor_percent: f32,
-    /// `normal` / `floor-tripped` / `recovering`
+    /// `normal` / `floor-tripped` / `backoff` / `recovering`
     pub phase: String,
     /// holder 的实际驻留量（字节）。
     pub held_bytes: u64,
@@ -294,12 +295,12 @@ pub struct MemoryView {
 /// HTTP 开关状态。`PUT /api/http` 成功时原样返回它。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HttpView {
-    /// 应有状态：配置文件的值加上运行时覆盖。
+    /// 应有状态：配置文件里的值；写回失败的运行时修改只在内存里生效。
     pub enabled: bool,
     pub listen: String,
     /// 实际是否在监听。开着但端口被占用时为 false。
     pub listening: bool,
-    /// 开关有运行时覆盖。
+    /// 开关的生效值与配置文件不一致（写回失败）。
     pub overridden: bool,
 }
 
@@ -622,160 +623,586 @@ git add crates/resguard-core
 git commit -m "feat: 配置文件监听与去抖"
 ```
 
-## Task 24：生效配置与运行时覆盖（L4 / 提议 P-1）
+## Task 24：运行时修改写回配置文件（L4）
 
 **Files:**
-- Create: `crates/resguard/src/daemon/mod.rs`（本任务只写 `pub mod settings;`）、`crates/resguard/src/daemon/settings.rs`
-- Modify: `crates/resguard/src/lib.rs`（加 `pub mod daemon;`）
+- Create: `crates/resguard/src/daemon/mod.rs`（第一组写 `pub mod config_write;`，第二组加 `pub mod settings;`）
+- Create: `crates/resguard/src/daemon/config_write.rs`（第一组）、`crates/resguard/src/daemon/settings.rs`（第二组）
+- Modify: `crates/resguard/src/lib.rs`（加 `pub mod daemon;`）、`crates/resguard/Cargo.toml`（加 `toml_edit`）
 
-> **P-1 尚未获批，本任务先按它实现。** `PUT /api/control`、`PUT /api/http` 的修改只在内存里生效：不写配置文件，重启即消失，`null` 清除。用户若否决 P-1，改动集中在本文件与 Task 31 的 `control` / `set_http`。
+> `PUT /api/control`、`PUT /api/http` 的修改**写回配置文件，再走一次配置重载**（总览 §4；2026-12-16 用户否决了「只在内存里生效」的提议 P-1）。本任务两组，十个步骤：
+>
+> - 第一组（Step 1–5）是 `config_write.rs`：读配置文件 → 按原文改几个键 → 先校验、后原子写回。用 `toml_edit` 而不是 `toml`，因为它按原文的排版改值：注释、空行、键的顺序都原样保留；`toml` 0.8 自己就依赖 toml_edit 0.22，不多出第二份。
+> - 第二组（Step 6–10）是 `settings.rs`：生效配置从哪来、写回失败时怎么办、配置重载时装进一份新配置。调用它的是 Task 31（`control` / `set_http` / `reload_config`）。
+>
+> 三条规矩：
+>
+> - **写成了就走配置重载那条路。** `set_control` / `set_http` 返回 `WriteBack::Saved(写进去的字节)`，调用方把它交给 `reload_config`——与 SIGHUP 同一个函数，重载去重也记下它，文件监听稍后的触发不算第二次（L3，总览 D-11）。
+> - **写不进去不丢。** 修改先在内存里生效（`Pending` 记着新值与当时文件里的值），返回 `WriteBack::Failed(原因)`，调用方记 error。原因有五种：没有地方可写（启动时没有配置文件，环境里也定不出新建的位置）、现有的文件读不了、它不是合法的 TOML、改完的文本过不了校验、写不进去。下一次任何写回成功时一并落盘；请求里显式 `null` 是放弃它，回到文件里的值。让写回失败的场景不靠「权限不足」：CI 的 Linux 任务是 root，权限拦不住它——测试里用一个目录占住临时文件的位置，谁来写都写不进去。
+> - **先校验、后落盘。** 改完的文本过一遍 `config::parse`，通不过就不写（`WriteError::Invalid`），按写回失败处理：磁盘上的文件不会被换成一份不能用的配置。
+>
+> **写回哪个文件**由调用方定（Task 33 的 `launch.rs`）：启动时读到哪个文件就写哪个——`--config` 指的、还是按查找顺序找到的都一样；启动时哪里都没有配置文件，就新建一个，系统实例（以 root 运行）在 `/etc/resguard/config.toml`，用户实例在自己配置目录里的 `resguard/config.toml`。本任务只认一个路径。
+>
+> 断言整份文件原文的测试，预期的字节是按 toml_edit 0.22.27（`encode.rs` 的默认间距、新表前空一行）与它依赖的 toml_write 0.1.2（`value.rs` 的小数写法）的源码推出来的，没有真跑过。红了先对照库的实际输出。
 
-- [ ] **Step 1：写失败测试**——`daemon/mod.rs` 写：
+- [ ] **Step 1：写失败测试（第一组）**——`crates/resguard/Cargo.toml` 的 `[dependencies]` 末尾追加：
+
+```toml
+# 运行时修改写回配置文件：按原文改值（Task 24）
+toml_edit = "0.22"
+```
+
+`crates/resguard/src/lib.rs` 加 `pub mod daemon;`；`daemon/mod.rs` 写：
 
 ```rust
 //! 守护进程：装配、控制回路与负载子进程入口。面板与命令行只是它的客户端。
 
-pub mod settings;
+pub mod config_write;
 ```
 
-`daemon/settings.rs` 只写下面的测试模块：
+`daemon/config_write.rs` 只写下面的测试模块：
 
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
-    use resguard_api::proto::{ControlPatch, HttpPatch, Patch};
-    use resguard_core::config::parse;
+    use toml_edit::value;
 
-    fn settings() -> Settings {
-        Settings::new(parse("").unwrap(), 8)
+    /// 一份带注释、带空行的配置。写回之后，除了改的那个值，别的一个字符都不能变。
+    const CONFIG: &str = "# ResGuard 配置\n\n[control]\nenabled = true\ntarget_cpu = 30.0  # 整机目标\ndeadband = 5.0\n\n[api]\nhttp_enabled = true\n";
+
+    /// 把 `text` 写进临时目录里的 `config.toml`。临时目录活着，文件就在。
+    fn file(text: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        (dir, path)
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
     }
 
     #[test]
-    fn defaults_come_from_the_config_file() {
-        let settings = settings();
-        assert_eq!(settings.cpu(), CpuConfig { enabled: true, target: 30.0, deadband: 5.0, max_workers: 4 });
-        assert_eq!(settings.overrides(), Overrides::default());
-        assert!(settings.http_enabled());
+    fn a_changed_value_keeps_comments_spacing_and_order() {
+        let (_dir, path) = file(CONFIG);
+        let written = update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
+        let expected = "# ResGuard 配置\n\n[control]\nenabled = true\ntarget_cpu = 45.0  # 整机目标\ndeadband = 5.0\n\n[api]\nhttp_enabled = true\n";
+        assert_eq!(read(&path), expected, "行尾注释留在原位，别的一个字符不变");
+        assert_eq!(written.as_deref(), Some(expected.as_bytes()), "返回的就是写进去的字节");
     }
 
     #[test]
-    fn a_runtime_override_wins_over_the_file_and_is_never_written_to_it() {
-        let mut settings = settings();
-        settings.apply_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) }).unwrap();
-        settings.apply_http(&HttpPatch { enabled: Patch::Set(Some(false)) }).unwrap();
-        assert_eq!(settings.cpu().target, 45.0);
-        assert!(!settings.http_enabled());
-        assert_eq!(settings.overrides(), Overrides { enabled: None, target_cpu: Some(45.0), http_enabled: Some(false) });
-        // P-1：运行时修改不落盘，配置文件里的值原样保留
-        assert_eq!(settings.config.control.target_cpu, 30.0);
-        assert_eq!(settings.config.api.http_enabled, true);
+    fn nothing_to_change_means_no_write() {
+        let (_dir, path) = file(CONFIG);
+        assert_eq!(update(&path, |_| {}).unwrap(), None);
     }
 
     #[test]
-    fn null_clears_the_override_and_falls_back_to_the_file() {
-        let mut settings = settings();
-        settings.apply_control(&ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep }).unwrap();
-        settings.apply_control(&ControlPatch { enabled: Patch::Set(None), target_cpu: Patch::Keep }).unwrap();
-        assert!(settings.cpu().enabled);
-        assert_eq!(settings.overrides(), Overrides::default());
-        settings.apply_http(&HttpPatch { enabled: Patch::Set(None) }).unwrap();
-        assert_eq!(settings.overrides(), Overrides::default());
+    fn a_new_key_joins_its_table_and_a_missing_table_is_created_at_the_end() {
+        let (_dir, path) = file("[store]\nretention_days = 7\n");
+        update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
+        assert_eq!(read(&path), "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\n", "缺的表追加在文件末尾，前面空一行");
+        update(&path, |doc| put(doc, "control", "deadband", value(2.5))).unwrap();
+        assert_eq!(read(&path), "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\ndeadband = 2.5\n", "缺的键接在表的末尾");
     }
 
     #[test]
-    fn an_out_of_range_target_is_rejected_and_nothing_changes() {
-        let mut settings = settings();
-        let error = settings.apply_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(150.0)) }).unwrap_err();
-        assert_eq!(error.field, "control.target_cpu");
-        assert_eq!(settings.cpu().target, 30.0);
-        // 跨字段规则同样生效（L9）：死区 5 要求目标落在 5–95
-        let error = settings.apply_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(3.0)) }).unwrap_err();
-        assert_eq!(error.field, "control.deadband");
-        assert_eq!(settings.overrides(), Overrides::default());
+    fn a_missing_file_is_created_with_just_the_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        update(&path, |doc| {
+            put(doc, "control", "enabled", value(false));
+            put(doc, "api", "http_enabled", value(false));
+        })
+        .unwrap();
+        assert_eq!(read(&path), "[control]\nenabled = false\n\n[api]\nhttp_enabled = false\n");
+        // 临时文件写完就改名走了：目录里只有配置文件自己
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
-    fn a_patch_with_nothing_to_change_leaves_the_override_alone() {
-        let mut settings = settings();
-        settings.apply_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) }).unwrap();
-        settings.apply_control(&ControlPatch::default()).unwrap();
-        assert_eq!(settings.cpu().target, 45.0);
+    fn an_inline_table_is_edited_in_place() {
+        let (_dir, path) = file("control = { enabled = true, target_cpu = 30.0 }\n");
+        update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
+        assert_eq!(config::parse(&read(&path)).unwrap().control.target_cpu, 45.0, "{}", read(&path));
     }
 
     #[test]
-    fn overrides_survive_a_reload_and_max_workers_can_shrink() {
-        let mut settings = Settings::new(parse("[control]\nmax_workers = 6\n").unwrap(), 8);
-        assert_eq!(settings.cpu().max_workers, 6);
-        settings.apply_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) }).unwrap();
-        let restart = settings.reload(parse("[control]\nmax_workers = 2\n[store]\nretention_days = 3\n").unwrap());
-        assert!(restart.is_empty());
-        assert_eq!(settings.cpu().max_workers, 2);
-        assert_eq!(settings.cpu().target, 45.0, "运行时覆盖不被配置重载冲掉");
-        assert_eq!(settings.config.store.retention_days, 3);
+    fn text_that_would_not_validate_is_never_written() {
+        // 磁盘上的文件已经不合法了（死区 25 超出范围），只是还没重载到：改完的文本过不了校验，原文件一个字节不动
+        let (_dir, path) = file("[control]\ndeadband = 25.0\n");
+        let error = update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap_err();
+        assert!(matches!(&error, WriteError::Invalid(e) if e.field == "control.deadband"), "{error}");
+        assert_eq!(read(&path), "[control]\ndeadband = 25.0\n");
     }
 
     #[test]
-    fn reload_reports_fields_that_need_a_restart_and_keeps_their_old_values() {
-        let mut settings = settings();
-        let restart = settings.reload(parse("[api]\nhttp_listen = \"127.0.0.1:7789\"\n[store]\npath = \"/var/lib/resguard/history.db\"\n").unwrap());
-        assert_eq!(restart, vec!["store.path", "api.http_listen"]);
-        assert_eq!(settings.config.api.http_listen, "127.0.0.1:7788", "监听地址没变：新值要重启才生效");
-        assert_eq!(settings.config.store.path, "~/.local/share/resguard/history.db");
+    fn a_file_that_cannot_be_read_or_parsed_is_reported_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        // 路径是个目录：读不了
+        assert!(matches!(update(dir.path(), |_| {}), Err(WriteError::Read(_))));
+        let (_dir, path) = file("[control\ntarget_cpu = 30.0\n");
+        assert!(matches!(update(&path, |_| {}), Err(WriteError::Parse(_))));
+        assert_eq!(read(&path), "[control\ntarget_cpu = 30.0\n");
+    }
+
+    #[test]
+    fn a_write_that_fails_is_reported_and_the_file_is_left_untouched() {
+        let (_dir, path) = file(CONFIG);
+        // 临时文件的位置被一个目录占着：谁来写都写不进去，root 也一样
+        std::fs::create_dir_all(temporary_path(&path)).unwrap();
+        assert!(matches!(update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))), Err(WriteError::Write(_))));
+        assert_eq!(read(&path), CONFIG);
+    }
+
+    #[test]
+    fn the_file_keeps_its_permissions_across_the_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, path) = file(CONFIG);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "改名替换之后文件的权限是临时文件的，所以要照原文件来");
+    }
+
+    #[test]
+    fn a_symlinked_config_is_followed_to_the_real_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        std::fs::write(&real, "[control]\ntarget_cpu = 30.0\n").unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        update(&link, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink(), "链接还是链接");
+        assert_eq!(read(&real), "[control]\ntarget_cpu = 45.0\n");
+    }
+
+    #[test]
+    fn fractional_values_are_written_the_short_way_round() {
+        let (_dir, path) = file("[control]\ntarget_cpu = 30.0\n");
+        update(&path, |doc| put(doc, "control", "target_cpu", value(f64_for_toml(33.3)))).unwrap();
+        assert_eq!(read(&path), "[control]\ntarget_cpu = 33.3\n", "不是 33.29999923706055");
     }
 }
 ```
 
-- [ ] **Step 2：确认失败**
+- [ ] **Step 2：确认失败（第一组）**
+
+Run: `cargo test -p resguard daemon::config_write`
+预期：构建失败，`cannot find function update`、`cannot find type WriteError` 等（`put`、`f64_for_toml`、`temporary_path` 同样找不到）。
+
+- [ ] **Step 3：实现（第一组）**——在测试模块上方写入
+
+```rust
+//! 运行时修改的写回（总览 §4）：读配置文件 → 按原文改几个键 → 校验 → 原子写回。
+//!
+//! 用 `toml_edit` 而不是 `toml`：它按原文的排版改值，注释、空行、键的顺序都原样保留；
+//! `toml` 的序列化会把整个文件重排，注释全丢。
+
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use toml_edit::{DocumentMut, Item};
+
+use resguard_core::config::{self, ConfigError};
+
+/// 新建配置文件时的权限：本人可读写，其他人只读。已有的文件照它原来的权限。
+const NEW_FILE_MODE: u32 = 0o644;
+
+/// 写回失败的原因。每一项都让调用方按「修改只在内存里生效」处理，原因原样进 error 事件。
+#[derive(Debug, Clone, PartialEq)]
+pub enum WriteError {
+    /// 没有配置文件可写：启动时哪里都没有配置文件，环境里又没有 `HOME` 与 `XDG_CONFIG_HOME`（Task 33 定写回的目标）。
+    Nowhere,
+    /// 现有的文件读不了（没有这个文件不算，那就新建）。
+    Read(String),
+    /// 现有的文件不是合法的 TOML，改不了。
+    Parse(String),
+    /// 改完的文本过不了配置校验，所以没写：多半是磁盘上的文件已经被改坏，只是还没重载到。
+    Invalid(ConfigError),
+    /// 写不进去：没有权限、文件系统只读、路径被占着。
+    Write(String),
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WriteError::Nowhere => write!(f, "没有配置文件可写：环境里没有 HOME，也没有 XDG_CONFIG_HOME"),
+            WriteError::Read(reason) => write!(f, "读不了配置文件：{reason}"),
+            WriteError::Parse(reason) => write!(f, "配置文件不是合法的 TOML：{reason}"),
+            WriteError::Invalid(error) => write!(f, "写回去会是一份不合法的配置：{error}"),
+            WriteError::Write(reason) => write!(f, "写不了配置文件：{reason}"),
+        }
+    }
+}
+
+/// 读 `path`，按 `edit` 改，写回去。没有这个文件就新建。
+///
+/// 返回 `Some(写进去的字节)`：文件变了。返回 `None`：改完与原文一字不差，没有写。
+/// 改完的文本先过一遍配置校验，通不过就不落盘：写进文件的一定是一份能用的配置。
+pub fn update(path: &Path, edit: impl FnOnce(&mut DocumentMut)) -> Result<Option<Vec<u8>>, WriteError> {
+    let text = read(path)?;
+    let mut doc: DocumentMut = text.parse().map_err(|error| WriteError::Parse(error.to_string()))?;
+    edit(&mut doc);
+    let updated = doc.to_string();
+    if updated == text {
+        return Ok(None);
+    }
+    config::parse(&updated).map_err(WriteError::Invalid)?;
+    let path = real_path(path);
+    write_atomically(&path, updated.as_bytes()).map_err(|error| WriteError::Write(error.to_string()))?;
+    Ok(Some(updated.into_bytes()))
+}
+
+/// 把 `[table]` 里的 `key` 换成 `item`；键或表不存在就建出来（表追加在文件末尾）。
+///
+/// 已有的键只换值：键和它前面的注释不动，行尾注释挪到新值上。写成行内表（`table = { … }`）的也在里面改。
+/// 不能写成 `doc["a"]["b"] = …`：表不存在时它建出来的是行内表，已有的值也不留着行尾注释。
+pub fn put(doc: &mut DocumentMut, table: &str, key: &str, mut item: Item) {
+    if !doc.get(table).is_some_and(Item::is_table_like) {
+        doc.insert(table, toml_edit::table());
+    }
+    let section = doc.get_mut(table).and_then(Item::as_table_like_mut).expect("上一步保证了它是表");
+    let slot = section.entry(key).or_insert(Item::None);
+    if let (Some(before), Some(after)) = (slot.as_value(), item.as_value_mut()) {
+        *after.decor_mut() = before.decor().clone();
+    }
+    *slot = item;
+}
+
+/// f32 → 写进 TOML 的 f64。直接换算会把 33.3 写成 `33.29999923706055`；
+/// 取 f32 最短的十进制写法再读回 f64，写出来就是 `33.3`，解析回 f32 还是原来的值。
+pub fn f64_for_toml(value: f32) -> f64 {
+    let shortest = if value == value.trunc() { format!("{value:.1}") } else { format!("{value}") };
+    shortest.parse().unwrap_or(f64::from(value))
+}
+
+/// 没有这个文件按空文档处理：第一次运行时修改会把文件建出来。
+fn read(path: &Path) -> Result<String, WriteError> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(WriteError::Read(error.to_string())),
+    }
+}
+
+/// 配置文件是指向别处的符号链接时（dotfiles 一类工具常这么管），改它指向的那个文件，不把链接换成普通文件。
+fn real_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// 临时文件的位置：同目录下的 `<文件名>.<pid>.tmp`。带着 pid，两个实例共用同一个配置文件时互不干扰。
+pub fn temporary_path(path: &Path) -> PathBuf {
+    let mut temporary = OsString::from(path.as_os_str());
+    temporary.push(format!(".{}.tmp", std::process::id()));
+    PathBuf::from(temporary)
+}
+
+/// 先写同目录下的临时文件，再改名盖掉原文件：读文件的人不会读到写了一半的配置。
+fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // 权限照原文件来：改名替换之后，文件的权限是临时文件的，不照搬就被换成新建时的结果
+    let mode = fs::metadata(path).map(|metadata| metadata.permissions().mode() & 0o777).unwrap_or(NEW_FILE_MODE);
+    let temporary = temporary_path(path);
+    let written = write_temporary(&temporary, bytes, mode).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // 没写成的临时文件不留着
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+fn write_temporary(temporary: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(temporary)?;
+    // 落到盘上再改名：刚写回的修改不因为断电变成一个空文件
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+```
+
+出处（读的是 crate 源码）：`put` 里的两条——已有的键不能走 `Table::insert`（它会调 `Key::fmt()`，把键前面的注释清掉），要用 `TableLike::entry`；行尾注释在值的 decor 后缀里（`parser/document.rs` 的 `parse_keyval`），所以换值时把旧值的 decor 抄给新值。小数的写法在 toml_write 0.1.2 的 `value.rs`：整数部分非零且小数为零写成 `45.0`，其余取最短十进制。
+
+- [ ] **Step 4：确认通过（第一组）**
+
+Run: `cargo test -p resguard daemon::config_write`
+预期：`11 passed`。
+
+- [ ] **Step 5：提交（第一组）**
+
+```bash
+git add crates/resguard
+git commit -m "feat: 运行时修改写回配置文件（按原文改值、先校验、原子替换）"
+```
+
+- [ ] **Step 6：写失败测试（第二组）**——`daemon/mod.rs` 追加 `pub mod settings;`；`daemon/settings.rs` 只写下面的测试模块
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::config_write::temporary_path;
+
+    /// 一份带注释的配置：`[control]` 里只有目标，`[api]` 里只有 HTTP 开关。
+    const CONFIG: &str = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0  # 整机目标\n\n[api]\nhttp_enabled = true\n";
+
+    /// 把 `text` 写进临时目录里的 `config.toml`，生效配置指着它。
+    fn on_disk(text: &str) -> (tempfile::TempDir, Settings) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        let settings = Settings::new(config::parse(text).unwrap(), Some(path), 8);
+        (dir, settings)
+    }
+
+    fn read(settings: &Settings) -> String {
+        std::fs::read_to_string(settings.path.as_deref().unwrap()).unwrap()
+    }
+
+    /// 让写回失败：临时文件的位置被一个目录占着（谁来写都写不进去，root 也一样）。返回那个目录的路径。
+    fn block_write(settings: &Settings) -> PathBuf {
+        let temporary = temporary_path(settings.path.as_deref().unwrap());
+        std::fs::create_dir_all(&temporary).unwrap();
+        temporary
+    }
+
+    #[test]
+    fn effective_values_come_from_the_config_file_and_zero_workers_means_the_core_count() {
+        let (_dir, settings) = on_disk("");
+        assert_eq!(settings.cpu(), CpuConfig { enabled: true, target: 30.0, deadband: 5.0, max_workers: 8 });
+        assert_eq!(settings.overrides(), Overrides::default());
+        assert!(!settings.control_overridden() && !settings.http_overridden());
+        assert!(settings.http_enabled());
+    }
+
+    #[test]
+    fn a_change_is_written_to_the_file_keeping_its_comments_and_a_reload_picks_it_up() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let written = settings.set_control(&patch).unwrap();
+        let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = true\n";
+        assert_eq!(read(&settings), expected, "只换了值，注释和排版原样保留");
+        assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
+        // 写进去的内容由调用方当一次配置重载交回来（Task 31）
+        assert!(settings.reload(config::parse(&read(&settings)).unwrap()).is_empty());
+        assert_eq!((settings.cpu().target, settings.control_overridden()), (45.0, false), "写回了文件：内存与文件一致");
+    }
+
+    #[test]
+    fn a_value_equal_to_the_file_writes_nothing() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(30.0)) };
+        assert_eq!(settings.set_control(&patch).unwrap(), WriteBack::Unchanged);
+        assert_eq!(read(&settings), CONFIG);
+    }
+
+    #[test]
+    fn an_out_of_range_target_is_rejected_and_nothing_changes() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let error = settings.set_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(150.0)) }).unwrap_err();
+        assert_eq!(error.field, "control.target_cpu");
+        assert_eq!(settings.cpu().target, 30.0);
+        // 跨字段规则同样生效（L9）：死区 5 要求目标落在 5–95
+        let error = settings.set_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(3.0)) }).unwrap_err();
+        assert_eq!(error.field, "control.deadband");
+        assert_eq!(settings.overrides(), Overrides::default());
+        assert_eq!(read(&settings), CONFIG, "被拒的请求不碰文件");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_written_stays_in_memory_until_null() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let _obstacle = block_write(&settings);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        assert!(matches!(settings.set_control(&patch).unwrap(), WriteBack::Failed(WriteError::Write(_))));
+        assert_eq!((settings.cpu().target, settings.control_overridden()), (45.0, true), "写不进去：修改只在内存里生效");
+        assert_eq!(read(&settings), CONFIG);
+        // null：放弃这份修改，回到文件里的值。没有要写的了，不再去碰文件
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(None) };
+        assert_eq!(settings.set_control(&patch).unwrap(), WriteBack::Unchanged);
+        assert_eq!((settings.cpu().target, settings.control_overridden()), (30.0, false));
+    }
+
+    #[test]
+    fn a_good_write_back_takes_an_earlier_failed_one_along() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let obstacle = block_write(&settings);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        settings.set_control(&patch).unwrap();
+        assert!(settings.control_overridden());
+        // 障碍撤掉，改另一个开关：上一次没写成的目标一起落盘
+        std::fs::remove_dir(obstacle).unwrap();
+        assert!(matches!(settings.set_http(&HttpPatch { enabled: Patch::Set(Some(false)) }), WriteBack::Saved(_)));
+        assert_eq!(read(&settings), "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = false\n");
+        // 重载之后都写进去了，没有留在内存里的修改
+        settings.reload(config::parse(&read(&settings)).unwrap());
+        assert!(!settings.control_overridden() && !settings.http_overridden());
+    }
+
+    #[test]
+    fn a_failed_change_yields_to_a_reload_that_touches_its_key_and_survives_one_that_does_not() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let _obstacle = block_write(&settings);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        settings.set_control(&patch).unwrap();
+        // 重载没有动这个键（文件里还是 30）：内存里的修改留着
+        settings.reload(config::parse("[store]\nretention_days = 3\n").unwrap());
+        assert_eq!((settings.cpu().target, settings.control_overridden()), (45.0, true));
+        assert_eq!(settings.config.store.retention_days, 3, "重载本身生效");
+        // 别人在文件里改了同一个键：以文件为准
+        settings.reload(config::parse("[control]\ntarget_cpu = 50.0\n").unwrap());
+        assert_eq!((settings.cpu().target, settings.control_overridden()), (50.0, false));
+    }
+
+    #[test]
+    fn a_missing_file_is_created_and_an_explicit_worker_cap_wins_over_the_core_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::new(Config::default(), Some(dir.path().join("config.toml")), 8);
+        let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
+        assert_eq!(settings.set_http(&patch), WriteBack::Saved(b"[api]\nhttp_enabled = false\n".to_vec()));
+        // 重载之后显式配置生效
+        settings.reload(config::parse("[control]\nmax_workers = 2\n[store]\nretention_days = 3\n").unwrap());
+        assert_eq!(settings.cpu().max_workers, 2, "显式配置优先于跟随核数的默认值");
+        assert_eq!(settings.config.store.retention_days, 3);
+    }
+
+    #[test]
+    fn without_a_config_file_to_write_to_a_change_only_lives_in_memory() {
+        // 启动时哪里都没有配置文件，环境里也没有可以新建它的位置（Task 33 给不出写回的目标）
+        let mut settings = Settings::new(Config::default(), None, 8);
+        let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
+        assert_eq!(settings.set_http(&patch), WriteBack::Failed(WriteError::Nowhere));
+        assert!(!settings.http_enabled() && settings.http_overridden(), "修改只在内存里生效");
+    }
+
+    #[test]
+    fn reload_reports_fields_that_need_a_restart_and_keeps_their_old_values() {
+        let (_dir, mut settings) = on_disk(CONFIG);
+        let restart = settings.reload(config::parse("[api]\nhttp_listen = \"127.0.0.1:7789\"\n[store]\npath = \"/var/lib/resguard/history.db\"\n").unwrap());
+        assert_eq!(restart, vec!["store.path", "api.http_listen"]);
+        assert_eq!(settings.config.api.http_listen, "127.0.0.1:7788", "监听地址没变：新值要重启才生效");
+        assert_eq!(settings.config.store.path, "~/.local/share/resguard/history.db");
+    }
+
+    #[test]
+    fn fractional_targets_are_written_the_short_way_round() {
+        let (_dir, mut settings) = on_disk("[control]\ntarget_cpu = 30.0\n");
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(33.3)) };
+        settings.set_control(&patch).unwrap();
+        assert_eq!(read(&settings), "[control]\ntarget_cpu = 33.3\n");
+    }
+}
+```
+
+- [ ] **Step 7：确认失败（第二组）**
 
 Run: `cargo test -p resguard daemon::settings`
 预期：构建失败，`cannot find type Settings`。
 
-- [ ] **Step 3：最小实现**——在测试模块上方写入
+- [ ] **Step 8：实现（第二组）**——在测试模块上方写入
 
 ```rust
-//! 生效配置 = 配置文件 + 运行时覆盖（L4 / 提议 P-1）。
+//! 生效配置：配置文件里的值，加上写回失败、暂时只在内存里的修改（总览 §4）。
 //!
-//! 运行时覆盖来自 `PUT /api/control` 与 `PUT /api/http`，只存在于内存：守护进程重启即消失，
-//! `null` 显式清除，配置重载不会把它冲掉。状态里的 `overridden` 让面板看得出「这个值不是来自文件」。
+//! `PUT /api/control` 与 `PUT /api/http` 的修改先写回配置文件，再由调用方走一次配置重载
+//! （Task 31 的 `reload_config`）。写不进去时修改才留在内存里：`Pending` 记着新值与当时文件里的值，
+//! 下一次写回成功时一并落盘；请求里的 `null` 是放弃它。状态里的 `overridden` 表示「内存与配置文件不一致」。
+
+use std::path::PathBuf;
+
+use toml_edit::{value, DocumentMut};
 
 use resguard_api::proto::{ControlPatch, HttpPatch, Patch};
 use resguard_core::config::{self, ApiSection, Config, ConfigError, ControlSection, StoreSection};
 use resguard_core::controller::{cpu::CpuConfig, memory::MemConfig};
 
-/// 内存里的运行时覆盖。`None` = 以配置文件为准。
+use super::config_write::{f64_for_toml, put, update, WriteError};
+
+/// 写回失败、留在内存里的一次修改：新值，以及写回失败那一刻文件里的值。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pending<T> {
+    pub value: T,
+    pub file_value: T,
+}
+
+/// 还没写回配置文件的运行时修改。写回成功之后是空的。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Overrides {
-    pub enabled: Option<bool>,
-    pub target_cpu: Option<f32>,
-    pub http_enabled: Option<bool>,
+    pub enabled: Option<Pending<bool>>,
+    pub target_cpu: Option<Pending<f32>>,
+    pub http_enabled: Option<Pending<bool>>,
 }
 
 impl Overrides {
-    /// `enabled` 或 `target_cpu` 有覆盖。
+    /// `enabled` 或 `target_cpu` 还有一份没写回。
     pub fn control_overridden(&self) -> bool {
         self.enabled.is_some() || self.target_cpu.is_some()
+    }
+
+    /// 装进一份新配置之后还剩什么：某个键在文件里被别人改了，就以文件为准，那份修改不再保留。
+    fn after_reload(self, config: &Config) -> Self {
+        Self {
+            enabled: keeps(self.enabled, config.control.enabled),
+            target_cpu: keeps(self.target_cpu, config.control.target_cpu),
+            http_enabled: keeps(self.http_enabled, config.api.http_enabled),
+        }
+    }
+}
+
+fn keeps<T: PartialEq>(pending: Option<Pending<T>>, file_value: T) -> Option<Pending<T>> {
+    pending.filter(|pending| pending.file_value == file_value)
+}
+
+/// 一次运行时修改写回的结果，交给调用方（Task 31）去记事件、走重载。
+#[derive(Debug, PartialEq)]
+pub enum WriteBack {
+    /// 写回成功，带着写进去的内容：接着走一次配置重载。
+    Saved(Vec<u8>),
+    /// 没有要写的：内存与文件本来就一致。
+    Unchanged,
+    /// 写不进去，原因在这里：修改只在内存里生效。
+    Failed(WriteError),
+}
+
+/// 请求里的一个字段落在内存里的结果。`file_value` 是文件里这个键现在的值。
+fn settle<T: Copy + PartialEq>(patch: Patch<T>, pending: Option<Pending<T>>, file_value: T) -> Option<Pending<T>> {
+    match patch {
+        // 没带：之前没写回去的修改留着，等下一次写回
+        Patch::Keep => pending,
+        // null：放弃没写回去的修改，回到文件里的值
+        Patch::Set(None) => None,
+        // 与文件里的值一样：没有要写回的
+        Patch::Set(Some(value)) if value == file_value => None,
+        Patch::Set(Some(value)) => Some(Pending { value, file_value }),
     }
 }
 
 pub struct Settings {
-    /// 当前生效的配置。重载后指向新值。
+    /// 配置文件里的值（最近一次重载的结果）。
     pub config: Config,
-    overrides: Overrides,
-    /// 逻辑核数：`max_workers = 0` 时的默认值。
+    /// 运行时修改写回的配置文件（总览 §4）。没有地方可写时为 `None`：修改只在内存里生效。
+    path: Option<PathBuf>,
+    pending: Overrides,
+    /// 逻辑核数：`max_workers = 0` 时跟随它。
     ncpu: usize,
 }
 
 impl Settings {
-    pub fn new(config: Config, ncpu: usize) -> Self {
-        Self { config, overrides: Overrides::default(), ncpu }
+    pub fn new(config: Config, path: Option<PathBuf>, ncpu: usize) -> Self {
+        Self { config, path, pending: Overrides::default(), ncpu }
     }
 
+    /// CPU 控制的生效参数：文件里的值，加上还没写回去的修改。
     pub fn cpu(&self) -> CpuConfig {
         let control = &self.config.control;
         CpuConfig {
-            enabled: self.overrides.enabled.unwrap_or(control.enabled),
-            target: self.overrides.target_cpu.unwrap_or(control.target_cpu),
+            enabled: self.pending.enabled.map_or(control.enabled, |pending| pending.value),
+            target: self.pending.target_cpu.map_or(control.target_cpu, |pending| pending.value),
             deadband: control.deadband,
             max_workers: config::max_workers_or_default(control.max_workers, self.ncpu),
         }
@@ -791,55 +1218,75 @@ impl Settings {
         }
     }
 
+    /// HTTP 开关的生效值。
     pub fn http_enabled(&self) -> bool {
-        self.overrides.http_enabled.unwrap_or(self.config.api.http_enabled)
+        self.pending.http_enabled.map_or(self.config.api.http_enabled, |pending| pending.value)
     }
 
+    /// `enabled` 或 `target_cpu` 的生效值与配置文件不一致（写回失败）。
+    pub fn control_overridden(&self) -> bool {
+        self.pending.control_overridden()
+    }
+
+    /// HTTP 开关的生效值与配置文件不一致（写回失败）。
     pub fn http_overridden(&self) -> bool {
-        self.overrides.http_enabled.is_some()
+        self.pending.http_enabled.is_some()
     }
 
     pub fn overrides(&self) -> Overrides {
-        self.overrides
+        self.pending
     }
 
-    /// 应用 `PUT /api/control`。校验与配置文件共用同一套规则（L9），所以越界的目标会被拒绝，什么都不改。
-    pub fn apply_control(&mut self, patch: &ControlPatch) -> Result<(), ConfigError> {
-        let next = Overrides {
-            enabled: patch.enabled.applied(self.overrides.enabled),
-            target_cpu: patch.target_cpu.applied(self.overrides.target_cpu),
-            ..self.overrides
+    /// `PUT /api/control`：先按配置文件的规则校验，过了才动内存与文件。越界的值被拒，什么都不改。
+    pub fn set_control(&mut self, patch: &ControlPatch) -> Result<WriteBack, ConfigError> {
+        let file = &self.config.control;
+        let enabled = settle(patch.enabled, self.pending.enabled, file.enabled);
+        let target_cpu = settle(patch.target_cpu, self.pending.target_cpu, file.target_cpu);
+        config::validate(&self.candidate(enabled, target_cpu))?;
+        self.pending.enabled = enabled;
+        self.pending.target_cpu = target_cpu;
+        Ok(self.persist())
+    }
+
+    /// `PUT /api/http`。开关是个布尔值，没有范围可校验。
+    pub fn set_http(&mut self, patch: &HttpPatch) -> WriteBack {
+        self.pending.http_enabled = settle(patch.enabled, self.pending.http_enabled, self.config.api.http_enabled);
+        self.persist()
+    }
+
+    /// 把内存里没写回去的修改都写一遍。没有要写的就不碰文件。
+    fn persist(&mut self) -> WriteBack {
+        if self.pending == Overrides::default() {
+            return WriteBack::Unchanged;
+        }
+        let Some(path) = &self.path else {
+            return WriteBack::Failed(WriteError::Nowhere);
         };
-        config::validate(&self.candidate(&next))?;
-        self.overrides = next;
-        Ok(())
-    }
-
-    /// 应用 `PUT /api/http`，返回生效后的开关。
-    pub fn apply_http(&mut self, patch: &HttpPatch) -> Result<bool, ConfigError> {
-        let next = Overrides { http_enabled: patch.enabled.applied(self.overrides.http_enabled), ..self.overrides };
-        config::validate(&self.candidate(&next))?;
-        self.overrides = next;
-        Ok(self.http_enabled())
-    }
-
-    /// 把覆盖叠到配置上得到的「看起来像一份配置」的东西，只用来跑校验。
-    fn candidate(&self, overrides: &Overrides) -> Config {
-        Config {
-            control: ControlSection {
-                enabled: overrides.enabled.unwrap_or(self.config.control.enabled),
-                target_cpu: overrides.target_cpu.unwrap_or(self.config.control.target_cpu),
-                ..self.config.control.clone()
-            },
-            memory: self.config.memory.clone(),
-            store: self.config.store.clone(),
-            api: ApiSection { http_enabled: overrides.http_enabled.unwrap_or(self.config.api.http_enabled), ..self.config.api.clone() },
+        let pending = self.pending;
+        match update(path, |doc| write_all(doc, pending)) {
+            Ok(Some(bytes)) => WriteBack::Saved(bytes),
+            Ok(None) => WriteBack::Unchanged,
+            Err(error) => WriteBack::Failed(error),
         }
     }
 
-    /// 配置重载。运行时覆盖保留；需要重启才生效的字段维持旧值，并返回它们的名单供调用方告警。
+    /// 生效值（含这次请求）叠到配置上，只用来跑校验。
+    fn candidate(&self, enabled: Option<Pending<bool>>, target_cpu: Option<Pending<f32>>) -> Config {
+        Config {
+            control: ControlSection {
+                enabled: enabled.map_or(self.config.control.enabled, |pending| pending.value),
+                target_cpu: target_cpu.map_or(self.config.control.target_cpu, |pending| pending.value),
+                ..self.config.control.clone()
+            },
+            ..self.config.clone()
+        }
+    }
+
+    /// 配置重载。没写回去的修改，这次重载没动它那个键的才保留；需要重启才生效的字段维持旧值，
+    /// 并返回它们的名单供调用方告警。
     pub fn reload(&mut self, new: Config) -> Vec<&'static str> {
         let restart = config::reload::restart_required(&self.config, &new);
+        self.pending = self.pending.after_reload(&new);
         self.config = Config {
             store: StoreSection { path: self.config.store.path.clone(), ..new.store },
             api: ApiSection { http_listen: self.config.api.http_listen.clone(), ..new.api },
@@ -849,18 +1296,30 @@ impl Settings {
         restart
     }
 }
+
+fn write_all(doc: &mut DocumentMut, pending: Overrides) {
+    if let Some(Pending { value: new, .. }) = pending.enabled {
+        put(doc, "control", "enabled", value(new));
+    }
+    if let Some(Pending { value: new, .. }) = pending.target_cpu {
+        put(doc, "control", "target_cpu", value(f64_for_toml(new)));
+    }
+    if let Some(Pending { value: new, .. }) = pending.http_enabled {
+        put(doc, "api", "http_enabled", value(new));
+    }
+}
 ```
 
-- [ ] **Step 4：确认通过**
+- [ ] **Step 9：确认通过（第二组）**
 
-Run: `cargo test -p resguard daemon::settings`
-预期：`7 passed`。
+Run: `cargo test -p resguard daemon::`
+预期：`22 passed`（`daemon::config_write` 11 个，`daemon::settings` 11 个）。
 
-- [ ] **Step 5：提交**
+- [ ] **Step 10：提交（第二组）**
 
 ```bash
 git add crates/resguard/src
-git commit -m "feat: 生效配置与运行时覆盖"
+git commit -m "feat: 生效配置与运行时修改写回失败时的处理"
 ```
 
 ## Task 25：崩溃风暴（架构说明 §7）
@@ -2465,7 +2924,7 @@ git commit -m "feat: 六个 API 端点的路由"
 > |---|---|
 > | `info` | 启动、停止、采样恢复、HTTP 开始监听、配置重载 |
 > | `warn` | 单次异常：采样失败、holder 退出、跌破安全底线、需要重启才生效的配置项 |
-> | `error` | 要人看一眼的故障：控制回路暂停、存储降级或损坏重建、崩溃风暴、拉起子进程失败、配置被拒 |
+> | `error` | 要人看一眼的故障：控制回路暂停、存储降级或损坏重建、崩溃风暴、拉起子进程失败、配置被拒、运行时修改没写回配置文件（Task 31） |
 > | `control` | 维持动作：worker 增减、holder 启停、目标与开关变更、手动清理 |
 
 - [ ] **Step 1：写失败测试**——三处改动。
@@ -2600,12 +3059,17 @@ exec sleep 300
     path
 }
 
-/// 构造参数：库在临时目录里，负载程序是假脚本，HTTP 关着。
+/// 构造参数：库与配置文件都在临时目录里，负载程序是假脚本，HTTP 关着。
+///
+/// 配置文件是真的写在磁盘上的：`PUT /api/control`、`PUT /api/http` 的修改要写回它（Task 24、Task 31）。
 pub fn parts(collector: &FakeCollector, dir: &Path) -> Parts {
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, CONFIG).unwrap();
     Parts {
         collector: Box::new(collector.clone()),
         program: fake_program(dir),
         config: config::parse(CONFIG).unwrap(),
+        config_path: Some(config_path),
         store_path: dir.join("history.db"),
         now_ms: 0,
     }
@@ -2619,6 +3083,8 @@ pub struct Rig {
     pub dir: tempfile::TempDir,
     pub collector: FakeCollector,
     pub now_ms: i64,
+    /// 写回的配置文件：`parts` 写在临时目录里的那一份。
+    pub config_path: PathBuf,
 }
 
 /// `tick_until` / `settle` 两拍之间真实等待的时长：给子进程留出生灭的时间。
@@ -2632,13 +3098,16 @@ impl Rig {
         Self::with_config(collector, config::parse(CONFIG).unwrap())
     }
 
+    /// 只换内存里的配置，不动磁盘上的文件。用它的测试不要发 `PUT`：那会把内存与文件的差异写回文件。
     pub fn with_config(collector: FakeCollector, config: config::Config) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        // 与 `parts` 写出配置文件的是同一个路径
+        let config_path = dir.path().join("config.toml");
         let mut parts = parts(&collector, dir.path());
         parts.config = config;
         let (core, events) = DaemonCore::new(parts);
         assert_eq!(kinds(&events), ["info"], "启动时只记一条 info");
-        Self { core, dir, collector, now_ms: 0 }
+        Self { core, dir, collector, now_ms: 0, config_path }
     }
 
     /// 走一拍，假时钟前进 1 秒。返回这一拍产生的事件。
@@ -2849,7 +3318,7 @@ mod tests {
 
     #[test]
     fn a_crashing_worker_storm_slows_the_loop_and_is_reported_once() {
-        // worker 的上限放宽到 64：默认上限是 4，D 会在风暴之前就顶到它，之后就验不出「暂停结束后 D 继续上调」
+        // worker 的上限显式放宽到 64：默认上限跟着可见核数走，小机器上只有几个，D 会在风暴之前就顶到它，之后就验不出「暂停结束后 D 继续上调」
         let config = config::parse("[control]\nmax_workers = 64\n[api]\nhttp_enabled = false\n").unwrap();
         let mut rig = Rig::with_config(FakeCollector::steady(idle()), config);
         rig.tick();
@@ -2927,7 +3396,7 @@ mod tests {
         assert_eq!(status.memory.phase, "floor-tripped");
         assert_eq!(status.memory.held_target_bytes, 0);
         assert!(status.memory.holder_alive, "底线状态：holder 还在就留着，不在也不重建（定案 M1）");
-        // 回到恢复线以上：按减半的速率重填。做过 P-2 时中间有一段退避，所以用 tick_until
+        // 回到恢复线以上：先退避一段（子计划 1 Task 10），再按减半的速率重填，所以用 tick_until
         rig.tick_until(|core| core.status().memory.held_target_bytes == 32 * MIB);
         assert_eq!(rig.core.status().memory.phase, "recovering");
     }
@@ -3038,6 +3507,8 @@ pub struct Parts {
     /// 本二进制的路径：`LoadManager` 用它把自己再拉起来，扮演 worker 与 holder。
     pub program: PathBuf,
     pub config: Config,
+    /// 运行时修改写回的配置文件（Task 24）。没有地方可写时为 `None`。
+    pub config_path: Option<PathBuf>,
     /// 已经展开 `~` 的库文件路径。
     pub store_path: PathBuf,
     pub now_ms: i64,
@@ -3076,14 +3547,14 @@ pub struct DaemonCore {
 impl DaemonCore {
     /// 打开库（打不开就降级）、记一条启动事件。**这个函数不失败**（总览 D-14）。
     pub fn new(parts: Parts) -> (DaemonCore, Vec<Event>) {
-        let Parts { collector, program, config, store_path, now_ms } = parts;
+        let Parts { collector, program, config, config_path, store_path, now_ms } = parts;
         let ncpu = collector.ncpu();
         let (store, notices) = StoreHandle::open(&store_path, config.store.retention_days, config.store.auto_cleanup, now_ms);
         let mut core = Self {
             collector,
             load: LoadManager::new(program, memory::block_size_for(0)),
             store,
-            settings: Settings::new(config, ncpu),
+            settings: Settings::new(config, config_path, ncpu),
             controller: Controller::new(ncpu),
             worker_storm: Storm::default(),
             holder_storm: Storm::default(),
@@ -3156,7 +3627,7 @@ impl DaemonCore {
                 saturated: self.saturated,
                 worker_gain: self.controller.cpu.gain,
                 suspended: self.cpu_suspended,
-                overridden: self.settings.overrides().control_overridden(),
+                overridden: self.settings.control_overridden(),
             },
             memory: MemoryView {
                 enabled: memory.enabled,
@@ -3343,22 +3814,22 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
 
 **Files:**
 - Create: `crates/resguard/src/daemon/shared.rs`、`crates/resguard/src/timefmt.rs`
-- Modify: `crates/resguard/src/daemon/core.rs`（加命令方法）、`crates/resguard/src/daemon/testsupport.rs`（`Rig::new` 记下初始配置）
+- Modify: `crates/resguard/src/daemon/core.rs`（加命令方法）、`crates/resguard/src/daemon/testsupport.rs`（`Rig::new` 记下初始配置；加 `block_write_back`）
 - Modify: `crates/resguard/src/daemon/mod.rs`（加 `pub mod shared;`）、`crates/resguard/src/lib.rs`（加 `pub mod timefmt;`）
 
 > Task 30 的 `DaemonCore` 只会走拍。本任务补上两拍之间发生的事：API 的三个写命令（`PUT /api/control`、`PUT /api/http`、`POST /api/cleanup`）、配置重载（SIGHUP 与文件监听都落到 `reload_config`，L3），以及 serve 一侧对 HTTP 监听状态的回报。
 >
-> **提议 P-1 尚未获批，本任务先按它实现**：`PUT /api/control`、`PUT /api/http` 的修改只在内存里生效——不写配置文件，重启即消失；请求里显式的 `null` 清除覆盖，回到配置文件的值。状态里的 `overridden` 让面板看得出「这个值不是来自文件」。用户若否决 P-1，改动集中在 `settings.rs`（Task 24）与本任务的 `control` / `set_http`。
+> **`PUT /api/control`、`PUT /api/http` 的修改写回配置文件，再走一次配置重载**（总览 §4，Task 24）。写成了，把写进去的字节交给 `reload_config`——与 SIGHUP 同一个函数，所以立即生效、记一条 info「配置已重载」，重载去重也记下它（文件监听稍后的触发不算第二次）。写不进去，修改只在内存里生效，记一条 error，状态里 `overridden` 为真；请求里显式的 `null` 是放弃这份修改，回到文件里的值。
 >
 > 命令产生的事件与走拍的事件走同一条路：留在 `DaemonCore` 里，由下一次 `tick` 带给调用方（最多晚 1 秒打到 stderr）。这样 `run.rs` 只有事件的一个出口。
 >
-> `DaemonShared` 是 API 与控制回路之间的桥：API 跑在 tokio 线程上，`tick` 在主线程上，两边拿同一把锁。`Backend` 的实现写在这里，路由（Task 29）只认那个 trait。HTTP 的应有状态由它经一条 watch 通道播给 serve 一侧（Task 32 订阅）：开关或配置一变就启停，不等下一拍；值没变不播。
+> `DaemonShared` 是 API 与控制回路之间的桥：API 跑在 tokio 线程上，`tick` 在主线程上，两边拿同一把锁——写回配置文件也都在这把锁下面，是串行的。`Backend` 的实现写在这里，路由（Task 29）只认那个 trait。HTTP 的应有状态由它经一条 watch 通道播给 serve 一侧（Task 32 订阅）：开关或配置一变就启停，不等下一拍；值没变不播。
 
 - [ ] **Step 1：写失败测试**——五处改动。
 
 (1) `daemon/mod.rs` 追加 `pub mod shared;`；`crates/resguard/src/lib.rs` 追加 `pub mod timefmt;`。
 
-(2) `daemon/testsupport.rs` 的 `Rig::new` 整个替换为（Task 31 的 `prime_reload` 就是为了它）：
+(2) `daemon/testsupport.rs` 两处：`Rig::new` 整个替换为下面第一个（Task 31 的 `prime_reload` 就是为了它）；`MAX_WAIT_TICKS` 之后追加第二个。
 
 ```rust
     /// 默认配置（`CONFIG`），并把这份内容记进重载去重：之后同样的内容不算一次重载。
@@ -3369,24 +3840,39 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
     }
 ```
 
-(3) `core.rs` 测试模块：`use crate::daemon::testsupport::{…}` 的名单里加一个 `CONFIG`；`use resguard_api::proto::ApiError;` 改为 `use resguard_api::proto::{ApiError, Patch};`。测试模块末尾追加十个测试。
+```rust
+/// 让 `path` 上的写回失败（总览 §4 的「写不进去」）：用一个目录占住临时文件的位置。
+/// 谁来写都写不进去，root 也一样——CI 的 Linux 任务就是 root。返回那个目录，撤掉障碍时删它。
+pub fn block_write_back(path: &Path) -> PathBuf {
+    let temporary = crate::daemon::config_write::temporary_path(path);
+    std::fs::create_dir_all(&temporary).unwrap();
+    temporary
+}
+```
 
-前四个看 `PUT /api/control`。除第一个之外都用 `low_memory()`：CPU 在目标带里，不会因为 D 自己在涨而冒出 worker 增减的事件，断言里看到的 `control` 事件只能来自命令。
+(3) `core.rs` 测试模块：`use crate::daemon::testsupport::{…}` 的名单里加 `CONFIG` 与 `block_write_back`；`use resguard_api::proto::ApiError;` 改为 `use resguard_api::proto::{ApiError, Patch};`。测试模块末尾追加十一个测试。
+
+前五个看 `PUT /api/control`。除第一个之外都用 `low_memory()`：CPU 在目标带里，不会因为 D 自己在涨而冒出 worker 增减的事件，断言里看到的 `control` 事件只能来自命令。写回成功的事件顺序是固定的：先是重载的 info，再是命令自己的 control。
 
 ```rust
     #[test]
-    fn a_new_target_takes_effect_on_the_next_tick_and_is_logged() {
+    fn a_new_target_is_written_to_the_config_file_and_takes_effect_on_the_next_tick() {
         let mut rig = Rig::new(FakeCollector::steady(idle()));
         rig.tick();
         assert_eq!(rig.core.status().control.workers, 1, "目标 30：D = 0.8");
         let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(60.0)) };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.target_cpu, view.overridden), (60.0, true));
-        // 命令产生的事件由下一拍带出；新目标也在下一拍的决策里生效：D = 0.8 + 50 / 23.3 ≈ 2.9，向上取整是 3 个 worker
+        assert_eq!((view.target_cpu, view.overridden), (60.0, false), "写回了文件：内存与文件一致");
+        // 配置文件里是新值；原有的 HTTP 开关那一行还在
+        let text = std::fs::read_to_string(&rig.config_path).unwrap();
+        assert_eq!(config::parse(&text).unwrap().control.target_cpu, 60.0, "{text}");
+        assert!(text.contains("http_enabled = false"), "{text}");
+        // 命令产生的事件由下一拍带出：写回之后走了一次配置重载（info），命令本身一条 control；
+        // 新目标也在这一拍的决策里生效：D = 0.8 + 50 / 23.3 ≈ 2.9，向上取整是 3 个 worker
         let events = rig.tick();
-        assert_eq!(kinds(&events), ["control", "control"], "{events:?}");
-        assert!(events[0].message.contains("target_cpu = 60.0"), "{events:?}");
-        assert!(events[1].message.contains("CPU worker 数 1 → 3"), "{events:?}");
+        assert_eq!(kinds(&events), ["info", "control", "control"], "{events:?}");
+        assert!(events[1].message.contains("target_cpu = 60.0"), "{events:?}");
+        assert!(events[2].message.contains("CPU worker 数 1 → 3"), "{events:?}");
     }
 
     #[test]
@@ -3396,7 +3882,7 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
         let patch = ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
         assert_eq!((view.enabled, view.d), (false, 0.8), "命令本身不改 D：下一拍的决策才改");
-        assert_eq!(kinds(&rig.tick()), ["control", "control"]);
+        assert_eq!(kinds(&rig.tick()), ["info", "control", "control"]);
         let status = rig.core.status();
         assert_eq!((status.control.workers, status.control.d), (0, 0.0), "关掉 CPU 维持：worker 全部结束");
         assert!(status.memory.holder_alive, "内存维持不受影响");
@@ -3411,17 +3897,48 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
         assert_eq!(rig.core.control(&patch, rig.now_ms), Err(ApiError::bad_request("control.target_cpu", "必须在 1–99 之间，实际 150")));
         assert!(rig.tick().is_empty(), "被拒的命令不记事件");
         assert_eq!(rig.core.status().control.target_cpu, 30.0);
+        assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "被拒的请求不碰文件");
     }
 
     #[test]
-    fn a_null_field_clears_the_override_and_falls_back_to_the_file() {
+    fn a_change_that_cannot_be_written_takes_effect_in_memory_and_null_drops_it() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
+        let _obstacle = block_write_back(&rig.config_path);
         let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
-        rig.core.control(&patch, rig.now_ms).unwrap();
+        let view = rig.core.control(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.target_cpu, view.overridden), (45.0, true), "写不进去：修改只在内存里生效，状态里看得出来");
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["error", "control"], "{events:?}");
+        assert!(events[0].message.contains("运行时修改写回配置文件失败"), "{events:?}");
+        assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "写不进去，文件没动");
+        // null：放弃这份修改，回到文件里的值。没有要写的了，不碰文件，也就没有重载
         let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(None) };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.target_cpu, view.overridden), (30.0, false), "P-1：覆盖只在内存里，清掉就回到配置文件的值");
+        assert_eq!((view.target_cpu, view.overridden), (30.0, false));
+        assert_eq!(kinds(&rig.tick()), ["control"]);
+    }
+
+    #[test]
+    fn a_later_change_that_can_be_written_takes_the_failed_one_along() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let obstacle = block_write_back(&rig.config_path);
+        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        rig.core.control(&patch, rig.now_ms).unwrap();
+        rig.tick();
+        assert!(rig.core.status().control.overridden, "上一次没写回去");
+        // 障碍撤掉，改另一个开关：上一次没写成的目标一起落盘，重载之后内存与文件一致
+        std::fs::remove_dir(obstacle).unwrap();
+        let patch = HttpPatch { enabled: Patch::Set(Some(true)) };
+        let view = rig.core.set_http(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.enabled, view.overridden), (true, false));
+        let status = rig.core.status();
+        assert_eq!((status.control.target_cpu, status.control.overridden), (45.0, false));
+        let text = std::fs::read_to_string(&rig.config_path).unwrap();
+        let parsed = config::parse(&text).unwrap();
+        assert_eq!((parsed.control.target_cpu, parsed.api.http_enabled), (45.0, true), "{text}");
+        assert_eq!(kinds(&rig.tick()), ["info", "control"]);
     }
 ```
 
@@ -3435,9 +3952,9 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
         assert!(!rig.core.http_wanted(), "配置里 HTTP 是关的");
         let patch = HttpPatch { enabled: Patch::Set(Some(true)) };
         let view = rig.core.set_http(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.enabled, view.listening, view.overridden), (true, false, true), "想开，但 serve 一侧还没监听上");
+        assert_eq!((view.enabled, view.listening, view.overridden), (true, false, false), "写回了文件；serve 一侧还没监听上");
         assert!(rig.core.http_wanted());
-        assert_eq!(kinds(&rig.tick()), ["control"]);
+        assert_eq!(kinds(&rig.tick()), ["info", "control"], "写回之后的重载是一条 info");
         // 端口被占用，起不来：serve 一侧回报一次失败，面板上仍是「没在监听」
         rig.core.report_http_failure("Address already in use", rig.now_ms);
         assert!(!rig.core.status().http.listening);
@@ -3449,7 +3966,7 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
         // 关掉：serve 一侧停了之后回报，又是一条 info
         let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
         assert!(!rig.core.set_http(&patch, rig.now_ms).unwrap().enabled);
-        assert_eq!(kinds(&rig.tick()), ["control"]);
+        assert_eq!(kinds(&rig.tick()), ["info", "control"]);
         rig.core.report_listening(false, rig.now_ms);
         assert_eq!(kinds(&rig.tick()), ["info"]);
     }
@@ -3483,19 +4000,22 @@ git commit -m "feat: DaemonCore——每秒一拍的控制回路与事件"
     }
 ```
 
-最后三个看配置重载。`Rig::new` 已经把 `CONFIG` 记进去重，所以「同样的内容」不算重载；重载后的文本都带着 `http_enabled = false`，免得 HTTP 的应有状态在测试中途变掉：
+最后三个看配置重载。`Rig::new` 已经把 `CONFIG` 记进去重，所以「同样的内容」不算重载；重载后的文本都带着 `http_enabled = false`，免得 HTTP 的应有状态在测试中途变掉。第一个测试重载进去的文本与磁盘上的文件不同——它模拟的是「文件被别人改了之后 SIGHUP」，只看内存这一侧：
 
 ```rust
     #[test]
-    fn a_reload_takes_effect_at_once_and_keeps_the_runtime_overrides() {
+    fn a_reload_takes_effect_at_once_and_the_file_wins() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
         let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
         rig.core.control(&patch, rig.now_ms).unwrap();
+        rig.tick();
+        // 运行时修改已经写回文件，内存与文件一致。之后文件被改了：重载之后以文件为准
         let text = "[control]\ntarget_cpu = 50.0\n[store]\nretention_days = 3\n[api]\nhttp_enabled = false\n";
         rig.core.reload_config(text.as_bytes(), rig.now_ms);
-        assert_eq!(kinds(&rig.tick()), ["control", "info"]);
-        assert_eq!(rig.core.status().control.target_cpu, 45.0, "运行时覆盖不被配置重载冲掉");
+        assert_eq!(kinds(&rig.tick()), ["info"]);
+        assert_eq!(rig.core.status().control.target_cpu, 50.0);
+        assert!(!rig.core.status().control.overridden);
         // 保留期立即生效：不带参数的清理用的是新值
         let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
         assert_eq!(report.older_than_days, 3);
@@ -3585,7 +4105,7 @@ mod tests {
             std::thread::spawn(move || shared.control(&patch).unwrap().target_cpu)
         };
         assert_eq!(api.join().unwrap(), 60.0);
-        assert_eq!(kinds(&shared.tick(2_000)), ["control", "control"]);
+        assert_eq!(kinds(&shared.tick(2_000)), ["info", "control", "control"], "写回之后的重载是一条 info");
         assert_eq!(Backend::status(&shared).control.workers, 3, "新目标在下一拍生效");
         // 事件真的写进了库：API 读得到
         let events = shared.events(Some(100)).unwrap();
@@ -3636,13 +4156,14 @@ Run: `cargo test -p resguard daemon timefmt`
 
 `core.rs` 四处改动。
 
-(a) 导入：`use resguard_api::proto::{…}` 的名单换成下面第一行，并加第二行：
+(a) 导入：`use resguard_api::proto::{…}` 的名单换成下面第一行，后面加两行：
 
 ```rust
 use resguard_api::proto::{
     ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, StatusResponse,
 };
 use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
+use super::settings::WriteBack;
 ```
 
 (b) `DaemonCore` 加一个字段（放在 `log` 之后），`new()` 的结构体字面量末尾同步加一行：
@@ -3659,25 +4180,39 @@ use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigErro
 (c) `impl DaemonCore` 里，`block_size()` 之后追加：
 
 ```rust
-    /// `PUT /api/control`（提议 P-1）：只改内存里的运行时覆盖，不写配置文件。
-    /// 校验与配置文件是同一套规则（L9）：越界的值被拒，什么都不改，也不记事件。新目标在下一拍的决策里生效。
+    /// `PUT /api/control`（总览 §4）：修改写回配置文件，再走一次配置重载；写不进去就只在内存里生效。
+    /// 校验与配置文件是同一套规则（L9）：越界的值被拒，文件不动，也不记事件。新目标在下一拍的决策里生效。
     pub fn control(&mut self, patch: &ControlPatch, now_ms: i64) -> Result<ControlView, ApiError> {
-        self.settings.apply_control(patch).map_err(config_error)?;
+        let written = self.settings.set_control(patch).map_err(config_error)?;
+        self.after_write_back(written, now_ms);
         let view = self.status().control;
         self.emit(now_ms, "control", format!("CPU 控制更新：enabled = {}，target_cpu = {:.1}", view.enabled, view.target_cpu));
         Ok(view)
     }
 
-    /// HTTP 的应有状态：配置文件的值加上运行时覆盖。`run.rs` 据此启停 HTTP 服务。
+    /// HTTP 的应有状态：内存里生效的值（写回成功的，就是配置文件里的值）。`run.rs` 据此启停 HTTP 服务。
     pub fn http_wanted(&self) -> bool {
         self.settings.http_enabled()
     }
 
-    /// `PUT /api/http`（提议 P-1）。
+    /// `PUT /api/http`（总览 §4）：同 `control`。
     pub fn set_http(&mut self, patch: &HttpPatch, now_ms: i64) -> Result<HttpView, ApiError> {
-        let enabled = self.settings.apply_http(patch).map_err(config_error)?;
-        self.emit(now_ms, "control", if enabled { "HTTP 开关：开" } else { "HTTP 开关：关" });
+        let written = self.settings.set_http(patch);
+        self.after_write_back(written, now_ms);
+        self.emit(now_ms, "control", if self.http_wanted() { "HTTP 开关：开" } else { "HTTP 开关：关" });
         Ok(self.status().http)
+    }
+
+    /// 运行时修改写回之后（总览 §4）。写成了：把写进去的字节当一次配置重载——与 SIGHUP 同一条路，
+    /// 去重也记下它，文件监听稍后的触发不算第二次（L3）。没写进去：修改只在内存里生效，记一条 error。
+    fn after_write_back(&mut self, written: WriteBack, now_ms: i64) {
+        match written {
+            WriteBack::Saved(bytes) => self.reload_config(&bytes, now_ms),
+            WriteBack::Unchanged => {}
+            WriteBack::Failed(error) => {
+                self.emit(now_ms, "error", format!("运行时修改写回配置文件失败，只在内存里生效，重启后回到文件里的值：{error}"));
+            }
+        }
     }
 
     /// serve 一侧的回报：HTTP 开始监听了，或者已经停了。状态没变就不记事件。
@@ -3767,8 +4302,8 @@ fn config_error(error: ConfigError) -> ApiError {
 ```rust
 //! API 与控制回路共享同一个 `DaemonCore`：API 跑在 tokio 线程上，控制回路的 `tick` 在主线程上，中间只有一把锁。
 //!
-//! `DaemonCore` 的每个方法都很短（最慢的是 `shutdown`，要等子进程退出），锁不会被长时间占住，
-//! 所以在单线程运行时上直接拿锁，不另开阻塞线程池。
+//! `DaemonCore` 的每个方法都很短（最慢的是 `shutdown`，要等子进程退出；其次是写回配置文件的 `control` 与
+//! `set_http`，读一次、写一次文件），锁不会被长时间占住，所以在单线程运行时上直接拿锁，不另开阻塞线程池。
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -3857,7 +4392,10 @@ impl Backend for DaemonShared {
     }
 
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ApiError> {
-        self.lock().control(patch, now_ms())
+        let result = self.lock().control(patch, now_ms());
+        // 写回之后走了一次配置重载：之前没写回去的 HTTP 开关可能跟着落盘，应有状态要重新播一遍
+        self.sync_http();
+        result
     }
 
     fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ApiError> {
@@ -3922,12 +4460,14 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 Run: `cargo test -p resguard daemon timefmt`
 
-预期：`daemon::core` 为 `21 passed`（Task 30 的 11 个加本任务的 10 个），`daemon::shared` 为 `2 passed`，`timefmt` 为 `2 passed`。
+预期：`daemon::core` 为 `22 passed`（Task 30 的 11 个加本任务的 11 个），`daemon::shared` 为 `2 passed`，`timefmt` 为 `2 passed`。
 
 哪个失败先看：
 
 - 重载的三个测试里多出一条 `info`「配置已重载」：`Rig::new` 没有调 `prime_reload`，见 Step 1 (2)。
-- `the_http_switch_*` 的事件对不上：`report_listening` 在状态没变时必须直接返回，不记事件。
+- `a_new_target_*`、`disabling_control_*`、`the_api_and_the_loop_*` 少了打头的 `info`，或者 `overridden` 是 `true`：`control` 没有经 `after_write_back` 走 `reload_config`，或者 `Rig` 的 `config_path` 不是 `parts()` 写出配置文件的那个路径（Task 30）。
+- `a_change_that_cannot_be_written_*` 报的 error 不是「运行时修改写回配置文件失败」：`block_write_back` 占的目录必须正好是 `config_write::temporary_path` 算出来的那个位置。
+- `the_http_switch_*` 的事件对不上：`report_listening` 在状态没变时必须直接返回，不记事件；`set_http` 写回成功后先有一条 `info`「配置已重载」。
 - `the_serve_side_hears_*` 报「值没变不重复通知」：`sync_http` 少了与当前值的比较，或者 `set_http` 先 `sync_http` 后又拿了一次锁。
 - `local_time_*` 在 CI 上失败而本机通过：CI 容器没有时区数据时 `localtime_r` 按 utc 处理，秒数与分钟数的断言仍然成立；若仍失败，打印出的字符串发出来，不要改断言凑数。
 
@@ -4110,7 +4650,7 @@ mod tests {
         let events = harness.tick_until(|events| events.iter().any(|event| event.kind == "error"));
         assert_eq!(events.len(), 1, "{events:?}");
         assert!(events[0].message.contains("HTTP 起不来"), "{events:?}");
-        // 面板上看得出问题：开关是开着的（这里直接驱动开关，所以把覆盖也设上），但没在监听
+        // 面板上看得出问题：开关是开着的（这里直接驱动开关，修改照常写回配置文件），但没在监听
         harness.shared.lock().set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }, harness.now_ms).unwrap();
         let _ = harness.tick_until(|events| !events.is_empty());
         let status = harness.shared.lock().status();
@@ -4340,6 +4880,8 @@ git commit -m "feat: Unix socket 与可开关的 HTTP 监听"
 >
 > **配置文件在哪（总览 D-16）**：`--config PATH` 指定的文件最优先；不给就依次找 `$XDG_CONFIG_HOME/resguard/config.toml`、`~/.config/resguard/config.toml`、`/etc/resguard/config.toml`；都没有就用默认值。排在前面的文件存在但读不了或不合法时直接报错退出——悄悄换成别的配置比启动失败更糟。
 >
+> **运行时修改写回哪个文件（总览 §4）**：启动时读到哪个文件就写哪个——`--config` 指定的，或按查找顺序找到的，都一样，所以重启之后读得到。启动时哪里都没有配置文件的，第一次写回时新建一个：系统实例（以 root 运行）在 `/etc/resguard/config.toml`，用户实例在自己配置目录里的那个（`$XDG_CONFIG_HOME/resguard/config.toml`，没设就是 `~/.config/resguard/config.toml`）。两个环境变量都没有时没有地方可写，运行时修改只在内存里生效（Task 24 的 `WriteError::Nowhere`）。
+>
 > 集成测试拉起的是真的二进制：真的采集器、真的 worker 子进程。运行时目录、配置、库文件都放进临时目录，HTTP 关着——不碰机器上真实的 `~/.config`、`~/.local/share`，也不占 7788。
 
 - [ ] **Step 1：写失败测试**——五处。
@@ -4359,7 +4901,7 @@ fn help_lists_the_daemon_and_hides_internal_switches() {
 
 (2) `daemon/mod.rs` 追加 `pub mod config_file;`、`pub mod launch;`；`crates/resguard/src/lib.rs` 追加 `pub mod cli;`。
 
-(3) `daemon/config_file.rs` 只写下面的测试模块。三个环境变量都指进临时目录，不碰机器上真实的配置：
+(3) `daemon/config_file.rs` 只写下面的测试模块。三个环境变量都指进临时目录，不碰机器上真实的配置。共五个测试：前四个找文件，最后一个定写回的目标（总览 §4）：
 
 ```rust
 #[cfg(test)]
@@ -4376,6 +4918,11 @@ mod tests {
             home: Some(root.join("home").into_os_string()),
             system_config: root.join("etc/resguard/config.toml"),
         }
+    }
+
+    /// 用户目录里的那份：`~/.config/resguard/config.toml`。
+    fn home_config(env: &Env) -> PathBuf {
+        PathBuf::from(env.home.as_deref().unwrap()).join(".config").join(USER_CONFIG)
     }
 
     fn write(path: &Path, text: &str) {
@@ -4411,7 +4958,7 @@ mod tests {
     fn xdg_config_home_beats_home_and_home_beats_the_system_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut env = env_in(dir.path());
-        let home = PathBuf::from(env.home.as_deref().unwrap()).join(USER_CONFIG);
+        let home = home_config(&env);
         let xdg = dir.path().join("xdg");
         write(&env.system_config, "[control]\ntarget_cpu = 10\n");
         // 只有系统级文件：用它
@@ -4437,11 +4984,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env_in(dir.path());
         write(&env.system_config, VALID);
-        let home = PathBuf::from(env.home.as_deref().unwrap()).join(USER_CONFIG);
+        let home = home_config(&env);
         write(&home, "[control]\ntarget_cpu = 150\n");
         // 用户目录里的文件不合法：报它的错，不去用系统级那份
         let error = resolve(None, &env).unwrap_err();
         assert_eq!((error.path, error.error.field), (home, "control.target_cpu".to_owned()));
+    }
+
+    #[test]
+    fn a_system_instance_writes_to_the_system_file_and_a_user_instance_to_their_own_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_in(dir.path());
+        // 用户实例：写 ~/.config/resguard/config.toml，不去动系统级的那份
+        assert_eq!(write_target(&env, false), Some(home_config(&env)));
+        // 系统实例（以 root 运行）：写系统级的那份
+        assert_eq!(write_target(&env, true), Some(PathBuf::from(SYSTEM_CONFIG)));
+        let env = Env { xdg_config_home: Some(dir.path().join("xdg").into_os_string()), ..env };
+        assert_eq!(write_target(&env, false), Some(dir.path().join("xdg").join(USER_CONFIG)));
+        // 既没有 $XDG_CONFIG_HOME 也没有 HOME：没有地方可写
+        let env = Env { xdg_config_home: None, home: None, ..env };
+        assert_eq!(write_target(&env, false), None);
     }
 }
 ```
@@ -4543,6 +5105,15 @@ impl Daemon {
         self.send(libc::SIGHUP);
     }
 
+    /// 让它退出（SIGTERM），再用同一份配置与运行时目录拉起一个新的，返回旧进程的退出码。
+    /// 新进程的 stderr 接在同一个文件后面。
+    pub fn restart(&mut self) -> Option<i32> {
+        let (code, _) = self.signal(libc::SIGTERM);
+        let stderr = std::fs::OpenOptions::new().append(true).open(&self.stderr).unwrap();
+        self.child = spawn(&self.config_path, &self.root, Stdio::from(stderr));
+        code
+    }
+
     /// 它的 stderr（写进了一个文件）。
     pub fn stderr_text(&self) -> String {
         std::fs::read_to_string(&self.stderr).unwrap_or_default()
@@ -4627,10 +5198,10 @@ fn the_daemon_serves_the_api_and_stops_within_two_seconds() {
     assert!(!status.store_degraded, "{status:?}");
     assert!(!status.http.enabled, "测试配置里 HTTP 是关的");
 
-    // 写命令经同一个 socket 生效，新目标随即出现在状态里
+    // 写命令经同一个 socket 生效：写回配置文件、走一次重载，新目标随即出现在状态里
     let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(50.0)) };
     let view = daemon.client().unwrap().control(&patch).unwrap();
-    assert_eq!((view.target_cpu, view.overridden), (50.0, true));
+    assert_eq!((view.target_cpu, view.overridden), (50.0, false), "写回了文件：内存与文件一致");
     assert_eq!(daemon.wait_for(|status| status.control.target_cpu == 50.0, "应用新目标").control.target_cpu, 50.0);
 
     // 历史与事件写进了库，又读得回来（第一个采样入库时立即提交一次）
@@ -4647,6 +5218,23 @@ fn the_daemon_serves_the_api_and_stops_within_two_seconds() {
     assert!(daemon.root.join("history.db").exists(), "库文件留在临时目录里");
     // SAFETY: 信号 0 只做存在性检查，不发任何信号。
     assert_ne!(unsafe { libc::kill(worker_pid as libc::pid_t, 0) }, 0, "worker 已随守护进程结束");
+}
+
+#[test]
+fn a_runtime_change_is_written_to_the_config_file_and_outlives_a_restart() {
+    let mut daemon = Daemon::start(QUIET);
+    let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+    let view = daemon.client().unwrap().control(&patch).unwrap();
+    assert_eq!((view.target_cpu, view.overridden), (45.0, false), "写回了文件：内存与文件一致");
+    // 配置文件里是新值，原有的部分原样保留
+    let text = std::fs::read_to_string(&daemon.config_path).unwrap();
+    assert!(text.contains("target_cpu = 45.0"), "配置文件里是新值：{text}");
+    assert!(text.contains("http_enabled = false") && text.contains("[memory]"), "其余部分原样保留：{text}");
+    // 重启之后还在：运行时修改不是只在内存里的
+    assert_eq!(daemon.restart(), Some(0), "stderr：\n{}", daemon.stderr_text());
+    let status = daemon.wait_for(|status| status.snapshot.is_some(), "重启后拿出第一个成功采样");
+    assert_eq!(status.control.target_cpu, 45.0, "{status:?}");
+    assert!(!status.control.overridden, "{status:?}");
 }
 
 #[test]
@@ -4709,7 +5297,7 @@ fn failed_start(config_path: &Path, runtime_dir: &Path) -> String {
 
 Run: `cargo test -p resguard`
 
-预期：构建失败，`daemon/config_file.rs` 的测试里 `cannot find function resolve`、`cannot find type Env`（`Source`、`Unusable` 同样找不到）。构建通过之后，`tests/daemon.rs` 的 4 个与 `tests/cli.rs` 新加的那个仍然全部 `FAILED`：`daemon` 还不是子命令，二进制以退出码 2 拒绝。
+预期：构建失败，`daemon/config_file.rs` 的测试里 `cannot find function resolve`、`cannot find type Env`（`Source`、`Unusable`、`write_target` 同样找不到）。构建通过之后，`tests/daemon.rs` 的 5 个与 `tests/cli.rs` 新加的那个仍然全部 `FAILED`：`daemon` 还不是子命令，二进制以退出码 2 拒绝。
 
 - [ ] **Step 3：最小实现**——六个文件。
 
@@ -4837,7 +5425,7 @@ pub enum Source {
 pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
     let candidates: Vec<PathBuf> = match explicit {
         Some(path) => vec![path.to_path_buf()],
-        None => user_configs(env).chain(std::iter::once(env.system_config.clone())).collect(),
+        None => user_config(env).into_iter().chain(std::iter::once(env.system_config.clone())).collect(),
     };
     for path in candidates {
         match std::fs::read(&path) {
@@ -4863,9 +5451,27 @@ pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
     }
 }
 
-/// 用户配置的两个位置：`$XDG_CONFIG_HOME` 设了就用它，然后是 `~/.config`。
-fn user_configs(env: &Env) -> impl Iterator<Item = PathBuf> + '_ {
-    env.xdg_config_home.iter().chain(env.home.iter()).map(|dir| PathBuf::from(dir).join(USER_CONFIG))
+/// 用户配置的位置：`$XDG_CONFIG_HOME/resguard/config.toml`；没设就是 `~/.config/resguard/config.toml`。
+/// 两个环境变量都没有时没有用户级的位置，只剩系统级的那一个。
+fn user_config(env: &Env) -> Option<PathBuf> {
+    let dir = match &env.xdg_config_home {
+        Some(dir) => PathBuf::from(dir),
+        None => env.home.as_ref().map(|home| PathBuf::from(home).join(".config"))?,
+    };
+    Some(dir.join(USER_CONFIG))
+}
+
+/// 运行时修改写回到哪个文件（总览 §4）。启动时读到了配置文件的，写回的就是那个文件，不用到这里来；
+/// 这里定的是启动时哪里都没有配置文件时、第一次写回新建在哪：
+///
+/// - 系统实例（以 root 运行，总览 D-19）：系统级位置。
+/// - 用户实例：自己配置目录里的位置，不去动 `/etc`。既没有 `$XDG_CONFIG_HOME` 也没有 `HOME` 时没有地方可写，
+///   返回 `None`：运行时修改只在内存里生效（Task 24 的 `WriteError::Nowhere`）。
+pub fn write_target(env: &Env, system: bool) -> Option<PathBuf> {
+    if system {
+        return Some(PathBuf::from(SYSTEM_CONFIG));
+    }
+    user_config(env)
 }
 ```
 
@@ -4957,11 +5563,12 @@ impl fmt::Display for StartError {
 }
 
 fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, StartError> {
-    let (config, initial) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
-        Source::File { bytes, config, .. } => (config, Some(bytes)),
+    let (config, write_to, initial) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
+        // 写回的就是启动时读的这个文件：符号链接也算它（Task 24 写的时候跟到真正的文件）
+        Source::File { path, bytes, config } => (config, Some(path), Some(bytes)),
         Source::Defaults => {
             eprintln!("resguard: 没有找到配置文件，全部使用默认值（文件放在哪里见 README「配置」一节）");
-            (config::Config::default(), None)
+            (config::Config::default(), config_file::write_target(env, is_root()), None)
         }
     };
     // 先拿锁，再做别的（定案 M3）：同一目录已有实例时不留下任何痕迹
@@ -4974,6 +5581,7 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
         collector: collector::platform(),
         program,
         config,
+        config_path: write_to,
         store_path,
         now_ms: now_ms(),
     });
@@ -4984,6 +5592,12 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
     let shared = DaemonShared::new(core).into_shared();
     warn_foreign_instances(&socket);
     Ok(Ready { shared, socket, listen, events, _lock: instance })
+}
+
+/// 以 root 运行的是系统实例（总览 D-19）：没有配置文件时，运行时修改写到系统级位置。
+fn is_root() -> bool {
+    // SAFETY: geteuid 只读进程自己的有效用户号，不碰内存，哪儿都能调。
+    unsafe { libc::geteuid() } == 0
 }
 
 /// 别的运行时目录里还有实例在运行（定案 M3）：只告警，不拒绝启动。
@@ -5068,12 +5682,14 @@ fn stopped(served: io::Result<()>) -> String {
 
 Run: `cargo test -p resguard`
 
-预期：`daemon::config_file` 为 `4 passed`，`tests/cli.rs` 为 `2 passed`，`tests/worker.rs` 为 `4 passed`，`tests/daemon.rs` 为 `4 passed`。
+预期：`daemon::config_file` 为 `5 passed`，`tests/cli.rs` 为 `2 passed`，`tests/worker.rs` 为 `4 passed`，`tests/daemon.rs` 为 `5 passed`。
 
 哪个失败先看：
 
 - `the_daemon_serves_*` 等 10 秒后报「拿出第一个成功采样」，stderr 里有「运行时目录里已有 ResGuard 实例」：上一个测试的守护进程没退干净。每个测试各用一个临时目录，正常不会出现。
 - 同一个测试报「拉起 worker」超时：先看 stderr 里有没有「拉起负载子进程失败」。没有的话，多半是这台机器本来就 CPU 满载（目标 90% 已被外部负载占住），不是代码问题。
+- 两个发 `PUT` 的测试里 `overridden` 是 `true`，stderr 里有「运行时修改写回配置文件失败」：`Parts` 的 `config_path` 没有给成启动时读到的那个文件，写回没有目标。查 `start()`。
+- `a_runtime_change_*` 报「配置文件里是新值」：把打印出来的文件内容与 Task 24 的写回规则对照（新键接在它所属的表的末尾）。
 - 「从 SIGTERM 到退出用了 …」超过 2 秒：`shutdown` 在等某个子进程。先用 `ps` 看是哪个没退。**不要放宽 2 秒。**
 - `a_second_instance_*`：`failed_start` 断言的退出码不是 1 时，把打印出来的 stderr 与 Task 26 的 `LockError` 对照。
 
@@ -5095,7 +5711,9 @@ git commit -m "feat: resguard daemon——启动、单实例与退出"
 >
 > 监听的是配置文件**所在的目录**（编辑器保存常是「写临时文件再改名」）。目录里任何动静都会重读一次配置文件——内容没变就被去重拦下，所以多触发没有代价。
 >
-> 启动时没有配置文件（用的默认值）的不监听：之后写了配置文件，重启才生效。
+> 运行时修改写回配置文件（Task 24、Task 31）也是「写临时文件再改名」，同样会惊动监听。写回之后 `DaemonCore` 已经把写进去的字节当一次重载处理过，去重记下了它，所以监听这次触发不算第二次。
+>
+> 启动时没有配置文件（用的默认值）的不监听：之后写了配置文件——包括运行时修改写回时新建的那个——重启才生效；重启时按查找顺序找得到它（Task 33）。
 
 - [ ] **Step 1：写失败测试**
 
@@ -5128,11 +5746,14 @@ git commit -m "feat: resguard daemon——启动、单实例与退出"
 
 ```rust
 //! 配置热重载（架构说明 §5、规格 §6、L3），对着真的守护进程：
-//! SIGHUP 与文件监听为同一份内容只重载一次；内容没变不算重载；非法配置保留旧值并说明原因。
+//! SIGHUP 与文件监听为同一份内容只重载一次；内容没变不算重载；非法配置保留旧值并说明原因；
+//! 运行时修改写回配置文件之后，文件监听不为它多记一次。
 
 mod support;
 
 use std::time::Duration;
+
+use resguard_api::proto::{ControlPatch, Patch};
 
 use support::Daemon;
 
@@ -5152,6 +5773,13 @@ fn a_change_seen_by_both_sighup_and_the_watcher_reloads_only_once() {
     daemon.write_config(&config_with_target(50), false);
     assert_eq!(daemon.wait_for(|status| status.control.target_cpu == 50.0, "文件监听触发重载").control.target_cpu, 50.0);
     assert_eq!(daemon.reloads(), 2, "40 那份只算一次，加上 50 这份");
+    // 运行时修改写回配置文件之后也走了一次重载（Task 31）：文件监听随后为这次写回触发，同样不该再记一条。
+    // 停 2.5 秒（去抖窗口 500 毫秒再加余量），让监听的回调先处理完。
+    let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(60.0)) };
+    assert_eq!(daemon.client().unwrap().control(&patch).unwrap().target_cpu, 60.0);
+    assert_eq!(daemon.wait_for(|status| status.control.target_cpu == 60.0, "应用运行时修改").control.target_cpu, 60.0);
+    std::thread::sleep(Duration::from_millis(2_500));
+    assert_eq!(daemon.reloads(), 3, "写回之后的那次重载只算一次");
 }
 
 #[test]
@@ -5207,19 +5835,23 @@ use tokio::sync::mpsc;
 const WATCH_QUIET: Duration = Duration::from_millis(config::WATCH_DEBOUNCE_MS as u64);
 ```
 
-(b) `Ready` 加一个字段（放在 `events` 之后），`start()` 里开头与结尾相应改动：
+(b) `Ready` 加一个字段（放在 `events` 之后），`start()` 里开头相应改动（写回的目标 `write_to` 与 `Parts` 里的一样，Task 33）：
 
 ```rust
-    /// 启动时读的那个配置文件；用的是默认值时为 `None`（没有文件可监听）。
+    /// 启动时读的那个配置文件；用的是默认值时为 `None`（没有文件可监听，SIGHUP 也无从读起）。
     config_file: Option<PathBuf>,
 ```
 
 ```rust
-    let (config, config_file, initial) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
-        Source::File { path, bytes, config } => (config, Some(path), Some(bytes)),
+    let (config, config_file, initial, write_to) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
+        Source::File { path, bytes, config } => {
+            // 启动时读的这个文件：监听它所在的目录，运行时修改也写回它
+            let write_to = Some(path.clone());
+            (config, Some(path), Some(bytes), write_to)
+        }
         Source::Defaults => {
             eprintln!("resguard: 没有找到配置文件，全部使用默认值（文件放在哪里见 README「配置」一节）");
-            (config::Config::default(), None, None)
+            (config::Config::default(), None, None, config_file::write_target(env, is_root()))
         }
     };
 ```
@@ -5341,7 +5973,8 @@ Run: `cargo test -p resguard --test daemon_reload`
 
 - 报「子进程状态 Exited」：SIGHUP 没被处理，`Signals::install` 里漏了 `hangup`。
 - `an_edited_file_*` 的条数是 3 而不是 2：内容没变的保存被当成了一次重载。查 `start()` 里有没有 `prime_reload`。
-- `a_change_seen_by_both_*` 的条数是 3：同一个内容被重载了两次。查两条路是不是都走的 `reload`（`DaemonShared::reload_config`），而不是有一条绕过了 `ReloadGate`。
+- `a_change_seen_by_both_*` 的条数是 4：同一份内容被重载了两次。查两条路是不是都走的 `reload`（`DaemonShared::reload_config`），而不是有一条绕过了 `ReloadGate`。
+- 同一个测试报「写回之后的那次重载只算一次」：写回没有把写进去的字节交给 `reload_config`，去重没记下它。查 Task 31 的 `after_write_back`。
 - macOS 上第二个测试超时：看 stderr 里有没有「监听不了配置文件所在的目录」。没有的话，把 `TMPDIR` 的值发出来——目录路径异常长或含特殊字符时 FSEvents 可能不回调。
 
 - [ ] **Step 5：提交**
@@ -5354,6 +5987,6 @@ git commit -m "feat: SIGHUP 与文件监听热重载配置"
 ## 子计划 3 完成标准
 
 - [ ] `cargo test --workspace` 全绿；`cargo clippy --workspace --all-targets -- -D warnings` 无输出。
-- [ ] `resguard daemon --config <一个临时配置>` 能启动、经 Unix socket 应答、收到 SIGTERM 后 2 秒内退出并删掉 socket 文件；同一运行时目录的第二个实例以退出码 1 结束；SIGHUP 与修改配置文件都能重载，非法配置保留旧值。
+- [ ] `resguard daemon --config <一个临时配置>` 能启动、经 Unix socket 应答、收到 SIGTERM 后 2 秒内退出并删掉 socket 文件；同一运行时目录的第二个实例以退出码 1 结束；SIGHUP 与修改配置文件都能重载，非法配置保留旧值；`PUT /api/control` 的修改写进了配置文件，重启之后还在。
 - [ ] `git log --oneline` 能看到 Task 22–34 各自的提交。
 

@@ -19,13 +19,22 @@
 - 浮点比较统一用各测试模块里的 `close(a, b)`（误差 < 1e-3），不用 `==`。
 - 类型与函数名是后续子计划的接口，执行时不要改名。
 
-## Task 1：准备 Rust 工具链（需单独授权，不含代码）
+## Task 1：准备 Rust 工具链（授权已于 2026-12-16 给出；不含代码）
 
 **Files:** 无仓库文件改动。
 
-> 路线图把「Rust / zig 安装获授权」列为阶段 6 的进入条件。本任务只能在用户明确授权后执行。
+> Rust 与 zig 工具链的安装是阶段 6 的进入条件之一，用户已于 2026-12-16 授权。写计划与修订计划的那几轮都不装东西；本任务在用户明确说「开始实现」之后才执行。
+>
+> 写计划用的这台开发机上已经有一部分：2026-12-16 核对时，`rustup` 与 `stable-aarch64-apple-darwin` 工具链（2026-12-15 装入，带 rustfmt、clippy）已经在，两个 musl target、zig、cargo-zigbuild 还没有。所以先查一遍，已经装好的那几样不用再装。
 
-- [ ] **Step 1：安装**（设计规格 §10）
+- [ ] **Step 1：查一遍，缺什么装什么**（设计规格 §10）
+
+```bash
+rustup --version && rustup target list --installed && rustup component list --installed
+zig version; cargo zigbuild --version
+```
+
+预期：最后一行命令找不到（`command not found`），其余几行有输出；已装的 target 里没有 `musl`，组件里有 `rustfmt` 与 `clippy`。哪一行命令找不到、哪一项没列出来，就是缺的那一样。全缺（新机器）时照下面装；只缺几样就只跑对应的那几行：
 
 ```bash
 brew install rustup zig cargo-zigbuild
@@ -1945,9 +1954,11 @@ git add crates/resguard-core
 git commit -m "feat: 内存状态机（底线迟滞、M1 重建门控、S1 死区、M4 以驻留为准）"
 ```
 
-## Task 10：块尺寸自适应（M5）、重填前指数退避（提议 P-2，待批准）与 holder 风暴暂停
+## Task 10：块尺寸自适应（M5）、重填前指数退避（审查事项「M1 重填前退避」，2026-12-16 用户批准）与 holder 崩溃风暴暂停
 
-> **P-2 尚未获批。** 用户批准前只做 Step 1–5（M5）。Step 6–10 标有「P-2」，在批准后追加；若用户否决 P-2，不做 Step 6–10，Task 9 的状态机保持不变。Step 11–15（holder 崩溃风暴暂停，总览 D-12）与 P-2 无关，无论 P-2 批不批都要做。
+> 三件事都做，按步骤顺序来：Step 1–5 是块尺寸（M5），Step 6–10 是重填前指数退避（总览 §4 的 P-2，已批准），Step 11–15 是 holder 崩溃风暴暂停（总览 D-12）。
+>
+> 退避的做法：内存维持触到安全底线时 holder 全部释放（定案 M1）；回到恢复线之后不立刻重填，**先等一段**——首次 5 秒，连续触底每次翻倍，上限 2 分钟；连续 60 拍正常后清零。状态里因此多一个 `backoff` 阶段。底线优先于目标（规格 §7）；等一等让外部占用有机会回落，比立刻补回更稳；上限 2 分钟保证不会因为一次触底就长时间不工作。Task 9 里有两个测试的预期跟着变，Step 6 一并改。
 
 **Files:**
 - Modify: `crates/resguard-core/src/controller/memory.rs`
@@ -1990,7 +2001,7 @@ git add crates/resguard-core
 git commit -m "feat: 块尺寸按总内存自适应"
 ```
 
-- [ ] **Step 6：写失败测试（P-2）**——把 Task 9 的 `after_the_resume_line_the_refill_runs_at_half_rate` 整个替换为下面的第一个测试，并追加其余三个
+- [ ] **Step 6：写失败测试（重填退避）**——回到恢复线不再是立刻重填，Task 9 里有两个测试的预期跟着变：把 `after_the_resume_line_the_refill_runs_at_half_rate` 与 `holder_lost_while_in_floor_state_waits_for_the_resume_line` 整个替换为下面的头两个，再追加其余四个
 
 ```rust
     #[test]
@@ -2003,6 +2014,23 @@ git commit -m "feat: 块尺寸按总内存自适应"
         assert_eq!(refilling.phase, MemPhase::Recovering);
         assert_eq!(refilling.held_cmd, 32 * MIB, "重填速率减半");
         assert!(action.rebuild_holder);
+    }
+
+    #[test]
+    fn holder_lost_while_in_floor_state_waits_for_the_resume_line() {
+        let tripped = MemState { phase: MemPhase::FloorTripped, holder_expected: true, ..MemState::new() };
+        // holder 被 OOM 杀，内存随之释放：下一个采样点已经在恢复线之上
+        let (next, action) = step(tripped, &snap(GIB), 0, false, &cfg(), 0, true);
+        assert_eq!(next.phase, MemPhase::FloorTripped);
+        assert!(!action.rebuild_holder, "清账的这一个 tick 不重建");
+        // 回到恢复线：先退避一段，等够了才按减半速率重填
+        let (waiting, action) = step(next, &snap(GIB), 0, false, &cfg(), 1_000, true);
+        assert_eq!(waiting.phase, MemPhase::Backoff);
+        assert_eq!(waiting.backoff_until, 6_000, "1 秒时进入退避，等 5 秒");
+        assert!(!action.rebuild_holder);
+        let (next, action) = step(waiting, &snap(GIB), 0, false, &cfg(), 6_000, true);
+        assert!(action.rebuild_holder);
+        assert_eq!(next.held_cmd, 32 * MIB, "重填速率减半");
     }
 
     #[test]
@@ -2054,17 +2082,17 @@ git commit -m "feat: 块尺寸按总内存自适应"
     }
 ```
 
-- [ ] **Step 7：确认失败（P-2）**
+- [ ] **Step 7：确认失败（重填退避）**
 
 Run: `cargo test -p resguard-core controller::memory`
 预期：构建失败，`cannot find` `backoff_ms` / `Backoff` / `trips`。
 
-- [ ] **Step 8：实现（P-2）**——四处改动
+- [ ] **Step 8：实现（重填退避）**——四处改动
 
 (a) 常量与退避时长：
 
 ```rust
-/// P-2：重填前指数退避。首次 5 秒，连续触底每次翻倍，上限 2 分钟。
+/// 重填前指数退避：首次 5 秒，连续触底每次翻倍，上限 2 分钟。
 pub const BACKOFF_INITIAL_MS: i64 = 5_000;
 pub const BACKOFF_MAX_MS: i64 = 120_000;
 /// Normal 状态连续满这么多 tick 后，退避指数复位。
@@ -2076,11 +2104,15 @@ pub fn backoff_ms(trips: u32) -> i64 {
 }
 ```
 
-(b) `MemPhase` 增加变体，`label` 增加对应的 `"backoff"`：
+(b) `MemPhase` 增加变体，`label` 增加对应的一行（面板按这个字符串显示阶段，子计划 4 Task 35、Task 41）：
 
 ```rust
     /// 已回到恢复线，等待退避结束再重填。
     Backoff,
+```
+
+```rust
+            MemPhase::Backoff => "backoff",
 ```
 
 (c) `MemState` 增加三个字段，`new()` 里都填 0：
@@ -2123,7 +2155,7 @@ pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cf
         return (next, MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: true });
     }
 
-    // 安全底线优先于目标；回到恢复线之后先退避（P-2），等待结束才按减半速率重填。
+    // 安全底线优先于目标；回到恢复线之后先退避一段，等待结束才按减半速率重填。
     let (phase, backoff_until) = match state.phase {
         MemPhase::Normal | MemPhase::Recovering if s.mem_available < floor => (MemPhase::FloorTripped, state.backoff_until),
         MemPhase::FloorTripped if s.mem_available >= resume => (MemPhase::Backoff, now_ms + backoff_ms(state.trips)),
@@ -2161,19 +2193,19 @@ pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cf
 }
 ```
 
-- [ ] **Step 9：确认通过（P-2）**
+- [ ] **Step 9：确认通过（重填退避）**
 
 Run: `cargo test -p resguard-core controller::memory`
 预期：`19 passed`。
 
-- [ ] **Step 10：提交（P-2）**
+- [ ] **Step 10：提交（重填退避）**
 
 ```bash
 git add crates/resguard-core
 git commit -m "feat: 重填前指数退避（5 秒起、上限 2 分钟，退避指数 60 秒复位）"
 ```
 
-- [ ] **Step 11：写失败测试（holder 崩溃风暴暂停，与 P-2 无关）**——在 `memory.rs` 的测试模块末尾追加
+- [ ] **Step 11：写失败测试（holder 崩溃风暴暂停）**——在 `memory.rs` 的测试模块末尾追加
 
 ```rust
     #[test]
@@ -2224,12 +2256,12 @@ Run: `cargo test -p resguard-core controller::memory`
 - `let resume = …;` 之后加一行 `let suspended = now_ms < state.suspended_until;`
 - `let held_cmd = if allow_change && !inside {` 改为 `let held_cmd = if allow_change && !suspended && !inside {`
 - `let rebuild_holder = !holder_alive && held_cmd > 0;` 改为 `let rebuild_holder = !holder_alive && held_cmd > 0 && !suspended;`
-- 函数里不带 `..state` 的 `MemState { … }` 字面量都补上 `..state`，让 `suspended_until` 原样带过去（没做 P-2 时有三处：M1 清账、底线分支、函数末尾；做了 P-2 时 M1 清账已带，只剩后两处）。
+- 函数里不带 `..state` 的 `MemState { … }` 字面量都补上 `..state`，让 `suspended_until` 原样带过去（M1 清账那一处已经带了；底线与退避分支、函数末尾两处要补）。
 
 - [ ] **Step 14：确认通过**
 
 Run: `cargo test -p resguard-core controller::memory`
-预期：做过 P-2 各步时 `21 passed`，没做时 `17 passed`。
+预期：`21 passed`。
 
 - [ ] **Step 15：提交**
 
@@ -2353,7 +2385,7 @@ impl CpuSim {
         Self {
             plant: Plant::new(ncpu, 0.0),
             controller: Controller::new(ncpu),
-            cpu_cfg: cpu::CpuConfig { enabled: true, target, deadband: 5.0, max_workers: ncpu.min(4) as u32 },
+            cpu_cfg: cpu::CpuConfig { enabled: true, target, deadband: 5.0, max_workers: ncpu as u32 },
             current_d: 0.0,
         }
     }
@@ -2798,10 +2830,11 @@ http_listen = "127.0.0.1:7788"
     }
 
     #[test]
-    fn max_workers_zero_means_min_of_cores_and_four() {
+    fn max_workers_zero_means_the_visible_core_count() {
         assert_eq!(max_workers_or_default(0, 2), 2);
-        assert_eq!(max_workers_or_default(0, 16), 4);
-        assert_eq!(max_workers_or_default(3, 16), 3);
+        assert_eq!(max_workers_or_default(0, 16), 16, "不再压到 4：大机器上 4 个 worker 够不着 30% 的目标");
+        assert_eq!(max_workers_or_default(0, 0), 1, "数不出核数时至少 1 个");
+        assert_eq!(max_workers_or_default(3, 16), 3, "显式配置优先");
     }
 }
 ```
@@ -2880,7 +2913,7 @@ pub struct ControlSection {
     pub enabled: bool,
     pub target_cpu: f32,
     pub deadband: f32,
-    /// 0 = min(核数, 4)。
+    /// 0 = 跟随可见核数。
     pub max_workers: u32,
     /// Phase 1 忽略（可选 cgroup 硬上限推迟到 Phase 2，定案 1b）。
     pub max_cpu_share: f32,
@@ -3020,9 +3053,9 @@ fn in_range(field: &str, value: f32, (low, high): (f32, f32)) -> Result<(), Conf
     Ok(())
 }
 
-/// `max_workers = 0` 表示 `min(核数, 4)`（README 配置示例）。
+/// `max_workers = 0` 表示跟随可见核数（规格 §4.1，2026-12-16 起；此前是 `min(核数, 4)`）。
 pub fn max_workers_or_default(configured: u32, ncpu: usize) -> u32 {
-    if configured == 0 { (ncpu as u32).min(4).max(1) } else { configured }
+    if configured == 0 { (ncpu as u32).max(1) } else { configured }
 }
 
 /// 把 `~` 展开成 `home`；其他路径原样返回。`~` 开头而没有 `home` 时返回 `None`。

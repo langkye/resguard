@@ -14,7 +14,7 @@
 
 与子计划 1 相同：每个任务按五步一组推进（写失败测试 → 确认失败 → 最小实现 → 确认通过 → 提交），任务大就再来一组；不改测试凑通过；类型与函数名是前面子计划定下的接口，不要改名；提交信息 `<type>: <描述>`，不加署名行。本子计划另有四点：
 
-- **本子计划的 Rust 代码没有编译过，工作流没有在 GitHub 上跑过。** 写计划这一轮的授权只有文档，CI 也还没启用：Rust 测试、构建脚本、工作流都是按前四个子计划定下的接口写的，要到实现阶段才能跑出第一条真实结果。在仓库外跑过的只有三样：`build-static.sh --dry-run`、它的测试、`check-ci.sh`（工作流文件在就通过，移走就失败）；工作流文件另验过能被 YAML 解析器读出来，四个 job 都在（见[实现计划总览](2026-12-15-resguard-implementation.md) §1）。看到与本计划写的预期对不上，先怀疑本计划。
+- **本子计划的 Rust 代码没有编译过，工作流没有在 GitHub 上跑过。** 写计划与三轮修订的授权都只有文档（工具链已获授权，到阶段 6 才装），CI 也还没启用：Rust 测试、构建脚本、工作流都是按前四个子计划定下的接口写的，要到实现阶段才能跑出第一条真实结果。在仓库外跑过的只有三样：`build-static.sh --dry-run`、它的测试、`check-ci.sh`（工作流文件在就通过，移走就失败）；工作流文件另验过能被 YAML 解析器读出来，四个 job 都在（见[实现计划总览](2026-12-15-resguard-implementation.md) §1）。看到与本计划写的预期对不上，先怀疑本计划。
 - **Task 44、Task 45 落实的是已批准基线没有定死的细节**（总览 D-19、D-20）。实现前先看总览里这两条有没有被用户改过；改过就以用户为准，再动本计划。
 - **e2e 与构建需要真 Linux 与工具链。** e2e 要跑满 10 分钟，标了 `#[ignore]`，CI 单独跑；本地 `cargo test --workspace` 不会跑到它。
 - **Task 49 要改已批准基线的两处原文**（`--daemon` 兜底）。这是 L5 定案的直接后果，属于有据可查的修订；提交说明里写明依据是审查 L5 与总览 D-15。
@@ -29,7 +29,7 @@
 
 > 规格 §6 定了三样：`Type=simple`、`Restart=always`、`RestartSec=2`。审查 L6 指出 `User`、`RuntimeDirectory` 与加固选项都没写，留给计划。本任务的定案是总览 D-19：**以 root 运行的系统单元**。理由只有一条——规格 §5.1 把系统实例的 socket 定在 `/run/resguard.sock`，那个目录只有 root 能建文件。换成专用账户，socket 就建不出来；改用 `RuntimeDirectory=` 把 socket 挪到 `/run/resguard/` 下面，命令行客户端（子计划 3 Task 26 的 `client_candidates`）又找不到它。
 >
-> 由此带出三件事。系统服务没有 `HOME`，而库文件的默认路径以 `~` 开头（子计划 1 Task 12），所以给 `HOME=/var/lib/resguard`，配 `StateDirectory=resguard`。`ProtectSystem=strict` 把整个文件系统挂成只读，所以 `ReadWritePaths=/run` 放开 socket 所在的目录。加固选项里**不能**写 `ProtectHome`、`PrivateUsers`、`ProtectProc`、`ProcSubset`：采集器要读全机进程的 `/proc`（子计划 1 Task 6），双实例探测要看 `/run/user/*`（子计划 3 Task 26）。也**不能**写 `CapabilityBoundingSet=`：worker 靠 `setpriority` 把自己降到 nice 10，设不了就拒绝启动（D-22），而 root 默认带着 `CAP_SYS_NICE`，清空能力集恰恰会把它拿掉。
+> 由此带出四件事。系统服务没有 `HOME`，而库文件的默认路径以 `~` 开头（子计划 1 Task 12），所以给 `HOME=/var/lib/resguard`，配 `StateDirectory=resguard`。`ProtectSystem=strict` 把整个文件系统挂成只读，所以 `ReadWritePaths=/run` 放开 socket 所在的目录。同一件事还挡着运行时修改的写回（总览 §4）：系统实例要写 `/etc/resguard/config.toml`，所以配 `ConfigurationDirectory=resguard`——单元启动时把目录建出来，并且把它从 `ProtectSystem=` 的只读范围里放出来（systemd 手册 `ProtectSystem=` 一节说目录类设置 "also exclude the specific directories from the effect of ProtectSystem="）。不设 `User`，`ConfigurationDirectory=` 就不改目录的属主。加固选项里**不能**写 `ProtectHome`、`PrivateUsers`、`ProtectProc`、`ProcSubset`：采集器要读全机进程的 `/proc`（子计划 1 Task 6），双实例探测要看 `/run/user/*`（子计划 3 Task 26）。也**不能**写 `CapabilityBoundingSet=`：worker 靠 `setpriority` 把自己降到 nice 10，设不了就拒绝启动（D-22），而 root 默认带着 `CAP_SYS_NICE`，清空能力集恰恰会把它拿掉。
 >
 > 代价要说在明处：socket 权限 0600（D-17），属主是 root，于是别的用户连不上，终端面板与命令行要 `sudo`；其余人看面板走网页。这一条写进 Task 49 的 README。
 
@@ -122,6 +122,8 @@ fn the_home_and_the_writable_paths_follow_from_the_defaults() {
     assert_eq!(value_of(&text, "Service", "StateDirectory").as_deref(), Some("resguard"));
     // socket 与锁文件直接建在 /run 下
     assert_eq!(value_of(&text, "Service", "ReadWritePaths").as_deref(), Some("/run"));
+    // 运行时修改写回 /etc/resguard/config.toml：目录要在启动时建出来，并且在 strict 下可写
+    assert_eq!(value_of(&text, "Service", "ConfigurationDirectory").as_deref(), Some("resguard"));
 }
 ```
 
@@ -159,7 +161,10 @@ TimeoutStopSec=10
 # 系统服务没有 HOME，而库文件的默认路径以 ~ 开头。把家指到这里，就不必为了它另写配置
 Environment=HOME=/var/lib/resguard
 StateDirectory=resguard
-# 下面是 strict（整个文件系统只读）：放开 socket 与锁文件所在的 /run
+# 运行时修改（resguard http on、API 的 PUT）写回 /etc/resguard/config.toml。下面 ProtectSystem=strict
+# 把整个文件系统挂成只读；这一行让单元启动时把 /etc/resguard 建出来，并把它从只读范围里放出来
+ConfigurationDirectory=resguard
+# 同上：放开 socket 与锁文件所在的 /run
 ReadWritePaths=/run
 
 # 加固：只留采集、拉起子进程、绑回环端口要用的东西。
@@ -190,7 +195,7 @@ Run: `cargo test -p resguard --test packaging`
 哪个失败先看：
 
 - `the_hardening_that_costs_nothing_is_switched_on`：某一行少写或值不是 `yes`；消息里带着那一项的名字。
-- `the_home_and_the_writable_paths_follow_from_the_defaults`：`Environment` 一行多写了别的变量。要加别的环境变量就另起一行 `Environment=`，测试按整行比。
+- `the_home_and_the_writable_paths_follow_from_the_defaults`：`Environment` 一行多写了别的变量。要加别的环境变量就另起一行 `Environment=`，测试按整行比。少了 `ConfigurationDirectory` 的话，系统实例的运行时修改写不回 `/etc/resguard`。
 
 - [ ] **Step 5：提交**
 
@@ -214,6 +219,7 @@ sudo systemctl enable --now resguard
 4. **加固选项放行了哪些操作**：在 `/etc/resguard/config.toml` 里把 CPU 与内存维持都打开，跑 5 分钟。`systemctl show resguard -p NRestarts` 仍是 `0`，`journalctl -u resguard` 里没有 worker 起不来的告警，也没有子进程被信号杀掉的记录。
 5. 库文件落在 `/var/lib/resguard/.local/share/resguard/history.db`。
 6. `sudo systemctl stop resguard` 两秒内停完，`/run/resguard.sock` 与 `/run/resguard.lock` 都不在了。
+7. **运行时修改写得回配置文件**：`sudo resguard http on` 之后，`/etc/resguard/config.toml` 出现，里面有 `http_enabled = true`；`journalctl -u resguard` 里没有「运行时修改写回配置文件失败」。`sudo systemctl restart resguard` 之后开关还开着。这一项验的是 `ConfigurationDirectory=resguard` 真把目录从只读范围里放出来了。
 
 第 4 项不过：逐条注释掉可疑的加固行再试，定位到哪一条就把它从单元文件与两个测试里一起去掉，并在提交说明里写明原因。
 
@@ -226,7 +232,7 @@ sudo systemctl enable --now resguard
 
 > 规格 §8 的验收口径一个字不改：Linux 容器跑 daemon，target = 30%，10 分钟内 cpu 落在 25–35 的占比 ≥ 90%。审查 L1 指出它没固定容器核数，低核环境下可能不稳。本任务不固定核数，改成两条前提（总览 D-20）：
 >
-> - **`max_workers` 跟着可见核数走。** 默认值是 `min(核数, 4)`：4 个 worker 各跑满一个核，在 14 核以上的机器上整机也只有 4 ÷ 14 ≈ 28.6%，够不着 30%，控制环会一直报饱和。e2e 的配置把上限写成机器实际的可见核数，哪台机器上目标都够得着。这是基线本身的一处观察（总览「与基线的差异」），不在本任务里改默认值。
+> - **worker 上限等于可见核数。** 2026-12-16 起 `max_workers = 0`（默认值）就是跟随可见核数（规格 §4.1，用户定案）。此前的 `min(核数, 4)` 在 14 核以上的机器上整机最多只有 4 ÷ 14 ≈ 28.6%，够不着 30%，控制环会一直报饱和。e2e 的配置不写上限，直接用默认值：哪台机器上目标都够得着（总览「与基线的差异」第 8 行）。
 > - **开跑前机器要够闲。** 守护进程只会往上补负载，压不下别人的。机器在它启动前已经忙过 25%，这条口径量到的是环境。所以先量 5 秒：忙碌比例高于 20% 就不跑，直接报出来。
 >
 > 低核数本身不再需要固定环境：H1 定的是预算制占空比，子计划 1 Task 11 的仿真已经覆盖 1 核与 2 核。
@@ -363,7 +369,7 @@ mod linux {
         let busy = machine_busy().expect("读得到 /proc/stat");
         assert!(busy < QUIET_MAX_BUSY, "机器太吵，量到的是环境不是控制器：开跑前 CPU 已经有 {:.1}%", busy * 100.0);
 
-        let daemon = Daemon::start(&config_text(visible_cores()));
+        let daemon = Daemon::start(&config_text());
         let started = Instant::now();
         while started.elapsed() < Duration::from_millis(RUN_MS as u64) {
             std::thread::sleep(Duration::from_secs(QUIET_PROBE_SECS));
@@ -391,7 +397,7 @@ mod linux {
 
 Run: `cargo test -p resguard --test e2e`
 
-预期（只在 Linux 上；macOS 上整个 `mod linux` 不编译，仍是 `4 passed`）：构建失败，`error[E0425]: cannot find value RUN_MS in this scope`——四个常量、三个函数与 `in_band_share` 的导入都还没有。
+预期（只在 Linux 上；macOS 上整个 `mod linux` 不编译，仍是 `4 passed`）：构建失败，`error[E0425]: cannot find value RUN_MS in this scope`——四个常量、两个函数与 `in_band_share` 的导入都还没有。
 
 - [ ] **Step 8：最小实现**
 
@@ -409,14 +415,9 @@ Run: `cargo test -p resguard --test e2e`
     /// 量机器有多忙时，两次读 `/proc/stat` 隔多久。
     const QUIET_PROBE_SECS: u64 = 5;
 
-    /// 机器上有多少个核是这个进程看得见的（容器里就是分给它的那些）。
-    fn visible_cores() -> usize {
-        std::thread::available_parallelism().map(|cores| cores.get()).unwrap_or(1)
-    }
-
-    /// 只开 CPU 维持：目标 30%、死区 5%，worker 上限写成可见核数（总览 D-20）。
-    fn config_text(cores: usize) -> String {
-        format!("[control]\nenabled = true\ntarget_cpu = 30\ndeadband = 5\nmax_workers = {cores}\n[memory]\nenabled = false\n")
+    /// 只开 CPU 维持：目标 30%、死区 5%。不写 `max_workers`：默认值就是跟随可见核数（总览 D-20），目标在哪台机器上都够得着。
+    fn config_text() -> String {
+        "[control]\nenabled = true\ntarget_cpu = 30\ndeadband = 5\n[memory]\nenabled = false\n".to_owned()
     }
 
     /// 机器现在有多忙：隔几秒读两次 `/proc/stat`。读不到是 `None`。
@@ -747,7 +748,7 @@ Run: `bash scripts/check-ci.sh`
 
 - [ ] **Step 5：把覆盖率真的做到 80%**
 
-CI 卡的是数字，数字要本地先看。`cargo install cargo-llvm-cov --locked` 是装工具，在阶段 6 的授权范围内；装好后：
+CI 卡的是数字，数字要本地先看。`cargo install cargo-llvm-cov --locked` 是装工具：2026-12-16 的授权点名的是 Rust 与 zig 工具链，没有点名它，装之前先向用户确认一句（总览 §2）。装好后：
 
 ```bash
 cargo llvm-cov --workspace
@@ -887,5 +888,5 @@ git commit -m "docs: 补全快速开始，按 L5 去掉 --daemon，加第三方�
 - [ ] `bash scripts/check-ci.sh` 输出 `CI 工作流该有的步骤都在`。
 - [ ] GitHub 上四个作业与覆盖率作业都是绿的；`cargo llvm-cov --workspace` 的 `TOTAL` 行不低于 80%。
 - [ ] README 没有「本节将在 Phase 1 实现后补全」，有「第三方声明」；「`--daemon` 兜底」的说法在 README、架构说明、设计规格里都不再出现，取而代之的是注明「去掉／不设」的三句。
-- [ ] Task 44 的人工检查在一台真装了 systemd 的 Linux 机器上做完，六项都过。
+- [ ] Task 44 的人工检查在一台真装了 systemd 的 Linux 机器上做完，七项都过。
 - [ ] `git log --oneline` 能看到 Task 44–49 各自的提交。

@@ -81,6 +81,7 @@ mod tests {
         assert_eq!(zone_label("sideways"), "sideways");
         assert_eq!(phase_label("normal"), "正常");
         assert_eq!(phase_label("floor-tripped"), "安全底线已触发");
+        assert_eq!(phase_label("backoff"), "等待重填");
         assert_eq!(phase_label("recovering"), "恢复中");
         assert_eq!(phase_label("puzzled"), "puzzled");
     }
@@ -176,7 +177,7 @@ mod tests {
         assert_eq!(
             body(&text),
             [
-                "CPU       目标 30.0% ±5.0%   当前 31.2%   死区内   worker 2/4   预算 1.50   运行时修改：否",
+                "CPU       目标 30.0% ±5.0%   当前 31.2%   死区内   worker 2/4   预算 1.50   修改未写回：否",
                 "负载      ResGuard 自身 21.5%（worker 21.0%，holder 0.5%）   外部 9.7%",
                 "内存      目标 40.0% ±3.0%   当前 25.0%（2.0 GiB / 8.0 GiB，可用 6.0 GiB）   持有 1.0 GiB   阶段：正常   安全底线 12.0%",
                 "服务      存储 正常   HTTP 开 127.0.0.1:7788（监听中）   连续采样失败 0   已运行 3 分 05 秒",
@@ -209,10 +210,10 @@ mod tests {
             "预热中",
             "饱和：是",
             "崩溃风暴暂停中",
-            "运行时修改：是",
+            "修改未写回：是",
             "维持已关闭",
             "存储 降级中",
-            "（没在监听：端口被占用？），运行时修改",
+            "（没在监听：端口被占用？），修改未写回",
             "控制已暂停：采样连续失败 10 次",
         ] {
             assert!(text.contains(fragment), "缺「{fragment}」：\n{text}");
@@ -304,6 +305,7 @@ pub fn phase_label(phase: &str) -> &str {
     match phase {
         "normal" => "正常",
         "floor-tripped" => "安全底线已触发",
+        "backoff" => "等待重填",
         "recovering" => "恢复中",
         other => other,
     }
@@ -365,7 +367,7 @@ fn cpu_line(status: &StatusResponse) -> String {
     if control.suspended {
         parts.push("崩溃风暴暂停中".to_owned());
     }
-    parts.push(format!("运行时修改：{}", if control.overridden { "是" } else { "否" }));
+    parts.push(format!("修改未写回：{}", if control.overridden { "是" } else { "否" }));
     format!("CPU       {}", parts.join("   "))
 }
 
@@ -429,7 +431,7 @@ fn http_state(http: &HttpView) -> String {
         format!("HTTP 开 {}（没在监听：端口被占用？）", http.listen)
     };
     if http.overridden {
-        text.push_str("，运行时修改");
+        text.push_str("，修改未写回");
     }
     text
 }
@@ -535,13 +537,15 @@ fn http_on_opens_the_port_and_off_closes_it() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), format!("HTTP 服务已开启：http://{listen}/"));
     assert_eq!(status_over_http(&listen).unwrap()["http"]["listening"], true);
-    // 关：端口随即放开，开关是运行时改的（没有写进配置文件）
+    // 关：端口随即放开。开关两次都写回了配置文件（子计划 3 Task 31）：内存与文件一致
     let output = run(&daemon.root, &["http", "off"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "HTTP 服务已关闭");
     assert!(status_over_http(&listen).is_none(), "关了之后不该还有人监听");
     let status = daemon.status().unwrap();
-    assert_eq!((status.http.enabled, status.http.overridden), (false, true));
+    assert_eq!((status.http.enabled, status.http.overridden), (false, false), "开关写回了配置文件：内存与文件一致");
+    let text = std::fs::read_to_string(&daemon.config_path).unwrap();
+    assert!(text.contains("http_enabled = false") && text.contains(&format!("http_listen = \"{listen}\"")), "写回只换了开关，监听地址那一行原样保留：{text}");
 }
 
 #[test]
@@ -553,9 +557,9 @@ fn http_on_an_occupied_port_is_reported_as_not_listening() {
     let output = run(&daemon.root, &["http", "on"]);
     assert_eq!(output.status.code(), Some(1), "没监听上算失败：{}", stdout(&output));
     assert!(stderr(&output).contains("还没监听上"), "{}", stderr(&output));
-    // 开关本身拨过去了：面板上看得出「开着，但没在监听」
+    // 开关本身拨过去了，也写回了配置文件：面板上看得出「开着，但没在监听」
     let status = daemon.wait_for(|status| status.http.enabled, "开关已打开");
-    assert_eq!((status.http.listening, status.http.overridden), (false, true));
+    assert_eq!((status.http.listening, status.http.overridden), (false, false));
 }
 
 #[test]
@@ -3812,6 +3816,8 @@ test("chips say the state in words and always carry an icon", () => {
   assert.equal(first(patched(control(status, { suspended: true }), { paused: true, fail_streak: 4 })).text, "采样连续失败 4 次，暂不增减");
   assert.equal(second(memory(status, { suspended: true })).tone, "critical");
   assert.equal(second(memory(status, { phase: "floor-tripped" })).tone, "warning");
+  assert.equal(second(memory(status, { phase: "backoff" })).text, "内存安全底线触发后已回到恢复线，等待重填");
+  assert.equal(second(memory(status, { phase: "recovering" })).tone, "warning");
   assert.equal(chips(patched(status, { store_degraded: true }))[2].tone, "critical");
   // 还没有状态：一句话，不装样子
   assert.deepEqual(chips(null), [{ tone: "neutral", icon: "…", text: "还没拿到守护进程的状态" }]);
@@ -3957,11 +3963,13 @@ function controlChip(status) {
   return { tone: "good", icon: "✓", text: `CPU 维持运行，${ZONES[control.zone] ?? control.zone}` };
 }
 
-/** 内存维持，从坏到好：关着、崩溃风暴、底线触发、恢复中、运行。 */
+/** 内存维持，从坏到好：关着、崩溃风暴、底线触发、等待重填、恢复中、运行。 */
 function memoryChip(memory) {
   if (!memory.enabled) return { tone: "neutral", icon: "⏸", text: "内存维持已关闭" };
   if (memory.suspended) return { tone: "critical", icon: "✕", text: "崩溃风暴：暂不重建 holder" };
   if (memory.phase === "floor-tripped") return { tone: "warning", icon: "!", text: "内存安全底线已触发，持有的内存已全部释放" };
+  // 底线触发之后先等一段再重填（指数退避），免得立刻又触底
+  if (memory.phase === "backoff") return { tone: "warning", icon: "!", text: "内存安全底线触发后已回到恢复线，等待重填" };
   if (memory.phase === "recovering") return { tone: "warning", icon: "!", text: "内存安全底线触发后回升中，半速重填" };
   return { tone: "good", icon: "✓", text: "内存维持运行" };
 }
