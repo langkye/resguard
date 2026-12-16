@@ -3183,6 +3183,8 @@ cp "$work/out/package/dist/uPlot.iife.min.js" "$work/out/package/dist/uPlot.min.
 cp "$work/out/package/LICENSE" web/vendor/LICENSE.uplot
 ```
 
+> 勘误（2026-12-16，总览 E-96）：上面这条 `cp` 原样保留了发布包里的文件名（`uPlot.iife.min.js`、`uPlot.min.css`，大写 P），落盘的名字与本任务 Create 清单及下方排错注记写明的小写名相悖；macOS 大小写不敏感的文件系统查得到，Linux（产品主平台）上页面取不到图表库与样式（GET /vendor/uplot.iife.min.js 404，CI test 与 coverage 同因）。复制时按 Create 清单改名：`cp …/uPlot.iife.min.js web/vendor/uplot.iife.min.js`（css 同理）。实现已 `git mv` 为小写（内容与 sha256 不变），并在 resguard-api 的 web 模块补了按嵌入键名逐字符比对的回归测试。
+
 三个文件都不要打开来改。`LICENSE.uplot` 是 MIT 许可证原文，Task 49 的第三方声明会提到它。
 
 先写 `web/dom.mjs`——造元素的小工具。整个网页只有这一个文件调用 `document.createElement`；文字一律经 `textContent` 写进去，因为事件消息来自守护进程，不能当成 HTML 来解释：

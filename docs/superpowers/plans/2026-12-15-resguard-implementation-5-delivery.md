@@ -681,6 +681,8 @@ jobs:
       - run: cargo test --release -p resguard --test e2e -- --ignored --nocapture
 ```
 
+> 勘误（2026-12-16，总览 E-97）：步骤里的 `mlugg/setup-zig@v1` 没钉版本，默认解析到开发快照（master），镜像逐个 404／503 之后 zig 装不上，build 作业红（CI run 49783856577 实证）。实现钉 `version: 0.17.1`——与本机开发同一版本，cargo-zigbuild 0.25.0 + zig 0.17.1 在每个提交的 musl 交叉编译里实测可用；上游 latest cargo-zigbuild 也是 0.25.0，与本机一致，不必另钉。
+
 - [ ] **Step 4：确认通过**
 
 Run: `bash scripts/check-ci.sh`
