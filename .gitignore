@@ -17,3 +17,6 @@
 
 # Local config overrides
 config.local.toml
+
+# Release artifacts (scripts/build-static.sh)
+/dist/
