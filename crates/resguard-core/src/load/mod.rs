@@ -5,4 +5,5 @@ pub mod budget;
 pub mod clock;
 pub mod cpu_worker;
 pub mod lines;
+pub mod mem_holder;
 pub mod region;
