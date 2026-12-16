@@ -429,6 +429,8 @@ Run: `cargo test -p resguard --test e2e`
     }
 ```
 
+> 勘误（2026-12-16，总览 E-93）：Step 8 给出的 `use support::Daemon;` 在嵌套的 `mod linux` 里编不过（E0432：uniform path 不从嵌套模块解析 crate 根的模块名，容器内 rustc 1.100 建议 `use crate::support::Daemon;`）。实现用后者；其余照计划。Step 7 的 Linux RED 除预期的 E0425 外也含这一条 E0432。
+
 - [ ] **Step 9：确认通过**
 
 先跑不带 `--ignored` 的：
@@ -871,6 +873,8 @@ grep -n '本节将在 Phase 1 实现后补全' README.md; grep -n -- '--daemon' 
 ```
 
 预期：第一条没有输出；`--daemon` 恰好三处命中，都是新写的「去掉／不设 `--daemon` 开关」；`daemon 兜底` 没有输出；`git diff --check` 无输出。再把 README 里新加的两个相对链接、架构说明里的 `packaging/resguard.service` 各点一遍，都指得到。
+
+> 勘误（2026-12-16，总览 E-94）：「恰好三处命中」预期写少了——本任务自己的三处修订（§6 第一条、§11 决策行、文首状态行）之外，架构说明 §5 的替换句也含「不设 `--daemon` 开关」，共四处；README 零处。四处都是新写的「去掉／不设」措辞，核验本意不变。
 
 - [ ] **Step 5：提交**
 

@@ -418,3 +418,5 @@ resguard/
 | E-90 | Task 43 `launch.rs` 的 `let backend: Arc<dyn Backend> = Arc::clone(shared)`：泛型推断处不做 unsize 强转（E0308），保留 `shared.clone()` | 子计划 4 Task 43 Step 8 的实现块 |
 | E-91 | Task 43 测试助手 `quoted_paths` 只按引号劈开会把模块里带双引号的正则（`csv.mjs` 的 CSV 转义 `/"/g`）劈成 `/g, '` 这样的碎片去请求：加「普通路径字符」过滤，断言语义不动 | 子计划 4 Task 43 Step 6 的测试块 |
 | E-92 | 子计划 1 `a_missing_process_counts_as_zero` 的 120 ms 固定间隔构成并行偶发（E-13 家族实证）：本机实测整机滴答在安静时段约 1 Hz 成批推进、读数可冻结约 1 s，120 ms 窗口约 2/3 概率零增量回 Warmup。改轮询等待滴答相对第一拍基准真实变化（2 ms 间隔、5 s 上限兜底，超时仍按原断言判定），测试语义与断言不变 | 子计划 1 Task 6 的 `a_missing_process_counts_as_zero` 测试块 |
+| E-93 | 子计划 5 Task 45 Step 8 的 `use support::Daemon;` 在嵌套的 `mod linux` 里编不过（E0432）：uniform path 不从嵌套模块解析 crate 根模块名，需 `use crate::support::Daemon;` | 子计划 5 Task 45 Step 8 的实现块 |
+| E-94 | 子计划 5 Task 49 Step 4 预期 `--daemon` 恰好三处命中，实际四处：任务自己的三处修订（§6 第一条、§11 决策行、文首状态行）之外，架构说明 §5 的替换句也含「不设 `--daemon` 开关」（README 零处）；四处都是新写的「去掉／不设」措辞 | 子计划 5 Task 49 Step 4 |
