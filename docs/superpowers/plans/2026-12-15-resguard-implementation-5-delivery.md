@@ -223,6 +223,8 @@ sudo systemctl enable --now resguard
 
 第 4 项不过：逐条注释掉可疑的加固行再试，定位到哪一条就把它从单元文件与两个测试里一起去掉，并在提交说明里写明原因。
 
+> 勘误（2026-12-16，总览 E-99、E-100）：在真装 systemd 252 的 arm64 Linux 容器（debian:bookworm 自装 systemd，--privileged）里按安装步骤装 dist 产物逐项实测，两项检查的预期与产品不符。第 6 项：`systemctl stop` 11 ms 内完成、`/run/resguard.sock` 已消失，但 `/run/resguard.lock` 保留——M3 的 flock 锁文件设计上不删除（lock.rs 没有 unlink，模块测试断言锁文件存在；删掉会造成单实例竞态），该项应只查 socket 不在、服务停止。第 7 项：全新安装没有配置文件且 HTTP 默认开，`resguard http on` 是无变化操作、不写文件；先 `resguard http off`（写回创建 `/etc/resguard/config.toml`，内容 `http_enabled = false`）再 `resguard http on`（原地改回 true）才是要验的写回路径，restart 后开关保留、journal 无写回失败。
+
 ---
 
 ## Task 45：Linux 容器 e2e（L1）
