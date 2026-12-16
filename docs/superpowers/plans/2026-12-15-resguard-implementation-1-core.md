@@ -1573,7 +1573,7 @@ git commit -m "feat: CPU 控制律"
     fn gain_never_reaches_zero() {
         let mut current = state(1.0, 25.0);
         for _ in 0..200 {
-            current = step(current, &snap(50.0, 0.0), &cfg(), 0, true).0;
+            current = step(current, &snap(30.0, 0.0), &cfg(), 0, true).0;
         }
         assert!(close(current.gain, GAIN_MIN), "{}", current.gain);
     }
@@ -1584,6 +1584,8 @@ git commit -m "feat: CPU 控制律"
         assert!(close(next.gain, 25.0));
     }
 ```
+
+> 勘误（总览 E-5）：`gain_never_reaches_zero` 的 `snap(50.0, 0.0)` 改为 `snap(30.0, 0.0)`。该测试验证增益下限，但 above 场景按计划控制律第 2 拍 d = 0.1426、第 3 拍 d = 0，此后 d < `MIN_D_FOR_GAIN_UPDATE`，增益永远冻结在 20.3063，断言不可能成立；死区内 d 恒为 1.0，第 113 拍精确到 `GAIN_MIN`。断言未动，冻结行为由 `gain_is_not_updated_while_d_is_too_small_to_measure` 覆盖。
 
 - [ ] **Step 2：确认失败**
 

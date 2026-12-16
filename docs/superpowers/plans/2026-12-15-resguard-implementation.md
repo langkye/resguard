@@ -329,3 +329,4 @@ resguard/
 | E-2 | `Cargo.lock` 入库：workspace 含二进制，锁文件入库以保证构建可复现；Task 2 提交时一并纳入 | 子计划 1 Task 2 的文件清单 |
 | E-3 | Task 5 测试夹具：`times(200, 1700)` 改为 `times(200, 1800)`——`times(user, idle)` 的总量 = user + idle，原值得 100 / 900 ≈ 11.11%，与注释「忙 +100，总量 +1000」和断言 10.0 矛盾；断言未动 | 子计划 1 Task 5 Step 1 的测试块 |
 | E-4 | 版本命令：`cargo zigbuild --version`（0.25.0 上报 `unexpected argument '--version' found`）改为 `cargo-zigbuild --version` | 子计划 1 Task 1 Step 2 |
+| E-5 | Task 8 测试夹具：`gain_never_reaches_zero` 的 `snap(50.0, 0.0)` 改为 `snap(30.0, 0.0)`——该测试验证的是增益下限，而 above 场景按计划控制律第 2 拍 d = 0.1426、第 3 拍 d = 0，此后 d < `MIN_D_FOR_GAIN_UPDATE`（0.1），增益永远冻结在 20.3063，断言不可能成立；改为死区内场景后 d 恒为 1.0，增益每拍更新，第 113 拍精确到 `GAIN_MIN`，200 拍断言成立。断言与其他测试一律未动；冻结行为已由 `gain_is_not_updated_while_d_is_too_small_to_measure` 覆盖 | 子计划 1 Task 8 Step 1 的测试块 |
