@@ -1,0 +1,1 @@
+//! ResGuard API：Unix socket 与 HTTP 共用的路由、JSON 端点、内嵌网页。

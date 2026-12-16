@@ -1,0 +1,16 @@
+[package]
+name = "resguard-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+resguard-core = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+# 内嵌网页（子计划 4 Task 43）。`include-exclude` 是 `#[exclude]` 属性的前提：网页的测试文件不嵌进二进制
+rust-embed = { version = "8", features = ["include-exclude"] }
+mime_guess = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
