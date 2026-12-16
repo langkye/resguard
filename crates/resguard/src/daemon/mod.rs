@@ -1,7 +1,9 @@
 //! 守护进程：装配、控制回路与负载子进程入口。面板与命令行只是它的客户端。
 
+pub mod config_file;
 pub mod config_write;
 pub mod core;
+pub mod launch;
 pub mod lock;
 pub mod paths;
 pub mod serve;

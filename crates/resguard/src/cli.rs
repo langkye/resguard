@@ -1,0 +1,36 @@
+//! 命令行（README「命令」一节）：子命令在这里定义，`main.rs` 只负责分派。
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+use crate::daemon::worker_main::WorkerRole;
+
+#[derive(Parser)]
+#[command(name = "resguard", version, about = "把 CPU 与内存利用率维持在设定水平线的轻量守护进程")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// 守护进程，前台运行（常驻交给 systemd）
+    Daemon {
+        /// 配置文件路径。不给则依次找 ~/.config/resguard/config.toml、/etc/resguard/config.toml，都没有就用默认值
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+    },
+    /// 内部使用：守护进程把自己再拉起来一次，扮演 CPU worker 或内存 holder
+    #[command(hide = true)]
+    Worker {
+        #[arg(long, value_enum)]
+        role: WorkerRole,
+        /// holder 的块尺寸（字节）
+        #[arg(long)]
+        block_size: Option<usize>,
+        /// 父进程 pid（macOS 上子进程用它监听父进程退出）
+        #[arg(long)]
+        parent: Option<u32>,
+    },
+}
