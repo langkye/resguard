@@ -87,10 +87,11 @@ impl Serialize for HttpPatch {
 }
 
 /// `POST /api/cleanup` 的请求体。不带 `older_than_days` 时用配置里的保留期。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CleanupBody {
-    #[serde(default)]
+    // 客户端发出的请求体不带没有的字段：不带参数时就是空对象
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_than_days: Option<u32>,
 }
 
@@ -228,8 +229,8 @@ pub struct CleanupView {
 pub struct ErrorBody {
     pub code: String,
     pub message: String,
-    /// 出错的请求参数或配置字段；没有就不输出。
-    #[serde(skip_serializing_if = "String::is_empty")]
+    /// 出错的请求参数或配置字段；没有就不输出，客户端解的时候也可以没有。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub field: String,
 }
 
@@ -381,5 +382,19 @@ mod tests {
         assert_eq!(ApiError::MethodNotAllowed.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(ApiError::StoreUnavailable("存储降级中".into()).status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(ApiError::Internal("boom".into()).status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_cleanup_body_is_sent_without_the_field_it_does_not_carry() {
+        // 客户端发的请求体：不带参数时是空对象，带上时只有这一个字段
+        assert_eq!(serde_json::to_string(&CleanupBody::default()).unwrap(), "{}");
+        assert_eq!(serde_json::to_string(&CleanupBody { older_than_days: Some(3) }).unwrap(), r#"{"older_than_days":3}"#);
+    }
+
+    #[test]
+    fn an_error_body_without_a_field_decodes_with_an_empty_field() {
+        // 服务端没有字段名时不输出 field（见 errors_render_as_json_with_status_and_code）；客户端要能把这样的应答解回来
+        let body: ErrorBody = serde_json::from_str(r#"{"code":"not_found","message":"没有这个路径"}"#).unwrap();
+        assert_eq!(body, ErrorBody { code: "not_found".into(), message: "没有这个路径".into(), field: String::new() });
     }
 }
