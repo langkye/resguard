@@ -6,7 +6,9 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::budget::{Budget, BUDGET_PERIOD_US};
-use super::clock::{CpuClock, SystemClock};
+use super::clock::CpuClock;
+#[cfg(test)]
+use super::clock::SystemClock;
 use super::lines::Line;
 
 /// worker 的 nice。Phase 1 不依赖特权，没有 cgroup 上限（定案 1b）。

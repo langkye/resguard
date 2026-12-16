@@ -1,12 +1,15 @@
 //! Load Manager：执行一个 tick 的控制输出——增减 CPU worker、下发占空比、管理 holder，并回收退出的子进程。
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::Receiver;
 
 use super::lines::{spawn_line_reader, Line};
 use super::mem_holder::HolderReport;
+#[cfg(target_os = "linux")]
 use super::orphan;
 use crate::collector::ProcIds;
 use crate::controller::{cpu::CpuAction, memory::MemAction, WorkerState};
