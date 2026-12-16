@@ -4,6 +4,7 @@ pub mod config_write;
 pub mod core;
 pub mod lock;
 pub mod paths;
+pub mod serve;
 pub mod settings;
 pub mod shared;
 pub mod storm;
