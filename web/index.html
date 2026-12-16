@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 浅色与暗色都支持：输入框之类的原生控件跟着系统走 -->
+  <meta name="color-scheme" content="light dark">
+  <title>ResGuard</title>
+  <!-- 空图标：浏览器不会再去找 /favicon.ico -->
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/vendor/uplot.min.css">
+  <link rel="stylesheet" href="/style.css">
+  <!-- uPlot 是普通脚本（它没有 export），要排在模块前面：模块一启动就要用 window.uPlot -->
+  <script src="/vendor/uplot.iife.min.js" defer></script>
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="page-head">
+    <h1>ResGuard</h1>
+    <p id="sampled" class="sampled">还没拿到守护进程的状态</p>
+    <ul id="chips" class="chips" aria-label="服务状态"></ul>
+  </header>
+
+  <!-- 出错与操作结果都写在这一行；读屏软件会念出来 -->
+  <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+  <section class="panel" aria-labelledby="control-title">
+    <h2 id="control-title">控制</h2>
+    <div class="controls">
+      <button id="toggle" type="button" disabled>开启维持</button>
+      <span class="stepper" role="group" aria-label="目标 CPU">
+        <button id="target-down" type="button" aria-label="目标调低一个百分点" disabled>−</button>
+        <span id="target" class="stepper-value">目标 —</span>
+        <button id="target-up" type="button" aria-label="目标调高一个百分点" disabled>+</button>
+      </span>
+    </div>
+    <!-- 图上方的一行筛选：时间窗预设，或自己填区间 -->
+    <div class="filters">
+      <div id="presets" class="presets" role="group" aria-label="时间窗"></div>
+      <div class="custom-range">
+        <label>起始 <input id="range-from" type="datetime-local" step="60"></label>
+        <label>结束 <input id="range-to" type="datetime-local" step="60"></label>
+        <button id="range-apply" type="button">应用区间</button>
+        <button id="export" type="button">导出 CSV</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tiles" class="tiles" aria-label="当前读数"></section>
+
+  <section class="panel" aria-labelledby="cpu-title">
+    <div class="panel-head">
+      <h2 id="cpu-title">CPU 趋势（%）</h2>
+      <ul id="cpu-legend" class="legend"></ul>
+      <button id="cpu-table-toggle" type="button" aria-expanded="false" aria-controls="cpu-table">表格</button>
+    </div>
+    <div class="plot">
+      <div id="cpu-plot"></div>
+      <div id="cpu-tooltip" class="tooltip" hidden></div>
+    </div>
+    <div id="cpu-table" class="table-view" hidden></div>
+  </section>
+
+  <section class="panel" aria-labelledby="memory-title">
+    <div class="panel-head">
+      <h2 id="memory-title">内存趋势（已用 %）</h2>
+      <button id="memory-table-toggle" type="button" aria-expanded="false" aria-controls="memory-table">表格</button>
+    </div>
+    <div class="plot">
+      <div id="memory-plot"></div>
+      <div id="memory-tooltip" class="tooltip" hidden></div>
+    </div>
+    <div id="memory-table" class="table-view" hidden></div>
+  </section>
+
+  <section class="panel" aria-labelledby="cores-title">
+    <h2 id="cores-title">各核 CPU</h2>
+    <ul id="cores" class="meters"></ul>
+  </section>
+
+  <section class="panel" aria-labelledby="events-title">
+    <h2 id="events-title">事件（新的在前）</h2>
+    <div id="events" class="table-view"></div>
+  </section>
+
+  <noscript><p class="notice">这个页面需要 JavaScript。</p></noscript>
+</body>
+</html>
