@@ -211,7 +211,7 @@ http_listen = "127.0.0.1:7788"
 "#;
 
     fn err(text: &str) -> ConfigError {
-        parse(text).err().expect("应被拒绝")
+        parse(text).expect_err("应被拒绝")
     }
 
     #[test]
@@ -296,7 +296,7 @@ http_listen = "127.0.0.1:7788"
 
     #[test]
     fn load_reports_an_unreadable_file() {
-        let e = load(Path::new("/nonexistent/resguard.toml")).err().expect("应失败");
+        let e = load(Path::new("/nonexistent/resguard.toml")).expect_err("应失败");
         assert!(e.message.contains("读取"), "{e}");
     }
 

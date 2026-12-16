@@ -74,10 +74,6 @@ mod tests {
         CpuTimes { user, idle, ..Default::default() }
     }
 
-    fn reading(user: u64, idle: u64, cores: usize) -> (CpuTimes, Vec<CpuTimes>) {
-        (times(user, idle), vec![times(user, idle); cores])
-    }
-
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
     }
