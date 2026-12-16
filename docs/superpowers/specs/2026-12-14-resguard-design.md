@@ -163,7 +163,7 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 | 阶段 | 内容 |
 |---|---|
 | **Phase 1（本期）** | collector（Linux/macOS）、controller（CPU + 内存）、load（worker/holder/孤儿保护；worker 仅 nice 10）、store（SQLite WAL + 降采样 + 清理 + 降级）、api（socket 常驻 + HTTP 可开关 + 内嵌网页）、TUI + 网页、配置热重载、CLI、systemd unit、文档 |
-| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm`；可选 cgroup `cpu.max` 硬上限（2026-12-15 定案 1b 自 Phase 1 推迟至此） |
+| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm`；可选 cgroup `cpu.max` 硬上限（2026-12-15 定案 1b 自 Phase 1 推迟至此）；网页/TUI 目标步进按钮按有效边界置灰（2026-12-16 验证轮裁定记录，Phase 1 维持现状：按钮置灰边界 99/1、后端 400 拒绝边界 94/6——默认死区下 95/5 即被拒，勘误 E-101；若做，daemon 按同一条 deadband 校验规则下发有效边界，动 API 视图与网页、TUI 两端及测试） |
 | Phase 3 | 多机聚合面板；告警；Windows |
 
 ## 10. 环境前置
