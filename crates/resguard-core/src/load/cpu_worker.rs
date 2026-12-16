@@ -110,13 +110,49 @@ mod tests {
     use crate::load::clock::FakeClock;
     use std::sync::mpsc;
 
+    /// 真实 CPU 测量的测试时钟：macOS 的 SystemClock 用 RUSAGE_SELF 计全进程 CPU，
+    /// 并行测试时兄弟测试的忙循环会污染测量；这里改用 thread_info 测本线程 CPU，
+    /// 与 Linux 的 CLOCK_THREAD_CPUTIME_ID 同语义，从测量上隔离并行干扰。仅测试使用。
+    #[cfg(target_os = "macos")]
+    struct TestClock;
+
+    #[cfg(target_os = "macos")]
+    impl CpuClock for TestClock {
+        fn thread_cpu_us(&self) -> i64 {
+            // mach_thread_self 每次调用都会加一个 send right 引用，按线程缓存避免在忙循环里泄漏 port。
+            thread_local! {
+                static THREAD_PORT: libc::mach_port_t = unsafe { mach2::mach_init::mach_thread_self() }; // SAFETY: 无参数，返回当前线程 port。
+            }
+            THREAD_PORT.with(|port| {
+                let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 thread_basic_info 的合法初值。
+                let mut count = libc::THREAD_BASIC_INFO_COUNT;
+                // SAFETY: port 是当前线程的有效 port；info 与 count 指向有效缓冲区，count 初值为缓冲区容量。
+                let kr = unsafe {
+                    libc::thread_info(*port, libc::THREAD_BASIC_INFO as libc::thread_flavor_t, &mut info as *mut libc::thread_basic_info as libc::thread_info_t, &mut count)
+                };
+                if kr != libc::KERN_SUCCESS {
+                    return 0;
+                }
+                (info.user_time.seconds as i64 + info.system_time.seconds as i64) * 1_000_000
+                    + (info.user_time.microseconds + info.system_time.microseconds) as i64
+            })
+        }
+
+        fn monotonic_us(&self) -> i64 {
+            SystemClock.monotonic_us()
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    type TestClock = SystemClock;
+
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
     }
 
     fn spawn_loop(rx: mpsc::Receiver<Line>) -> std::thread::JoinHandle<(ExitReason, i64, i64)> {
         std::thread::spawn(move || {
-            let clock = SystemClock;
+            let clock = TestClock;
             let wall = std::time::Instant::now();
             let cpu = clock.thread_cpu_us();
             let reason = run_loop(&clock, &rx, HEARTBEAT_TIMEOUT_US);
