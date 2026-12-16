@@ -2,3 +2,5 @@
 //! `run` 是事件循环。守护进程不知道有没有人在看：面板只是一个走 Unix socket 的客户端。
 
 pub mod model;
+pub mod theme;
+pub mod view;
