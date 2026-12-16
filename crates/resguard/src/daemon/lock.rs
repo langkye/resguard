@@ -70,6 +70,25 @@ pub fn acquire(runtime_dir: &Path) -> Result<InstanceLock, LockError> {
 mod tests {
     use super::*;
 
+    /// 「释放之后可以再拿」要等一等。同一进程里别的线程如果正处在 spawn 的 fork 与 exec 之间，
+    /// 那个子进程此刻继承着刚丢弃的锁文件或监听套接字（exec 时才关）：flock 仍被占着，socket 仍连得上。
+    /// 真实运行碰不上这个窗口：daemon 在启动之初、拉起任何子进程之前拿锁（Task 33）。
+    /// 只对 `AlreadyRunning` 重试，别的错误照常立刻返回。
+    fn acquire_once_released(dir: &Path) -> Result<InstanceLock, LockError> {
+        let deadline = std::time::Instant::now() + RELEASE_WAIT;
+        loop {
+            let result = acquire(dir);
+            if !matches!(result, Err(LockError::AlreadyRunning(_))) || std::time::Instant::now() >= deadline {
+                return result;
+            }
+            std::thread::sleep(RELEASE_POLL);
+        }
+    }
+
+    /// 等描述符真正释放的上限与间隔：继承窗口只是一次 spawn 的 fork→exec，通常几毫秒
+    const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+    const RELEASE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+
     #[test]
     fn a_stale_socket_file_is_removed_once_the_lock_is_taken() {
         let dir = tempfile::tempdir().unwrap();
@@ -85,7 +104,7 @@ mod tests {
         let lock = acquire(dir.path()).unwrap();
         assert_eq!(acquire(dir.path()).unwrap_err(), LockError::AlreadyRunning(paths::socket_path(dir.path())));
         drop(lock);
-        assert!(acquire(dir.path()).is_ok(), "释放之后可以再拿");
+        assert!(acquire_once_released(dir.path()).is_ok(), "释放之后可以再拿");
     }
 
     #[test]
@@ -96,7 +115,7 @@ mod tests {
         assert_eq!(acquire(dir.path()).unwrap_err(), LockError::AlreadyRunning(socket.clone()));
         assert!(socket.exists(), "别人的 socket 文件不动");
         drop(listener);
-        assert!(acquire(dir.path()).is_ok(), "监听者走了之后可以启动");
+        assert!(acquire_once_released(dir.path()).is_ok(), "监听者走了之后可以启动");
     }
 
     #[test]
