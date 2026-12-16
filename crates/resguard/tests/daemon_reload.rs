@@ -4,7 +4,7 @@
 
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use resguard_api::proto::{ControlPatch, Patch};
 
@@ -145,4 +145,29 @@ fn a_rejected_reload_keeps_the_old_config_and_says_why() {
     // 重载过之后的退出仍然干净
     let (code, _) = daemon.signal(libc::SIGTERM);
     assert_eq!(code, Some(0), "stderr：\n{}", daemon.stderr_text());
+}
+
+/// 等待期间守护进程死了：wait_for 应当立即失败并说明子进程退出，而不是空等 10 秒超时。
+#[test]
+fn a_daemon_that_dies_while_waiting_fails_immediately_with_reason() {
+    let mut daemon = Daemon::start(&config_with_target(30));
+    daemon.signal(libc::SIGKILL);
+    let started = Instant::now();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        daemon.wait_for(|_| false, "一个永远不会满足的条件");
+    }))
+    .expect_err("wait_for 应当失败");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "子进程已退出，不该等满 10 秒"
+    );
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("(无法取回失败信息)");
+    assert!(
+        message.contains("已退出"),
+        "失败信息要说明子进程退出：{message}"
+    );
 }

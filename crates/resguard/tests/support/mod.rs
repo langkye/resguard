@@ -74,17 +74,23 @@ impl Daemon {
     }
 
     /// 每 50 毫秒问一次，直到 `probe` 返回 `Some`；最多 10 秒。
-    /// 超时或子进程已退出时，带着它的 stderr 一起失败。
+    /// 子进程退出就立刻带着退出状态与 stderr 失败，不等 10 秒；到时仍没成，也带着 stderr 失败。
     pub fn poll<T>(&self, what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(value) = probe() {
                 return value;
             }
+            if let Some(status) = self.child.borrow_mut().try_wait().expect("查询子进程状态")
+            {
+                panic!(
+                    "没能{what}：子进程已退出（{status}）。stderr：\n{}",
+                    self.stderr_text()
+                );
+            }
             assert!(
                 Instant::now() < deadline,
-                "10 秒内没能{what}。子进程状态 {:?}；stderr：\n{}",
-                self.child.borrow_mut().try_wait().expect("查询子进程状态"),
+                "10 秒内没能{what}。stderr：\n{}",
                 self.stderr_text()
             );
             std::thread::sleep(Duration::from_millis(50));
