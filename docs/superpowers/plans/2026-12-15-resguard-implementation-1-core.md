@@ -915,6 +915,8 @@ mod tests {
         assert!(matches!(c.sample(&procs, 2_100), SampleResult::Data(_)));
     }
 
+> 勘误（2026-12-16，总览 E-92）：120 ms 固定间隔有并行偶发——本机实测整机滴答（HOST_CPU_LOAD_INFO）在安静时段约 1 Hz 成批推进，读数可冻结约 1 s，120 ms 窗口约 2/3 概率得到零增量使第二拍回 Warmup（同一时间窗内对照：python 侧读数每 ~3 ms 就变，Rust 侧双峰 ~3 ms 或 ~1 s）。实现改为轮询等待滴答相对第一拍基准真实变化后再采第二拍（2 ms 间隔、5 s 上限兜底，超时仍按原断言判定）；测试语义「缺失进程计零」与断言不变。
+
     #[test]
     fn cpu_ticks_wraparound_is_extended_in_the_32_bit_domain() {
         let mut unwrap = TickUnwrap::default();

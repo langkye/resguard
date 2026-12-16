@@ -417,3 +417,4 @@ resguard/
 | E-89 | Task 43 axum 0.8 的 `{*path}` 通配捕获不带前导斜杠（如 `app.mjs`），而 `asset_path` 收带斜杠的 URL 路径：处理器里补 `format!("/{path}")` | 子计划 4 Task 43 Step 3 的实现块 |
 | E-90 | Task 43 `launch.rs` 的 `let backend: Arc<dyn Backend> = Arc::clone(shared)`：泛型推断处不做 unsize 强转（E0308），保留 `shared.clone()` | 子计划 4 Task 43 Step 8 的实现块 |
 | E-91 | Task 43 测试助手 `quoted_paths` 只按引号劈开会把模块里带双引号的正则（`csv.mjs` 的 CSV 转义 `/"/g`）劈成 `/g, '` 这样的碎片去请求：加「普通路径字符」过滤，断言语义不动 | 子计划 4 Task 43 Step 6 的测试块 |
+| E-92 | 子计划 1 `a_missing_process_counts_as_zero` 的 120 ms 固定间隔构成并行偶发（E-13 家族实证）：本机实测整机滴答在安静时段约 1 Hz 成批推进、读数可冻结约 1 s，120 ms 窗口约 2/3 概率零增量回 Warmup。改轮询等待滴答相对第一拍基准真实变化（2 ms 间隔、5 s 上限兜底，超时仍按原断言判定），测试语义与断言不变 | 子计划 1 Task 6 的 `a_missing_process_counts_as_zero` 测试块 |
