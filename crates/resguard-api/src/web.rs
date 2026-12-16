@@ -287,4 +287,58 @@ mod tests {
         // 认不出的扩展名：二进制流，不带字符集
         assert_eq!(content_type("no.something-new"), "application/octet-stream");
     }
+
+    /// 集成测试（`crates/resguard/tests/web.rs`）里 `quoted_paths` 的同一条规则：源码里双引号
+    /// 包着的站内路径（`/…` 开头，或 `./…` 换成 `/`）。不是普通路径字符的碎片不收——csv.mjs
+    /// 里有带双引号的正则，按引号劈开会劈出 `/g, '` 这样的碎片（勘误 E-91）。
+    fn quoted_site_paths(source: &[u8]) -> Vec<String> {
+        let text = String::from_utf8_lossy(source);
+        let mut paths = Vec::new();
+        for rest in text.split('"').skip(1).step_by(2) {
+            let path = match rest.strip_prefix("./") {
+                Some(name) => format!("/{name}"),
+                None => rest.to_owned(),
+            };
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_');
+            if path.starts_with('/')
+                && !path.starts_with("/api/")
+                && path.chars().all(plain)
+                && !paths.contains(&path)
+            {
+                paths.push(path);
+            }
+        }
+        paths
+    }
+
+    /// 页面引到的每个站内路径，都必须在嵌入资源里有一字不差的键。不查文件系统、只比
+    /// `Web::iter()` 给出的精确键名字符串：大小写不敏感的文件系统会把错的键也解析到对的
+    /// 文件上（E-96：磁盘上是 `uPlot.*`、页面引用 `uplot.*`，macOS 上查得到，
+    /// Linux（产品主平台）上就是 404）。
+    #[test]
+    fn every_path_the_page_quotes_is_an_exact_embedded_key() {
+        let keys: Vec<String> = Web::iter().map(|key| key.into_owned()).collect();
+        let mut quoted: Vec<String> = Vec::new();
+        for key in &keys {
+            // 只有页面与模块脚本会引用别的文件（集成测试 leads_somewhere 的同一条规则）
+            if key != "index.html" && !key.ends_with(".mjs") {
+                continue;
+            }
+            let source = Web::get(key).unwrap_or_else(|| panic!("{key} 应该取得到"));
+            for path in quoted_site_paths(&source.data) {
+                if !quoted.contains(&path) {
+                    quoted.push(path);
+                }
+            }
+        }
+        // 抽取规则要是失效了，这条先红：页面至少引到样式、脚本与两个图表库文件
+        assert!(quoted.len() >= 4, "从页面源码里认出的引用太少：{quoted:?}");
+        for path in &quoted {
+            let name = path.strip_prefix('/').unwrap_or(path);
+            assert!(
+                keys.iter().any(|key| key == name),
+                "{path} 被页面引用，嵌入键里却没有一字不差的同名文件（小心大小写）：{keys:?}"
+            );
+        }
+    }
 }
