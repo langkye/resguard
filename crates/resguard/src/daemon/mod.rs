@@ -5,3 +5,4 @@ pub mod lock;
 pub mod paths;
 pub mod settings;
 pub mod storm;
+pub mod worker_main;
