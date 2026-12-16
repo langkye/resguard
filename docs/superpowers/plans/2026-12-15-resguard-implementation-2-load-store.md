@@ -436,8 +436,17 @@ mod tests {
         }
     }
 
+    /// 真实 CPU 测量用的时钟：macOS 用上面按线程计的 TestClock，其他平台直接用 SystemClock
+    /// （Linux 上它本来就是按线程计的 CLOCK_THREAD_CPUTIME_ID）。
+    #[cfg(target_os = "macos")]
+    fn test_clock() -> impl CpuClock {
+        TestClock
+    }
+
     #[cfg(not(target_os = "macos"))]
-    type TestClock = SystemClock;
+    fn test_clock() -> impl CpuClock {
+        SystemClock
+    }
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
@@ -445,7 +454,7 @@ mod tests {
 
     fn spawn_loop(rx: mpsc::Receiver<Line>) -> std::thread::JoinHandle<(ExitReason, i64, i64)> {
         std::thread::spawn(move || {
-            let clock = TestClock;
+            let clock = test_clock();
             let wall = std::time::Instant::now();
             let cpu = clock.thread_cpu_us();
             let reason = run_loop(&clock, &rx, HEARTBEAT_TIMEOUT_US);
@@ -524,6 +533,8 @@ mod tests {
     }
 }
 ```
+
+> 勘误（总览 E-14）：非 macOS 平台原写 `type TestClock = SystemClock`，而测试把它当值用（`let clock = TestClock`）——类型别名不是值，Linux 的测试目标编译不过。改为按平台各一个 `test_clock()` 构造函数。断言未动。
 
 - [ ] **Step 2：确认失败**
 

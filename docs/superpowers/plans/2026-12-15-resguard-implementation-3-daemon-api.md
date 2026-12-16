@@ -117,8 +117,24 @@ mod tests {
         assert_eq!(ApiError::StoreUnavailable("存储降级中".into()).status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(ApiError::Internal("boom".into()).status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
+
+    #[test]
+    fn a_cleanup_body_is_sent_without_the_field_it_does_not_carry() {
+        // 客户端发的请求体：不带参数时是空对象，带上时只有这一个字段
+        assert_eq!(serde_json::to_string(&CleanupBody::default()).unwrap(), "{}");
+        assert_eq!(serde_json::to_string(&CleanupBody { older_than_days: Some(3) }).unwrap(), r#"{"older_than_days":3}"#);
+    }
+
+    #[test]
+    fn an_error_body_without_a_field_decodes_with_an_empty_field() {
+        // 服务端没有字段名时不输出 field（见 errors_render_as_json_with_status_and_code）；客户端要能把这样的应答解回来
+        let body: ErrorBody = serde_json::from_str(r#"{"code":"not_found","message":"没有这个路径"}"#).unwrap();
+        assert_eq!(body, ErrorBody { code: "not_found".into(), message: "没有这个路径".into(), field: String::new() });
+    }
 }
 ```
+
+> 勘误（总览 E-26）：末尾两个测试是补上的。`CleanupBody` 原来只派生 `Deserialize`，客户端（Task 28）发不出 `POST /api/cleanup`；`ErrorBody` 序列化时可以没有 `field`，反序列化却要求它在，客户端解 404 / 405 的应答会失败。类型的更正见 Step 3，原有 8 个测试未动。
 
 - [ ] **Step 2：确认失败**
 
@@ -134,6 +150,7 @@ Run: `cargo test -p resguard-api`
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use resguard_core::model::Snapshot;
@@ -141,16 +158,11 @@ use resguard_core::store::{EventRow, HistoryPoint};
 
 /// 运行时补丁里的一个字段。`Keep` = 请求里没带（不动）；`Set(None)` = 显式 `null`（放弃这个字段上写回配置文件失败的修改，
 /// 回到文件里的值）；`Set(Some(v))` = 新值。运行时修改怎么写回配置文件见子计划 3 Task 24。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Patch<T> {
+    #[default]
     Keep,
     Set(Option<T>),
-}
-
-impl<T> Default for Patch<T> {
-    fn default() -> Self {
-        Patch::Keep
-    }
 }
 
 impl<T: Copy> Patch<T> {
@@ -173,9 +185,9 @@ where
     Option::<T>::deserialize(deserializer).map(Patch::Set)
 }
 
-fn serialize_field<S, T>(fields: &mut S::SerializeMap, name: &'static str, patch: Patch<T>) -> Result<(), S::Error>
+fn serialize_field<M, T>(fields: &mut M, name: &'static str, patch: Patch<T>) -> Result<(), M::Error>
 where
-    S: Serializer,
+    M: SerializeMap,
     T: Serialize,
 {
     match patch {
@@ -221,10 +233,11 @@ impl Serialize for HttpPatch {
 }
 
 /// `POST /api/cleanup` 的请求体。不带 `older_than_days` 时用配置里的保留期。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CleanupBody {
-    #[serde(default)]
+    // 客户端发出的请求体不带没有的字段：不带参数时就是空对象
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_than_days: Option<u32>,
 }
 
@@ -362,8 +375,8 @@ pub struct CleanupView {
 pub struct ErrorBody {
     pub code: String,
     pub message: String,
-    /// 出错的请求参数或配置字段；没有就不输出。
-    #[serde(skip_serializing_if = "String::is_empty")]
+    /// 出错的请求参数或配置字段；没有就不输出，客户端解的时候也可以没有。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub field: String,
 }
 
@@ -437,17 +450,23 @@ pub trait Backend: Send + Sync + 'static {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-15、E-19、E-26）：E-15，`serialize_field` 的签名推不出 `S`，改成泛型 `M: SerializeMap`，导入相应加一行；E-19，`Patch<T>` 的 `Default` 改为派生并把 `Keep` 标成 `#[default]`（clippy::derivable_impls）；E-26，`CleanupBody` 补 `Serialize`、空的字段不输出，`ErrorBody.field` 补 `default`。行为只增不减。
+
 - [ ] **Step 4：确认通过**
 
 Run: `cargo test -p resguard-api`
-预期：`8 passed`。
+预期：`10 passed`。
+
+> 勘误（总览 E-26）：补了两个测试，这一步是 `10 passed`。
 
 - [ ] **Step 5：提交**
 
 ```bash
-git add crates/resguard-api
+git add crates/resguard-api Cargo.lock
 git commit -m "feat: API 协议——JSON 形状、运行时补丁与错误体"
 ```
+
+> 勘误（总览 E-21）：这一步给 `resguard-api` 加了依赖，`Cargo.lock` 要一起提交。
 
 ## Task 23：配置文件监听（L3）
 
@@ -846,7 +865,7 @@ impl fmt::Display for WriteError {
 /// 改完的文本先过一遍配置校验，通不过就不落盘：写进文件的一定是一份能用的配置。
 pub fn update(path: &Path, edit: impl FnOnce(&mut DocumentMut)) -> Result<Option<Vec<u8>>, WriteError> {
     let text = read(path)?;
-    let mut doc: DocumentMut = text.parse().map_err(|error| WriteError::Parse(error.to_string()))?;
+    let mut doc: DocumentMut = text.parse::<DocumentMut>().map_err(|error| WriteError::Parse(error.to_string()))?;
     edit(&mut doc);
     let updated = doc.to_string();
     if updated == text {
@@ -926,6 +945,8 @@ fn write_temporary(temporary: &Path, bytes: &[u8], mode: u32) -> io::Result<()> 
 }
 ```
 
+> 勘误（总览 E-16）：`text.parse()` 推断不出目标类型（E0282），写成 `text.parse::<DocumentMut>()`。
+
 出处（读的是 crate 源码）：`put` 里的两条——已有的键不能走 `Table::insert`（它会调 `Key::fmt()`，把键前面的注释清掉），要用 `TableLike::entry`；行尾注释在值的 decor 后缀里（`parser/document.rs` 的 `parse_keyval`），所以换值时把旧值的 decor 抄给新值。小数的写法在 toml_write 0.1.2 的 `value.rs`：整数部分非零且小数为零写成 `45.0`，其余取最短十进制。
 
 - [ ] **Step 4：确认通过（第一组）**
@@ -936,9 +957,11 @@ Run: `cargo test -p resguard daemon::config_write`
 - [ ] **Step 5：提交（第一组）**
 
 ```bash
-git add crates/resguard
+git add crates/resguard Cargo.lock
 git commit -m "feat: 运行时修改写回配置文件（按原文改值、先校验、原子替换）"
 ```
+
+> 勘误（总览 E-21）：这一步加了 `toml_edit` 依赖，`Cargo.lock` 要一起提交。
 
 - [ ] **Step 6：写失败测试（第二组）**——`daemon/mod.rs` 追加 `pub mod settings;`；`daemon/settings.rs` 只写下面的测试模块
 
@@ -1385,11 +1408,13 @@ mod tests {
             assert!(!triggered, "暂停期内再次触发的只是延长，不重复报事件");
             storm = next;
         }
-        assert!(storm.holding(73_999));
-        assert!(!storm.holding(74_000));
+        assert!(storm.holding(72_999));
+        assert!(!storm.holding(73_000));
     }
 }
 ```
+
+> 勘误（总览 E-17）：第 4 次退出发生在 13_000，`STORM_HOLD_MS = 60_000`，暂停到 73_000；原写 `holding(73_999)` 与 `!holding(74_000)`，多算了 1000 毫秒。断言验证的仍是「暂停恰好在 hold_until 结束」。
 
 - [ ] **Step 2：确认失败**
 
@@ -1497,7 +1522,7 @@ mod tests {
     fn only_live_listeners_count_as_instances() {
         let dir = tempfile::tempdir().unwrap();
         let dead = dir.path().join("dead.sock");
-        std::fs::write(&dead, b"残留的 socket 文件").unwrap();
+        std::fs::write(&dead, "残留的 socket 文件").unwrap();
         let live = dir.path().join("live.sock");
         let _listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
         assert_eq!(listening([dead, live.clone(), dir.path().join("missing.sock")]), vec![live]);
@@ -1505,12 +1530,33 @@ mod tests {
 }
 ```
 
+> 勘误（总览 E-18）：含非 ASCII 的字节串字面量编译不过，改成普通字符串。
+
 `lock.rs` 只写：
 
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 「释放之后可以再拿」要等一等。同一进程里别的线程如果正处在 spawn 的 fork 与 exec 之间，
+    /// 那个子进程此刻继承着刚丢弃的锁文件或监听套接字（exec 时才关）：flock 仍被占着，socket 仍连得上。
+    /// 真实运行碰不上这个窗口：daemon 在启动之初、拉起任何子进程之前拿锁（Task 33）。
+    /// 只对 `AlreadyRunning` 重试，别的错误照常立刻返回。
+    fn acquire_once_released(dir: &Path) -> Result<InstanceLock, LockError> {
+        let deadline = std::time::Instant::now() + RELEASE_WAIT;
+        loop {
+            let result = acquire(dir);
+            if !matches!(result, Err(LockError::AlreadyRunning(_))) || std::time::Instant::now() >= deadline {
+                return result;
+            }
+            std::thread::sleep(RELEASE_POLL);
+        }
+    }
+
+    /// 等描述符真正释放的上限与间隔：继承窗口只是一次 spawn 的 fork→exec，通常几毫秒
+    const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+    const RELEASE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
     #[test]
     fn a_stale_socket_file_is_removed_once_the_lock_is_taken() {
@@ -1527,7 +1573,7 @@ mod tests {
         let lock = acquire(dir.path()).unwrap();
         assert_eq!(acquire(dir.path()).unwrap_err(), LockError::AlreadyRunning(paths::socket_path(dir.path())));
         drop(lock);
-        assert!(acquire(dir.path()).is_ok(), "释放之后可以再拿");
+        assert!(acquire_once_released(dir.path()).is_ok(), "释放之后可以再拿");
     }
 
     #[test]
@@ -1538,7 +1584,7 @@ mod tests {
         assert_eq!(acquire(dir.path()).unwrap_err(), LockError::AlreadyRunning(socket.clone()));
         assert!(socket.exists(), "别人的 socket 文件不动");
         drop(listener);
-        assert!(acquire(dir.path()).is_ok(), "监听者走了之后可以启动");
+        assert!(acquire_once_released(dir.path()).is_ok(), "监听者走了之后可以启动");
     }
 
     #[test]
@@ -1549,6 +1595,8 @@ mod tests {
     }
 }
 ```
+
+> 勘误（总览 E-44）：这个测试与 `a_live_listener_*` 在并行下偶发失败（`AlreadyRunning`）。同一测试进程里别的线程的 `spawn` 正处在 fork 与 exec 之间时，子进程继承着刚丢弃的锁文件或监听套接字，到 exec 才关，这段时间里 flock 仍被占、socket 仍连得上。生产不受影响（守护进程在拉起任何子进程之前就拿锁）。只动测试：加上有界重试的 `acquire_once_released`，用在两处「释放之后可以再拿」的断言上，断言消息不变。
 
 - [ ] **Step 2：确认失败**
 
@@ -1647,8 +1695,10 @@ impl fmt::Display for LockError {
 }
 
 /// 持有锁的句柄。丢弃即释放锁；`socket_path()` 是之后应当绑定的路径。
+#[derive(Debug)]
 pub struct InstanceLock {
-    file: File,
+    /// 只为持锁而活着：句柄不关，flock 就在，丢弃即释放。没有读它的地方，所以带下划线。
+    _file: File,
     socket_path: PathBuf,
 }
 
@@ -1685,6 +1735,8 @@ pub fn acquire(runtime_dir: &Path) -> Result<InstanceLock, LockError> {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-18、E-20）：`InstanceLock` 补 `#[derive(Debug)]`，测试的 `unwrap_err()` 要求 Ok 类型实现 Debug；`file` 从不被读取，改名 `_file` 并加注释。
+
 - [ ] **Step 4：确认通过**
 
 Run: `cargo test -p resguard daemon::paths daemon::lock`
@@ -1693,9 +1745,11 @@ Run: `cargo test -p resguard daemon::paths daemon::lock`
 - [ ] **Step 5：提交**
 
 ```bash
-git add crates/resguard
+git add crates/resguard Cargo.lock
 git commit -m "feat: 运行时目录与 flock 单实例保护"
 ```
+
+> 勘误（总览 E-21）：这一步加了 `libc` 依赖，`Cargo.lock` 要一起提交。
 
 ## Task 27：`resguard worker` 子命令
 
@@ -1715,7 +1769,7 @@ git commit -m "feat: 运行时目录与 flock 单实例保护"
 
 use std::io::Write;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use resguard_core::load::lines::{spawn_line_reader, Line};
@@ -1788,7 +1842,9 @@ fn wait_and_measure(pid: u32) -> (i32, f64) {
     (libc::WEXITSTATUS(status), seconds(usage.ru_utime) + seconds(usage.ru_stime))
 }
 
-/// 依次读 holder 的报告，直到 `accept` 认可；返回那个驻留量。最多等 10 秒。
+/// 依次读 holder 的报告，直到 `accept` 认可；返回那个驻留量。最多等 15 秒。
+/// holder 每 1 秒才回报一次，而且它的节拍比这边的等待起步晚：单次等满 1 秒没有报告是正常的，接着等。
+/// 只有 holder 退出或报告通道断开才算失败。
 fn wait_for_report(reports: &Receiver<Line>, accept: impl Fn(u64) -> bool) -> u64 {
     for _ in 0..15 {
         match reports.recv_timeout(Duration::from_secs(1)) {
@@ -1799,7 +1855,10 @@ fn wait_for_report(reports: &Receiver<Line>, accept: impl Fn(u64) -> bool) -> u6
                     return resident;
                 }
             }
-            Ok(Line::Eof) | Err(_) => panic!("holder 退出或报告通道断开，没有等到符合条件的报告"),
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Line::Eof) | Err(RecvTimeoutError::Disconnected) => {
+                panic!("holder 退出或报告通道断开，没有等到符合条件的报告")
+            }
         }
     }
     panic!("15 秒内没有等到符合条件的报告");
@@ -1852,6 +1911,8 @@ fn a_holder_without_a_block_size_refuses_to_run() {
 }
 ```
 
+> 勘误（总览 E-22）：`wait_for_report` 原把 `Err(_)` 与 `Line::Eof` 一起当成失败，可 `recv_timeout(1s)` 的 `Timeout` 也落在 `Err(_)` 里。holder 每 1 秒才回报一次，节拍又比测试的等待起步晚，测试稳定在 1.01 秒失败。改成 `Timeout` 接着等、只有 `Eof` 与 `Disconnected` 算失败；注释里的「10 秒」与循环、末尾 panic 的「15 秒」不一致，改成 15 秒。断言未动。
+
 - [ ] **Step 2：确认失败**——`main.rs` 还是不带子命令的骨架，`resguard worker …` 被 clap 拒绝（退出码 2）。
 
 Run: `cargo test -p resguard --test worker`
@@ -1865,10 +1926,12 @@ Run: `cargo test -p resguard --test worker`
 //! `resguard worker` 子命令的入口：守护进程把自己再拉起来一次，扮演 CPU worker 或内存 holder。
 //! 这里是子进程一侧的最后一道安全闸（规格 §7）：设不了 nice / oom_score_adj 就不干活。
 
-use std::io::{self, Write};
+use std::io;
 use std::time::Duration;
 
-use resguard_core::load::{self, clock::SystemClock, cpu_worker, lines, mem_holder, region::HoldRegion};
+#[cfg(target_os = "macos")]
+use resguard_core::load;
+use resguard_core::load::{clock::SystemClock, cpu_worker, lines, mem_holder, region::HoldRegion};
 
 /// 正常退出。
 pub const EXIT_OK: i32 = 0;
@@ -1949,6 +2012,8 @@ fn watch_parent(parent: Option<u32>) {
 fn watch_parent(_parent: Option<u32>) {}
 ```
 
+> 勘误（总览 E-23）：`Write` 没用到；`load::{self, …}` 的 `self` 只在 macOS 分支用到，Linux 上是未使用的导入（`-D warnings` 报错）。去掉 `Write`，`use resguard_core::load;` 加 `#[cfg(target_os = "macos")]`。
+
 `crates/resguard/src/main.rs` 整体替换为：
 
 ```rust
@@ -2016,8 +2081,9 @@ git commit -m "feat: resguard worker 子命令——CPU worker 与内存 holder 
 mod tests {
     use super::*;
 
+    /// `head` 是完整的起始行与响应头，以空行（`\r\n\r\n`）结尾；后面直接跟正文。
     fn message(head: &str, body: &str) -> Vec<u8> {
-        format!("{head}\r\n{body}").into_bytes()
+        format!("{head}{body}").into_bytes()
     }
 
     #[test]
@@ -2045,20 +2111,20 @@ mod tests {
 
     #[test]
     fn a_response_is_read_by_content_length() {
-        let mut bytes = message("HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n", r#"{"enabled":false}"#);
-        assert_eq!(read_response(&mut bytes).unwrap(), Response { status: 200, body: br#"{"enabled":false}"#.to_vec() });
+        let bytes = message("HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n", r#"{"enabled":false}"#);
+        assert_eq!(read_response(&mut bytes.as_slice()).unwrap(), Response { status: 200, body: br#"{"enabled":false}"#.to_vec() });
     }
 
     #[test]
     fn a_response_without_content_length_is_read_to_the_end() {
-        let mut bytes = message("HTTP/1.1 200 OK\r\n\r\n", "hello");
-        assert_eq!(read_response(&mut bytes).unwrap(), Response { status: 200, body: b"hello".to_vec() });
+        let bytes = message("HTTP/1.1 200 OK\r\n\r\n", "hello");
+        assert_eq!(read_response(&mut bytes.as_slice()).unwrap(), Response { status: 200, body: b"hello".to_vec() });
     }
 
     #[test]
     fn a_message_keeps_the_headers() {
-        let mut bytes = message("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 2\r\n\r\n", "ok");
-        let read = read_message(&mut bytes).unwrap();
+        let bytes = message("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 2\r\n\r\n", "ok");
+        let read = read_message(&mut bytes.as_slice()).unwrap();
         assert_eq!((read.status, read.body.clone()), (200, b"ok".to_vec()));
         // 名字一律小写、值去掉首尾空白；查的时候不分大小写
         assert_eq!(read.header("content-type"), Some("text/html"));
@@ -2068,8 +2134,8 @@ mod tests {
 
     #[test]
     fn a_chunked_response_is_rejected_instead_of_misread() {
-        let mut bytes = message("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "5\r\nhello\r\n0\r\n\r\n");
-        assert!(read_response(&mut bytes).unwrap_err().to_string().contains("分块"));
+        let bytes = message("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "5\r\nhello\r\n0\r\n\r\n");
+        assert!(read_response(&mut bytes.as_slice()).unwrap_err().to_string().contains("分块"));
     }
 
     #[test]
@@ -2088,6 +2154,8 @@ mod tests {
     }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-24、E-25）：E-24，四处把 `&mut Vec<u8>` 传给要求 `BufRead` 的函数（`Vec<u8>` 没实现 `BufRead`），改成同块里另外几处已有的 `&mut bytes.as_slice()`，相应去掉多余的 `mut`；E-25，`message` 在已经以空行结尾的 `head` 后面又多拼了一个 `\r\n`，三个读应答的测试必红，改成 `format!("{head}{body}")`。调用点与断言未动。
 
 - [ ] **Step 2：确认失败**
 
@@ -2241,7 +2309,7 @@ git commit -m "feat: 极简 HTTP/1.1 编解码"
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufReader, Write};
+    use std::io::{BufReader, ErrorKind, Write};
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc::Receiver;
 
@@ -2258,16 +2326,24 @@ mod tests {
             let path = dir.path().join("resguard.sock");
             let listener = UnixListener::bind(&path).unwrap();
             let (tx, request) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
+            std::thread::spawn(move || loop {
                 let (mut stream, _) = listener.accept().unwrap();
-                let _ = tx.send(http1::read_request(&mut BufReader::new(stream.try_clone().unwrap())).unwrap());
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let request = match http1::read_request(&mut reader) {
+                    Ok(request) => request,
+                    // 客户端找 socket 时先连一下再断开（connect_any 的探测）：这种连接上没有请求，等下一条
+                    Err(e) if e.kind() == ErrorKind::UnexpectedEof => continue,
+                    Err(e) => panic!("假服务端读不了请求：{e}"),
+                };
+                let _ = tx.send(request);
                 let _ = stream.write_all(respond.as_bytes());
+                return;
             });
             Self { _dir: dir, path, request }
         }
 
         fn client(&self) -> Client {
-            Client::connect_any(&[self.path.clone()]).unwrap()
+            Client::connect_any(std::slice::from_ref(&self.path)).unwrap()
         }
 
         fn request(&self) -> http1::Request {
@@ -2323,6 +2399,8 @@ mod tests {
 }
 ```
 
+> 勘误（总览 E-28）：假服务端原来只接受一条连接，而 `connect_any` 靠「连一下再断开」探测，它接到的正是那个立刻断开的探测连接，4 个用例稳定失败。改成接受循环，跳过起始行就读到 EOF 的探测连接；`&[self.path.clone()]` 是多余克隆，改 `std::slice::from_ref`。断言未动。
+
 - [ ] **Step 7：确认失败**
 
 Run: `cargo test -p resguard client`
@@ -2336,9 +2414,9 @@ Run: `cargo test -p resguard client`
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use resguard_api::http1;
@@ -2374,6 +2452,7 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
+#[derive(Debug)]
 pub struct Client {
     path: PathBuf,
 }
@@ -2462,10 +2541,14 @@ fn io_error(e: io::Error) -> ClientError {
 }
 ```
 
+> 勘误（总览 E-27）：`Path`、`Write` 两个导入没用到；`Client` 补 `#[derive(Debug)]`，测试的 `unwrap_err()` 要用。
+
 - [ ] **Step 9：确认通过**
 
 Run: `cargo test -p resguard client`
-预期：`5 passed`。
+预期：`6 passed`。
+
+> 勘误（总览 E-29）：过滤词 `client` 还命中 `daemon::paths::tests::clients_try_the_user_socket_before_the_system_one`，实际是 `6 passed`（客户端 5 个加 paths 1 个）。
 
 - [ ] **Step 10：提交**
 
@@ -2503,6 +2586,8 @@ use crate::http1;
 /// 起一个路由，发一个请求（`body` 为 `None` 时不带正文），读回整个应答。读超时 5 秒。
 pub fn call(router: Router, method: &str, path: &str, body: Option<&str>) -> http1::Message {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // tokio 不收阻塞模式的套接字：交给他之前先设成非阻塞
+    listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
@@ -2511,11 +2596,12 @@ pub fn call(router: Router, method: &str, path: &str, body: Option<&str>) -> htt
     });
     let stream = TcpStream::connect(addr).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let mut reader = BufReader::new(stream);
-    http1::write_request(&mut reader, method, path, body).unwrap();
-    http1::read_message(&mut reader).unwrap()
+    http1::write_request(&mut stream, method, path, body).unwrap();
+    http1::read_message(&mut BufReader::new(stream)).unwrap()
 }
 ```
+
+> 勘误（总览 E-30）：两处编译不过。`BufReader<TcpStream>` 没实现 `Write`，请求改成直接写到流上、再用 `BufReader` 读；tokio 1.54.2 不收阻塞模式的套接字（`from_std` 报错并提示 `tokio_allow_from_blocking_fd`），`bind` 之后先 `set_nonblocking(true)`。
 
 `router.rs` 只写下面的测试模块：
 
@@ -2525,7 +2611,7 @@ mod tests {
     use super::*;
 
     use resguard_core::model::Snapshot;
-    use resguard_core::store::{EventRow, HistoryPoint};
+    use resguard_core::store::HistoryPoint;
 
     /// 内存里的假守护进程：记下每个调用，按各端点的需要返回成功或错误。
     struct FakeBackend {
@@ -2653,7 +2739,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(json["control"]["worker_pids"], serde_json::json!([11, 12]));
         assert_eq!(json["memory"]["holder_pid"], 13);
-        assert_eq!(json["snapshot"]["mem_used"], 1 << 30);
+        assert_eq!(json["snapshot"]["mem_used"], 2u64 << 30);
         assert_eq!(json["http"]["listening"], true);
         assert_eq!(backend.calls(), vec!["status"]);
     }
@@ -2741,6 +2827,8 @@ mod tests {
     }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-31、E-32）：E-31，`EventRow` 没用到，去掉；**E-32，`status_returns_the_whole_state` 的断言与夹具自相矛盾**——夹具 `mem_used: 2 << 30`（`mem_total` 8 − `mem_available` 6，按 `Snapshot` 的定义自洽），断言却写 `1 << 30`。改断言为 `2u64 << 30`，夹具不动。
 
 - [ ] **Step 2：确认失败**
 
@@ -3251,9 +3339,9 @@ mod tests {
         assert_eq!((snapshot.cpu_total, snapshot.ts), (10.0, rig.now_ms));
         assert_eq!(kinds(&events), ["control", "control"], "worker 增加与 holder 启动各记一条");
         // 采样先进缓冲；shutdown 不等批量间隔，立即落盘
-        assert!(rig.core.history(None, None, rig.now_ms).unwrap().is_empty(), "还没到 5 秒批量提交");
+        assert!(rig.core.history(None, None, rig.now_ms + 1).unwrap().is_empty(), "还没到 5 秒批量提交");
         assert_eq!(kinds(&rig.core.shutdown(rig.now_ms)), ["info"]);
-        let points = rig.core.history(None, None, rig.now_ms).unwrap();
+        let points = rig.core.history(None, None, rig.now_ms + 1).unwrap();
         assert_eq!(points.iter().map(|point| point.ts).collect::<Vec<_>>(), [rig.now_ms]);
         let status = rig.core.status();
         assert_eq!(status.control.workers, 0, "shutdown 结束全部子进程");
@@ -3318,12 +3406,16 @@ mod tests {
 
     #[test]
     fn a_crashing_worker_storm_slows_the_loop_and_is_reported_once() {
-        // worker 的上限显式放宽到 64：默认上限跟着可见核数走，小机器上只有几个，D 会在风暴之前就顶到它，之后就验不出「暂停结束后 D 继续上调」
-        let config = config::parse("[control]\nmax_workers = 64\n[api]\nhttp_enabled = false\n").unwrap();
-        let mut rig = Rig::with_config(FakeCollector::steady(idle()), config);
+        // 第一拍 CPU 低于目标：D = 0.8，拉起 1 个 worker，它一启动就退。
+        // 之后的读数都落在目标带里，D 停在 0.8：等 4 次退出被回收的这段时间里 D 不会自己往上爬，
+        // 爬到哪儿也就与机器快慢无关。要是每拍都低于目标，D 按指数上涨，不到一秒就顶到上限，
+        // 机器一卡，「暂停结束后 D 继续上调」就验不出来。
+        let collector = FakeCollector::steady(low_memory());
+        collector.push(SampleResult::Data(Box::new(idle())));
+        let mut rig = Rig::new(collector);
+        std::fs::write(rig.dir.path().join("crash"), "cpu").unwrap();
         rig.tick();
         assert_eq!(rig.core.status().control.workers, 1);
-        std::fs::write(rig.dir.path().join("crash"), "cpu").unwrap();
         // 一分钟内第 4 次退出：进入暂停，报一次 error
         let events = rig.tick_until(|core| core.status().control.suspended);
         assert_eq!(storm_errors(&events), 1, "进入暂停时只报一次：{events:?}");
@@ -3335,8 +3427,12 @@ mod tests {
         assert!(status.control.suspended, "还在崩，暂停一直在延长");
         assert!(close(status.control.d, held_d), "暂停期内 D 不上调：{}", status.control.d);
         assert!(status.control.workers > 0, "崩溃的 worker 下一拍就补回");
-        // 不崩了：60 秒内没有新的退出，暂停结束，D 恢复上调
+        // 不崩了：60 秒内没有新的退出，暂停结束。读数回到目标带以下，D 恢复上调
         std::fs::write(rig.dir.path().join("crash"), "").unwrap();
+        // 够 tick_until 走满 150 拍：暂停期里的读数不要紧，暂停一结束那一拍的读数必须是「低于目标」
+        for _ in 0..150 {
+            rig.collector.push(SampleResult::Data(Box::new(idle())));
+        }
         let _ = rig.tick_until(|core| !core.status().control.suspended);
         let status = rig.core.status();
         assert!(status.control.d > held_d, "暂停结束后 D 继续上调：{}", status.control.d);
@@ -3406,7 +3502,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let collector = FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(low_memory()))]);
         let mut parts = parts(&collector, dir.path());
-        // 父目录不存在：库打不开。守护进程照样启动，只是存储降级
+        // 父目录的位置上是一个普通文件：库打不开（父目录只是不存在的话，`Store::open` 会顺手建出来）。守护进程照样启动，只是存储降级
+        std::fs::write(dir.path().join("nope"), b"not a directory").unwrap();
         parts.store_path = dir.path().join("nope").join("history.db");
         let (mut core, events) = DaemonCore::new(parts);
         assert_eq!(kinds(&events), ["info", "error"]);
@@ -3452,6 +3549,12 @@ mod tests {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-36、E-37、E-43）：
+>
+> - E-36：`a_broken_store_degrades_*` 的夹具「父目录不存在：库打不开」与子计划 2 的 `Store::open` 不符——它的契约是「父目录不存在时一并建出」，库照样打开。改成子计划 2 自己的测试用的办法：在父目录的位置放一个普通文件。四条断言未动。
+> - E-37：`Store::history` 的区间是半开的 `[from, to)`，而 `a_good_sample_drives_*` 让查询时刻等于采样时间戳，最新的点落在窗口外。两次 `history(None, None, …)` 的查询时刻改成采样后 1 毫秒。断言本身未动。
+> - E-43：`a_crashing_worker_storm_*` 偶发失败（本机 1/15 到 1/40）。原因在铺垫：每拍读数都低于目标，等 4 次崩溃退出被回收时 D 一直在涨，约 28 拍就顶到 `max_workers`；进程生灭偶尔一卡，D 先到上限，之后「继续上调」验不出。只改铺垫：crash 开关写在第一拍之前，第一拍给一个低于目标的读数（D = 0.8），之后读数落在目标带里；不再需要放宽 `max_workers`；清掉 crash 后补 150 拍低于目标的读数。8 条断言逐字未动，生产代码不动。
+
 测试的写法有四点要知道：
 
 - **不读真实时钟**：`tick` 的时间由 `Rig::tick` 每次加 1 秒，60 秒的暂停只要走 60 拍。`events_of` 连着走拍、中间不等；`settle` 与 `tick_until` 在两拍之间真实等 20 毫秒。
@@ -3478,7 +3581,7 @@ use resguard_api::proto::{ApiError, ControlView, EventDto, HistoryPointDto, Http
 use resguard_core::collector::{Collector, ProcIds, SampleResult};
 use resguard_core::config::Config;
 use resguard_core::controller::{cpu, memory, ControlDecision, Controller, MAX_CONSECUTIVE_FAILURES};
-use resguard_core::load::{LoadCommand, LoadEvent, LoadManager};
+use resguard_core::load::manager::{LoadCommand, LoadEvent, LoadManager};
 use resguard_core::model::Snapshot;
 use resguard_core::store::resilient::{Notice, StoreHandle};
 use resguard_core::store::StoreError;
@@ -3576,7 +3679,8 @@ impl DaemonCore {
         for notice in &notices {
             core.notice(now_ms, notice);
         }
-        (core, std::mem::take(&mut core.log))
+        let events = std::mem::take(&mut core.log);
+        (core, events)
     }
 
     /// 走一拍，返回这一拍产生的事件。
@@ -3620,7 +3724,7 @@ impl DaemonCore {
                 target_cpu: cpu.target,
                 deadband: cpu.deadband,
                 max_workers: cpu.max_workers,
-                zone: self.zone.map_or("warmup", cpu::Zone::label),
+                zone: self.zone.map_or("warmup", cpu::Zone::label).into(),
                 d: self.controller.cpu.d,
                 workers: pids.workers.len() as u32,
                 worker_pids: pids.workers,
@@ -3792,6 +3896,8 @@ fn store_error(error: StoreError) -> ApiError {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-33、E-34、E-35）：E-33，`LoadCommand` 等三个类型在 `load::manager` 里，`load` 模块根没有再导出；E-34，`ControlView.zone` 是 `String`，`Zone::label` 返回 `&'static str`，`.map_or(…)` 之后 `.into()`；E-35，`(core, std::mem::take(&mut core.log))` 从左到右求值，`core` 先被移走，改成先取 `events` 再组成元组。
+
 - [ ] **Step 4：确认通过**
 
 Run: `cargo test -p resguard daemon::core`
@@ -3908,9 +4014,11 @@ pub fn block_write_back(path: &Path) -> PathBuf {
         let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
         assert_eq!((view.target_cpu, view.overridden), (45.0, true), "写不进去：修改只在内存里生效，状态里看得出来");
+        // 新目标 45 高于夹具的 30%：下一拍多拉起一个 worker，那是回路的 control，不是命令的
         let events = rig.tick();
-        assert_eq!(kinds(&events), ["error", "control"], "{events:?}");
+        assert_eq!(kinds(&events), ["error", "control", "control"], "{events:?}");
         assert!(events[0].message.contains("运行时修改写回配置文件失败"), "{events:?}");
+        assert!(events[2].message.contains("CPU worker 数 0 → 1"), "{events:?}");
         assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "写不进去，文件没动");
         // null：放弃这份修改，回到文件里的值。没有要写的了，不碰文件，也就没有重载
         let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(None) };
@@ -3938,9 +4046,14 @@ pub fn block_write_back(path: &Path) -> PathBuf {
         let text = std::fs::read_to_string(&rig.config_path).unwrap();
         let parsed = config::parse(&text).unwrap();
         assert_eq!((parsed.control.target_cpu, parsed.api.http_enabled), (45.0, true), "{text}");
-        assert_eq!(kinds(&rig.tick()), ["info", "control"]);
+        // 目标还是 45，而夹具的 CPU 恒为 30%：D 每一拍继续上调，又多一个 worker（回路的 control）
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["info", "control", "control"], "{events:?}");
+        assert!(events[2].message.contains("CPU worker 数 1 → 2"), "{events:?}");
     }
 ```
+
+> 勘误（总览 E-41）：**这两个测试的预期事件序列漏了控制回路自己发的 `control`**，实测必红。新目标 45 高于夹具恒定的 30%：下一拍多拉起一个 worker，那是回路的 `control`，不是命令的。预期改成 `["error", "control", "control"]` 与 `["info", "control", "control"]`，并断言多出来的那条是 worker 数的变化。
 
 接下来是 HTTP 开关与清理：
 
@@ -3990,6 +4103,8 @@ pub fn block_write_back(path: &Path) -> PathBuf {
         let dir = tempfile::tempdir().unwrap();
         let collector = FakeCollector::steady(low_memory());
         let mut parts = parts(&collector, dir.path());
+        // 父目录的位置上是一个普通文件：库打不开（父目录只是不存在的话，`Store::open` 会顺手建出来）
+        std::fs::write(dir.path().join("nope"), b"not a directory").unwrap();
         parts.store_path = dir.path().join("nope").join("history.db");
         let (mut core, _) = DaemonCore::new(parts);
         assert_eq!(
@@ -3999,6 +4114,8 @@ pub fn block_write_back(path: &Path) -> PathBuf {
         core.shutdown(2_000);
     }
 ```
+
+> 勘误（总览 E-36）：`cleanup_on_a_degraded_store_is_unavailable` 用的是 Task 30 那个测试的同一份夹具，同改。
 
 最后三个看配置重载。`Rig::new` 已经把 `CONFIG` 记进去重，所以「同样的内容」不算重载；重载后的文本都带着 `http_enabled = false`，免得 HTTP 的应有状态在测试中途变掉。第一个测试重载进去的文本与磁盘上的文件不同——它模拟的是「文件被别人改了之后 SIGHUP」，只看内存这一侧：
 
@@ -4013,7 +4130,10 @@ pub fn block_write_back(path: &Path) -> PathBuf {
         // 运行时修改已经写回文件，内存与文件一致。之后文件被改了：重载之后以文件为准
         let text = "[control]\ntarget_cpu = 50.0\n[store]\nretention_days = 3\n[api]\nhttp_enabled = false\n";
         rig.core.reload_config(text.as_bytes(), rig.now_ms);
-        assert_eq!(kinds(&rig.tick()), ["info"]);
+        // 目标从 45 提到 50：这一拍再多一个 worker（回路的 control）
+        let events = rig.tick();
+        assert_eq!(kinds(&events), ["info", "control"], "{events:?}");
+        assert!(events[1].message.contains("CPU worker 数 1 → 2"), "{events:?}");
         assert_eq!(rig.core.status().control.target_cpu, 50.0);
         assert!(!rig.core.status().control.overridden);
         // 保留期立即生效：不带参数的清理用的是新值
@@ -4056,6 +4176,8 @@ pub fn block_write_back(path: &Path) -> PathBuf {
     }
 ```
 
+> 勘误（总览 E-41）：同上。重载把目标从 45 提到 50，这一拍再多一个 worker，预期改成 `["info", "control"]`。
+
 (4) `daemon/shared.rs` 只写下面的测试模块。API 调用放在另一个线程上，和运行时里的真实位置一致：
 
 ```rust
@@ -4074,11 +4196,11 @@ mod tests {
         let mut wanted = shared.http_wanted();
         assert!(!*wanted.borrow_and_update(), "启动时按配置：CONFIG 里 HTTP 是关的");
         // 开：马上通知 serve 一侧，不用等下一拍
-        shared.set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }, 1_000).unwrap();
+        shared.set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }).unwrap();
         assert!(wanted.has_changed().unwrap(), "开了开关要有通知");
         assert!(*wanted.borrow_and_update());
         // 还是开：不算变化。serve 一侧若被白白叫醒，会把好好的监听拆掉重来
-        shared.set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }, 2_000).unwrap();
+        shared.set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }).unwrap();
         assert!(!wanted.has_changed().unwrap(), "值没变不重复通知");
         // 配置重载把开关改回去：同样马上通知
         shared.reload_config(b"[api]\nhttp_enabled = false\n", 3_000);
@@ -4094,7 +4216,7 @@ mod tests {
         let shared = DaemonShared::new(core).into_shared();
         // 控制回路走拍：拉起 worker 与 holder
         assert_eq!(kinds(&shared.tick(1_000)), ["control", "control"]);
-        let status = Backend::status(&shared);
+        let status = shared.status();
         assert_eq!(status.control.workers, 1);
         assert!(status.memory.holder_alive);
         assert_eq!(status.uptime_ms, 1_000);
@@ -4106,16 +4228,18 @@ mod tests {
         };
         assert_eq!(api.join().unwrap(), 60.0);
         assert_eq!(kinds(&shared.tick(2_000)), ["info", "control", "control"], "写回之后的重载是一条 info");
-        assert_eq!(Backend::status(&shared).control.workers, 3, "新目标在下一拍生效");
+        assert_eq!(shared.status().control.workers, 3, "新目标在下一拍生效");
         // 事件真的写进了库：API 读得到
         let events = shared.events(Some(100)).unwrap();
         assert!(events.iter().any(|event| event.message.contains("target_cpu = 60.0")), "{events:?}");
         // 退出路径：shutdown 的事件照样拿得到
         assert_eq!(kinds(&shared.shutdown(3_000)), ["info"]);
-        assert!(!Backend::status(&shared).memory.holder_alive);
+        assert!(!shared.status().memory.holder_alive);
     }
 }
 ```
+
+> 勘误（总览 E-40）：两处调不通。`shared.set_http(&patch, now_ms)`——`Backend::set_http` 只有一个参数；`Backend::status(&shared)`——`shared` 是 `Arc<DaemonShared>`，按路径调 trait 方法推不出 impl（E0277）。两处都改成方法调用 `shared.set_http(&patch)` 与 `shared.status()`。断言未动。
 
 (5) `timefmt.rs` 只写下面的测试模块。`utc` 不看时区，结果处处相同；`local` 跟着系统时区走，只验形状与走向：
 
@@ -4148,9 +4272,11 @@ mod tests {
 
 - [ ] **Step 2：确认失败**
 
-Run: `cargo test -p resguard daemon timefmt`
+Run: `cargo test -p resguard -- daemon timefmt`
 
 预期：构建失败，`no method named control found for struct DaemonCore`（后面的 `prime_reload`、`http_wanted`、`DaemonShared`、`utc`、`local` 同样找不到）。
+
+> 勘误（总览 E-38）：`cargo test` 只收一个位置过滤词，改成 `cargo test -p resguard -- daemon timefmt`。
 
 - [ ] **Step 3：最小实现**——三个文件。
 
@@ -4160,11 +4286,13 @@ Run: `cargo test -p resguard daemon timefmt`
 
 ```rust
 use resguard_api::proto::{
-    ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, StatusResponse,
+    ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, MemoryView, StatusResponse,
 };
 use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
 use super::settings::WriteBack;
 ```
+
+> 勘误（总览 E-39）：导入清单漏了 `MemoryView`（`status()` 在用），补上。
 
 (b) `DaemonCore` 加一个字段（放在 `log` 之后），`new()` 的结构体字面量末尾同步加一行：
 
@@ -4425,7 +4553,8 @@ pub fn utc(ms: i64) -> String {
 
 /// Unix 毫秒 → 本地时间的 `YYYY-MM-DD HH:MM:SS`。时区取系统的；系统给不出时退回 UTC。
 pub fn local(ms: i64) -> String {
-    let secs = ms.div_euclid(1_000) as libc::time_t;
+    // 不写类型名：musl 目标上 `libc::time_t` 带 deprecated 标记，`-D warnings` 下是错误。类型由 `localtime_r` 的签名推出来
+    let secs = ms.div_euclid(1_000) as _;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 tm 的合法初值
     // SAFETY: 传入的是有效的 time_t 与可写的 tm；localtime_r 不用全局状态，线程安全。
     if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
@@ -4456,11 +4585,15 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 ```
 
+> 勘误（总览 E-42）：`libc::time_t` 在 musl 目标上是 deprecated（libc 0.2.191），musl 的 `-D warnings` 下编译不过。改成 `as _`，目标类型由 `localtime_r` 的参数推出。
+
 - [ ] **Step 4：确认通过**
 
-Run: `cargo test -p resguard daemon timefmt`
+Run: `cargo test -p resguard -- daemon timefmt`
 
 预期：`daemon::core` 为 `22 passed`（Task 30 的 11 个加本任务的 11 个），`daemon::shared` 为 `2 passed`，`timefmt` 为 `2 passed`。
+
+> 勘误（总览 E-38）：`cargo test` 只收一个位置过滤词，改成 `cargo test -p resguard -- daemon timefmt`。
 
 哪个失败先看：
 
@@ -4483,6 +4616,9 @@ git commit -m "feat: 控制命令、配置重载与 DaemonShared"
 **Files:**
 - Create: `crates/resguard/src/daemon/serve.rs`
 - Modify: `crates/resguard/src/daemon/mod.rs`（加 `pub mod serve;`）
+- Modify: `crates/resguard/Cargo.toml`（加 `axum = { workspace = true }`）
+
+> 勘误（总览 E-47）：`serve.rs` 直接用 `axum::Router` 与 `axum::serve`，而 `resguard` 这个 crate 的依赖里没有 `axum`（只有 `resguard-api` 有，也没有再导出）。`crates/resguard/Cargo.toml` 加 `axum = { workspace = true }`。
 
 > 规格 §5.1：Unix socket 常驻，HTTP 可开关，两者共用同一路由。socket 文件权限 0600、退出时删掉（总览 D-17）；HTTP 的启停跟随「应有状态」（Task 31 的 `http_wanted`），起不来时面板上要看得出来是「开着，但没在监听」。
 >
@@ -4505,7 +4641,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixStream;
 
-    use resguard_api::{api_router, http1};
+    use resguard_api::{http1, router::api_router};
     use resguard_api::proto::{HttpPatch, Patch};
 
     use crate::daemon::core::{DaemonCore, Event};
@@ -4544,7 +4680,7 @@ mod tests {
 
     /// 在后台线程的单线程运行时里跑 `supervise_http`（重试间隔 100 毫秒）。`wanted` 的发送端被丢弃时它自己退出。
     fn supervisor(wanted: watch::Receiver<bool>, listen: &str, shared: Arc<DaemonShared>) -> std::thread::JoinHandle<()> {
-        let router = api_router(Arc::clone(&shared));
+        let router = api_router(shared.clone());
         let listen = listen.to_owned();
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
@@ -4584,7 +4720,7 @@ mod tests {
     fn the_unix_socket_is_private_serves_the_api_and_is_removed_on_exit() {
         let dir = tempfile::tempdir().unwrap();
         let harness = Harness::new();
-        let router = api_router(Arc::clone(&harness.shared));
+        let router = api_router(harness.shared.clone());
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
         let probe = dir.path().join("resguard.sock");
         let path = probe.clone();
@@ -4611,6 +4747,19 @@ mod tests {
         assert!(error.to_string().contains("过长"), "{error}");
         let inner = dir.path().join("a\0b");
         assert!(unix_addr(&inner).is_err(), "路径里不能有 NUL");
+    }
+
+    #[test]
+    fn a_path_already_taken_by_another_file_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resguard.sock");
+        std::fs::write(&path, "别人的文件").unwrap();
+        let harness = Harness::new();
+        let router = api_router(harness.shared.clone());
+        // 要在运行时里调用（`from_std` 的要求）
+        let error = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(serve_unix(&path, router)).expect_err("地址已被占用");
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse, "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "别人的文件", "绑定失败：那个位置上的文件不是我们建的，不动它");
     }
 
     #[test]
@@ -4668,6 +4817,8 @@ mod tests {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-45、E-46、E-48）：E-45，`api_router` 定义在 `router` 模块里，crate 根没有再导出；E-48，`api_router` 要 `Arc<dyn Backend>`，`Arc::clone(&shared)` 的返回类型推不回去，改成方法调用，`Arc<DaemonShared>` 在实参处加宽，断言未动；E-46，`a_path_already_taken_by_another_file_is_left_alone` 是新增的：绑定成功之后再出错要删掉绑定建出的 socket 文件，绑定没成功则不动那个位置上的文件，这一条计划里没有测试守着。
+
 - [ ] **Step 2：确认失败**
 
 Run: `cargo test -p resguard daemon::serve`
@@ -4681,6 +4832,7 @@ Run: `cargo test -p resguard daemon::serve`
 
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{FromRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -4695,7 +4847,7 @@ use resguard_core::time::now_ms;
 use super::shared::DaemonShared;
 
 /// socket 文件的权限。socket 上的 API 不鉴权，连得上就能改目标：只让本用户连（总览 D-17）。
-const SOCKET_MODE: libc::mode_t = 0o600;
+const SOCKET_MODE: u32 = 0o600;
 /// 等待连接的队列长度。
 const BACKLOG: libc::c_int = 128;
 
@@ -4718,26 +4870,33 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     UnixListener::from_std(listener)
 }
 
-/// 建 socket 并绑定、监听，返回描述符。任何一步出错都先关掉描述符再返回。
+/// 建 socket 并绑定、监听，返回描述符。任何一步出错都先收尾再返回：描述符关掉，绑定建出的 socket 文件删掉。
 ///
-/// 顺序是建 socket → 设 close-on-exec → 改权限 → 绑定 → 开始监听。不能用 `std::net::UnixListener::bind`：
-/// 它一返回别人就能连，改权限就晚了。
+/// 顺序是建 socket → 设 close-on-exec → 绑定 → 改权限 → 开始监听。不能用 `std::net::UnixListener::bind`：
+/// 它一返回别人就能连，改权限就晚了；这里先改权限再监听，监听之前谁也连不上（实测 ECONNREFUSED）。
+///
+/// 权限改的是路径，不是描述符。macOS 上对 socket 描述符调 `fchmod` 一律 EINVAL，绑定前后都一样，
+/// 绑定建出的文件是 0777 去掉 umask（常见 755）；按路径 `chmod` 在 macOS 与 Linux 上都行。
 unsafe fn bind_raw(path: &Path) -> io::Result<RawFd> {
     let fd: RawFd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    let ready = unix_addr(path).and_then(|(addr, length)| {
+    // 绑定成功过，这个位置上的文件就是我们建出来的
+    let mut created = false;
+    let bound = unix_addr(path).and_then(|(addr, length)| {
         // 子进程不该继承监听 socket：worker 与 holder 是 exec 出来的，close-on-exec 随之生效
         if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if libc::fchmod(fd, SOCKET_MODE) != 0 {
             return Err(io::Error::last_os_error());
         }
         if libc::bind(fd, &addr as *const libc::sockaddr_un as *const libc::sockaddr, length) != 0 {
             return Err(io::Error::last_os_error());
         }
+        created = true;
+        Ok(())
+    });
+    let ready = bound.and_then(|()| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))?;
         if libc::listen(fd, BACKLOG) != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -4745,6 +4904,11 @@ unsafe fn bind_raw(path: &Path) -> io::Result<RawFd> {
     });
     if let Err(error) = ready {
         libc::close(fd);
+        // 没走到监听就删掉它，不留一个没人管的 socket。
+        // 绑定就没成功（地址已被占用、路径不合法）：那里的东西不是我们的，不动
+        if created {
+            let _ = std::fs::remove_file(path);
+        }
         return Err(error);
     }
     Ok(fd)
@@ -4847,11 +5011,15 @@ pub async fn supervise_http(mut wanted: watch::Receiver<bool>, listen: &str, rou
 }
 ```
 
+> 勘误（总览 E-46）：**`bind_raw` 是生产代码的改动。** 计划的顺序是「建 socket → close-on-exec → 改权限 → `bind` → `listen`」，macOS 上走不通：对 socket 描述符调 `fchmod` 一律 EINVAL，绑定前后都一样，`serve_unix` 必然返回 Invalid argument，守护进程起不来；按计划顺序绑定建出的文件是 755。改成「建 socket → close-on-exec → `bind` → 按路径 `chmod 0600` → `listen`」。保证不变：监听之前 `connect` 是 ECONNREFUSED，权限收紧之后才开始监听；`SOCKET_MODE` 相应从 `libc::mode_t` 改为 `u32`。
+
 - [ ] **Step 4：确认通过**
 
 Run: `cargo test -p resguard daemon::serve`
 
-预期：`4 passed`，单个耗时几十毫秒到一秒（占用端口的那个要等 100 毫秒的重试）。
+预期：`5 passed`，单个耗时几十毫秒到一秒（占用端口的那个要等 100 毫秒的重试）。
+
+> 勘误（总览 E-46）：多了上面那个测试，这一步是 `5 passed`。
 
 哪个失败先看：
 
@@ -4861,9 +5029,11 @@ Run: `cargo test -p resguard daemon::serve`
 - [ ] **Step 5：提交**
 
 ```bash
-git add crates/resguard/src
+git add Cargo.lock crates/resguard/Cargo.toml crates/resguard/src
 git commit -m "feat: Unix socket 与可开关的 HTTP 监听"
 ```
+
+> 勘误（总览 E-47）：加了 `axum` 依赖，`Cargo.toml` 与 `Cargo.lock` 一并提交。
 
 ## Task 33：`resguard daemon`——启动、单实例与退出
 
@@ -4899,7 +5069,9 @@ fn help_lists_the_daemon_and_hides_internal_switches() {
 }
 ```
 
-(2) `daemon/mod.rs` 追加 `pub mod config_file;`、`pub mod launch;`；`crates/resguard/src/lib.rs` 追加 `pub mod cli;`。
+(2) `daemon/mod.rs` 追加 `pub mod config_file;`。（`pub mod launch;` 与 `crates/resguard/src/lib.rs` 的 `pub mod cli;` 挪到 Step 3 建了文件之后再加，见下方勘误。）
+
+> 勘误（总览 E-50）：`launch.rs`、`cli.rs` 要到 Step 3 才建，两行声明现在加的话整个 crate 以 E0583 编译不过，Step 2 预期的 `cannot find function resolve` 根本到不了。
 
 (3) `daemon/config_file.rs` 只写下面的测试模块。三个环境变量都指进临时目录，不碰机器上真实的配置。共五个测试：前四个找文件，最后一个定写回的目标（总览 §4）：
 
@@ -5017,6 +5189,7 @@ mod tests {
 // 每个测试文件只用到这里的一部分。
 #![allow(dead_code)]
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -5031,7 +5204,8 @@ pub const ONE_WORKER: &str = "[control]\ntarget_cpu = 90.0\nmax_workers = 1\n[me
 
 /// 一个在跑的守护进程，连同它的临时目录。字段顺序有意如此：先结束进程，再清目录。
 pub struct Daemon {
-    child: Child,
+    /// `Child::try_wait` 要 `&mut`，而探测闭包借走的是整个 `&self`：包一层，`&self` 的方法里也查得到子进程状态。
+    child: RefCell<Child>,
     pub root: PathBuf,
     pub config_path: PathBuf,
     pub socket: PathBuf,
@@ -5049,7 +5223,7 @@ impl Daemon {
         let stderr = dir.path().join("stderr.log");
         let child = spawn(&dir.path().join("config.toml"), dir.path(), Stdio::from(std::fs::File::create(&stderr).unwrap()));
         let daemon = Self {
-            child,
+            child: RefCell::new(child),
             root: dir.path().to_path_buf(),
             config_path: dir.path().join("config.toml"),
             socket: dir.path().join("resguard.sock"),
@@ -5062,7 +5236,7 @@ impl Daemon {
 
     /// 连上它的 socket。
     pub fn client(&self) -> Result<Client, ClientError> {
-        Client::connect_any(&[self.socket.clone()])
+        Client::connect_any(std::slice::from_ref(&self.socket))
     }
 
     /// 最新的状态；连不上（还没起好，或已经退出）是 `None`。
@@ -5086,7 +5260,7 @@ impl Daemon {
             assert!(
                 Instant::now() < deadline,
                 "10 秒内没能{what}。子进程状态 {:?}；stderr：\n{}",
-                self.child.try_wait().expect("查询子进程状态"),
+                self.child.borrow_mut().try_wait().expect("查询子进程状态"),
                 self.stderr_text()
             );
             std::thread::sleep(Duration::from_millis(50));
@@ -5110,7 +5284,7 @@ impl Daemon {
     pub fn restart(&mut self) -> Option<i32> {
         let (code, _) = self.signal(libc::SIGTERM);
         let stderr = std::fs::OpenOptions::new().append(true).open(&self.stderr).unwrap();
-        self.child = spawn(&self.config_path, &self.root, Stdio::from(stderr));
+        *self.child.borrow_mut() = spawn(&self.config_path, &self.root, Stdio::from(stderr));
         code
     }
 
@@ -5121,19 +5295,19 @@ impl Daemon {
 
     fn send(&self, signal: libc::c_int) {
         // SAFETY: pid 是本测试拉起的子进程；信号由调用方指定。
-        assert_eq!(unsafe { libc::kill(self.child.id() as libc::pid_t, signal) }, 0, "发信号失败：{}", std::io::Error::last_os_error());
+        assert_eq!(unsafe { libc::kill(self.child.borrow().id() as libc::pid_t, signal) }, 0, "发信号失败：{}", std::io::Error::last_os_error());
     }
 
     /// 等它退出（最多 10 秒），返回退出码。到时不退就强杀并失败。
     fn wait_exit(&mut self) -> Option<i32> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let status = loop {
-            if let Some(status) = self.child.try_wait().expect("查询子进程状态") {
+            if let Some(status) = self.child.borrow_mut().try_wait().expect("查询子进程状态") {
                 break status;
             }
             if Instant::now() >= deadline {
                 let stderr = self.stderr_text();
-                ensure_dead(&mut self.child);
+                ensure_dead(&mut self.child.borrow_mut());
                 panic!("10 秒内没有退出。stderr：\n{stderr}");
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -5145,7 +5319,7 @@ impl Daemon {
 impl Drop for Daemon {
     /// 测试失败时不留下还在跑的守护进程。
     fn drop(&mut self) {
-        ensure_dead(&mut self.child);
+        ensure_dead(&mut self.child.borrow_mut());
     }
 }
 
@@ -5169,6 +5343,8 @@ pub fn spawn(config_path: &Path, runtime_dir: &Path, stderr: Stdio) -> Child {
         .expect("拉起 resguard daemon")
 }
 ```
+
+> 勘误（2026-12-16，总览 E-51、E-56）：E-51，`child: Child` 加 `poll(&self)` 调 `self.child.try_wait()`，而 `try_wait` 要 `&mut`（E0596）；把 `poll` 改成 `&mut self` 又与借走 `&self` 的探测闭包冲突（E0502），`wait_for` 也跟着要 `&mut`，Task 34 的测试全是 `daemon.wait_for(...)`。字段改成 `RefCell<Child>`，计划的方法签名一个没动；E-56，`&[self.socket.clone()]` 是多余克隆（clippy），改成 `std::slice::from_ref`。
 
 (5) `crates/resguard/tests/daemon.rs`：
 
@@ -5431,7 +5607,10 @@ pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
         match std::fs::read(&path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
-                return config::parse(&text).map(|config| Source::File { path, bytes, config }).map_err(|error| Unusable { path, error });
+                return match config::parse(&text) {
+                    Ok(config) => Ok(Source::File { path, bytes, config }),
+                    Err(error) => Err(Unusable { path, error }),
+                };
             }
             // 没有这个文件：看下一个位置；全部落空则用默认值
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -5454,7 +5633,8 @@ pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
 /// 用户配置的位置：`$XDG_CONFIG_HOME/resguard/config.toml`；没设就是 `~/.config/resguard/config.toml`。
 /// 两个环境变量都没有时没有用户级的位置，只剩系统级的那一个。
 fn user_config(env: &Env) -> Option<PathBuf> {
-    let dir = match &env.xdg_config_home {
+    // 设了但是空的，按没设处理。判断放在这里而不只放在 `Env::from_env`：手工构造的 `Env` 也要守这条
+    let dir = match env.xdg_config_home.as_deref().filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => env.home.as_ref().map(|home| PathBuf::from(home).join(".config"))?,
     };
@@ -5475,6 +5655,8 @@ pub fn write_target(env: &Env, system: bool) -> Option<PathBuf> {
 }
 ```
 
+> 勘误（2026-12-16，总览 E-52、E-53）：E-52，`resolve` 里 `map` 与 `map_err` 两个闭包都移动 `path`（E0382），改成 `match`，三种结果不变；E-53，计划自己的实现与测试打架——测试 `xdg_config_home_beats_home_and_home_beats_the_system_file` 的末段要求「`$XDG_CONFIG_HOME` 设了但是空的按没设处理」，`user_config` 加上空值判断。生产行为不变：`Env::from_env` 本来就把空值滤掉了，受影响的只有手工构造的 `Env`。
+
 `daemon/launch.rs`：
 
 ```rust
@@ -5491,8 +5673,8 @@ use std::time::Duration;
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
-use resguard_api::{api_router, proto::Backend};
-use resguard_core::{collector, config, paths, time::now_ms};
+use resguard_api::{proto::Backend, router::api_router};
+use resguard_core::{collector, config, time::now_ms};
 
 use super::{
     config_file::{self, Source, Unusable},
@@ -5597,7 +5779,8 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
 /// 以 root 运行的是系统实例（总览 D-19）：没有配置文件时，运行时修改写到系统级位置。
 fn is_root() -> bool {
     // SAFETY: geteuid 只读进程自己的有效用户号，不碰内存，哪儿都能调。
-    unsafe { libc::geteuid() } == 0
+    let euid = unsafe { libc::geteuid() };
+    euid == 0
 }
 
 /// 别的运行时目录里还有实例在运行（定案 M3）：只告警，不拒绝启动。
@@ -5632,7 +5815,7 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
         Ok(signals) => signals,
         Err(error) => return failed(format!("注册不了信号处理：{error}")),
     };
-    let backend: Arc<dyn Backend> = Arc::clone(shared);
+    let backend: Arc<dyn Backend> = shared.clone();
     let router = api_router(backend);
     let unix = serve::serve_unix(socket, router.clone());
     tokio::pin!(unix);
@@ -5677,6 +5860,10 @@ fn stopped(served: io::Result<()>) -> String {
     }
 }
 ```
+
+> 勘误（2026-12-16，总览 E-45、E-49、E-54、E-55）：E-45，`api_router` 从 `router` 模块导入；E-49，`resguard_core` 没有 `paths` 模块，它是本 crate 的 `daemon::paths`，从 `super` 导入；E-54，`Arc::clone(shared)` 同 E-48，改成 `shared.clone()`；E-55，函数尾表达式写成 `unsafe { … } == 0` 解析不过，先把 `euid` 绑定到局部变量。
+>
+> 另（总览 E-50）：Step 1(2) 挪过来的两行声明在这一步加——`daemon/mod.rs` 追加 `pub mod launch;`，`crates/resguard/src/lib.rs` 追加 `pub mod cli;`。
 
 - [ ] **Step 4：确认通过**
 
@@ -5764,7 +5951,7 @@ fn config_with_target(target: u32) -> String {
 
 #[test]
 fn a_change_seen_by_both_sighup_and_the_watcher_reloads_only_once() {
-    let mut daemon = Daemon::start(&config_with_target(30));
+    let daemon = Daemon::start(&config_with_target(30));
     daemon.write_config(&config_with_target(40), false);
     daemon.hang_up();
     assert_eq!(daemon.wait_for(|status| status.control.target_cpu == 40.0, "SIGHUP 触发重载").control.target_cpu, 40.0);
@@ -5784,7 +5971,7 @@ fn a_change_seen_by_both_sighup_and_the_watcher_reloads_only_once() {
 
 #[test]
 fn an_edited_file_is_reloaded_without_a_signal_and_unchanged_content_is_not() {
-    let mut daemon = Daemon::start(&config_with_target(30));
+    let daemon = Daemon::start(&config_with_target(30));
     // 编辑器常见的保存方式：写临时文件再改名
     daemon.write_config(&config_with_target(45), true);
     assert_eq!(daemon.wait_for(|status| status.control.target_cpu == 45.0, "文件监听触发重载").control.target_cpu, 45.0);
@@ -5816,6 +6003,8 @@ fn a_rejected_reload_keeps_the_old_config_and_says_why() {
 }
 ```
 
+> 勘误（总览 E-58）：前两个测试只调 `&self` 的方法，`let mut daemon` 的 `mut` 是多余的（`-D warnings` 报错），去掉。第三个测试调 `signal(&mut self)`，保留。
+
 - [ ] **Step 2：确认失败**
 
 Run: `cargo test -p resguard --test daemon_reload`
@@ -5831,9 +6020,11 @@ use tokio::sync::mpsc;
 ```
 
 ```rust
-/// 文件监听事件的去抖窗口（`config::WATCH_DEBOUNCE_MS` 换成 `Duration`）。
-const WATCH_QUIET: Duration = Duration::from_millis(config::WATCH_DEBOUNCE_MS as u64);
+/// 文件监听事件的去抖窗口（`config::reload::WATCH_DEBOUNCE_MS` 换成 `Duration`）。
+const WATCH_QUIET: Duration = Duration::from_millis(config::reload::WATCH_DEBOUNCE_MS as u64);
 ```
+
+> 勘误（总览 E-57）：常量定义在 `config::reload` 里，`config` 模块根没有再导出，写成 `config::reload::WATCH_DEBOUNCE_MS`。
 
 (b) `Ready` 加一个字段（放在 `events` 之后），`start()` 里开头相应改动（写回的目标 `write_to` 与 `Parts` 里的一样，Task 33）：
 
@@ -5896,7 +6087,7 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
     let _watcher = watch_config(config_file.as_deref(), move || {
         let _ = reload_tx.send(());
     });
-    let backend: Arc<dyn Backend> = Arc::clone(shared);
+    let backend: Arc<dyn Backend> = shared.clone();
     let router = api_router(backend);
     let unix = serve::serve_unix(socket, router.clone());
     tokio::pin!(unix);
@@ -5962,6 +6153,8 @@ fn reload(shared: &DaemonShared, config_file: Option<&Path>) {
     }
 }
 ```
+
+> 勘误（总览 E-54）：`Arc::clone(shared)` 同 Task 33，改成 `shared.clone()`。
 
 - [ ] **Step 4：确认通过**
 
