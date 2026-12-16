@@ -5,3 +5,4 @@ pub mod proto;
 pub mod router;
 #[cfg(test)]
 pub mod testsupport;
+pub mod web;
