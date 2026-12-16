@@ -91,7 +91,6 @@ pub struct AggReport {
 
 pub struct Store {
     conn: Connection,
-    path: PathBuf,
 }
 
 impl Store {
@@ -107,7 +106,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", 1)?;
         conn.execute_batch(schema::SCHEMA_SQL)?;
-        Ok(Self { conn, path: path.to_path_buf() })
+        Ok(Self { conn })
     }
 
     /// 打开库；遇到损坏就把旧库改名为 `<原文件>.corrupt-<ts>`，新建空库。
