@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# 同一分支上有新推送时，取消还在跑的旧一轮
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: cargo test --workspace
+      - run: node --test web/test/model.test.mjs web/test/csv.test.mjs web/test/chart.test.mjs web/test/view.test.mjs web/test/api.test.mjs web/test/latest.test.mjs web/test/page.test.mjs
+      - run: bash scripts/build-static.test.sh
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: mlugg/setup-zig@v1
+      - uses: taiki-e/install-action@cargo-zigbuild
+      - run: bash scripts/build-static.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resguard
+          path: dist/
+
+  # 规格 §8 的 e2e：在 Linux 容器里跑真守护进程，满 10 分钟
+  e2e:
+    runs-on: ubuntu-latest
+    container: rust:1-slim-bookworm
+    steps:
+      # 精简镜像里没有 git，checkout 要用
+      - run: apt-get update && apt-get install -y --no-install-recommends git
+      - uses: actions/checkout@v4
+      - run: cargo test --release -p resguard --test e2e -- --ignored --nocapture
