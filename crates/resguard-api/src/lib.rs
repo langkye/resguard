@@ -2,3 +2,6 @@
 
 pub mod http1;
 pub mod proto;
+pub mod router;
+#[cfg(test)]
+pub mod testsupport;
