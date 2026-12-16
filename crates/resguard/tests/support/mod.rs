@@ -15,7 +15,8 @@ use resguard_api::proto::{EventDto, StatusResponse};
 /// 控制与内存维持都关掉：守护进程只采样，最省机器。不需要负载子进程的测试用它。
 pub const QUIET: &str = "[control]\nenabled = false\n[memory]\nenabled = false\n";
 /// 真的拉起一个 worker：目标 90%、上限 1 个。除非机器本来就快满载，否则第一个成功采样之后就有 worker。
-pub const ONE_WORKER: &str = "[control]\ntarget_cpu = 90.0\nmax_workers = 1\n[memory]\nenabled = false\n";
+pub const ONE_WORKER: &str =
+    "[control]\ntarget_cpu = 90.0\nmax_workers = 1\n[memory]\nenabled = false\n";
 
 /// 一个在跑的守护进程，连同它的临时目录。字段顺序有意如此：先结束进程，再清目录。
 pub struct Daemon {
@@ -33,10 +34,18 @@ impl Daemon {
     /// 库文件与 HTTP 开关由这里统一给出（HTTP 关着），`sections` 接在后面。
     pub fn start(sections: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let text = format!("[store]\npath = \"{}\"\n[api]\nhttp_enabled = false\n{}", dir.path().join("history.db").display(), sections);
+        let text = format!(
+            "[store]\npath = \"{}\"\n[api]\nhttp_enabled = false\n{}",
+            dir.path().join("history.db").display(),
+            sections
+        );
         std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let stderr = dir.path().join("stderr.log");
-        let child = spawn(&dir.path().join("config.toml"), dir.path(), Stdio::from(std::fs::File::create(&stderr).unwrap()));
+        let child = spawn(
+            &dir.path().join("config.toml"),
+            dir.path(),
+            Stdio::from(std::fs::File::create(&stderr).unwrap()),
+        );
         let daemon = Self {
             child: RefCell::new(child),
             root: dir.path().to_path_buf(),
@@ -98,7 +107,10 @@ impl Daemon {
     /// 新进程的 stderr 接在同一个文件后面。
     pub fn restart(&mut self) -> Option<i32> {
         let (code, _) = self.signal(libc::SIGTERM);
-        let stderr = std::fs::OpenOptions::new().append(true).open(&self.stderr).unwrap();
+        let stderr = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&self.stderr)
+            .unwrap();
         *self.child.borrow_mut() = spawn(&self.config_path, &self.root, Stdio::from(stderr));
         code
     }
@@ -121,24 +133,43 @@ impl Daemon {
 
     /// 等一条 `accept` 认可的事件出现，返回它。事件新的在前，所以先看到的是最新的那条。
     pub fn wait_for_event(&self, accept: impl Fn(&EventDto) -> bool, what: &str) -> EventDto {
-        self.poll(what, || self.client().ok()?.events(None).ok()?.into_iter().find(|event| accept(event)))
+        self.poll(what, || {
+            self.client()
+                .ok()?
+                .events(None)
+                .ok()?
+                .into_iter()
+                .find(|event| accept(event))
+        })
     }
 
     /// 事件里「配置已重载」的条数。
     pub fn reloads(&self) -> usize {
-        self.client().unwrap().events(None).unwrap().iter().filter(|event| event.message == "配置已重载").count()
+        self.client()
+            .unwrap()
+            .events(None)
+            .unwrap()
+            .iter()
+            .filter(|event| event.message == "配置已重载")
+            .count()
     }
 
     fn send(&self, signal: libc::c_int) {
         // SAFETY: pid 是本测试拉起的子进程；信号由调用方指定。
-        assert_eq!(unsafe { libc::kill(self.child.borrow().id() as libc::pid_t, signal) }, 0, "发信号失败：{}", std::io::Error::last_os_error());
+        assert_eq!(
+            unsafe { libc::kill(self.child.borrow().id() as libc::pid_t, signal) },
+            0,
+            "发信号失败：{}",
+            std::io::Error::last_os_error()
+        );
     }
 
     /// 等它退出（最多 10 秒），返回退出码。到时不退就强杀并失败。
     fn wait_exit(&mut self) -> Option<i32> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let status = loop {
-            if let Some(status) = self.child.borrow_mut().try_wait().expect("查询子进程状态") {
+            if let Some(status) = self.child.borrow_mut().try_wait().expect("查询子进程状态")
+            {
                 break status;
             }
             if Instant::now() >= deadline {

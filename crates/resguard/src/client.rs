@@ -31,9 +31,15 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ClientError::Connect(message) | ClientError::Io(message) | ClientError::Protocol(message) => write!(f, "{message}"),
+            ClientError::Connect(message)
+            | ClientError::Io(message)
+            | ClientError::Protocol(message) => write!(f, "{message}"),
             ClientError::Api(body) => {
-                if body.field.is_empty() { write!(f, "{}", body.message) } else { write!(f, "{}：{}", body.field, body.message) }
+                if body.field.is_empty() {
+                    write!(f, "{}", body.message)
+                } else {
+                    write!(f, "{}：{}", body.field, body.message)
+                }
             }
         }
     }
@@ -58,11 +64,26 @@ impl Client {
             .iter()
             .find(|path| UnixStream::connect(path).is_ok())
             .map(|path| Client { path: path.clone() })
-            .ok_or_else(|| ClientError::Connect(format!("连不上守护进程（尝试过 {}）。守护进程没在运行？", candidates.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join("、"))))
+            .ok_or_else(|| {
+                ClientError::Connect(format!(
+                    "连不上守护进程（尝试过 {}）。守护进程没在运行？",
+                    candidates
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                ))
+            })
     }
 
-    pub fn request(&self, method: &str, path: &str, body: Option<&str>) -> Result<http1::Response, ClientError> {
-        let mut stream = UnixStream::connect(&self.path).map_err(|e| ClientError::Connect(format!("连不上 {}：{e}", self.path.display())))?;
+    pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<http1::Response, ClientError> {
+        let mut stream = UnixStream::connect(&self.path)
+            .map_err(|e| ClientError::Connect(format!("连不上 {}：{e}", self.path.display())))?;
         stream.set_read_timeout(Some(TIMEOUT)).map_err(io_error)?;
         stream.set_write_timeout(Some(TIMEOUT)).map_err(io_error)?;
         http1::write_request(&mut stream, method, path, body).map_err(io_error)?;
@@ -73,8 +94,16 @@ impl Client {
         self.get_json("/api/status")
     }
 
-    pub fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>) -> Result<Vec<HistoryPointDto>, ClientError> {
-        let query = [("from", from_ms), ("to", to_ms)].into_iter().filter_map(|(name, value)| value.map(|value| format!("{name}={value}"))).collect::<Vec<_>>().join("&");
+    pub fn history(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<HistoryPointDto>, ClientError> {
+        let query = [("from", from_ms), ("to", to_ms)]
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|value| format!("{name}={value}")))
+            .collect::<Vec<_>>()
+            .join("&");
         let separator = if query.is_empty() { "" } else { "?" };
         self.get_json(&format!("/api/history{separator}{query}"))
     }
@@ -102,8 +131,14 @@ impl Client {
         decode(self.request("GET", path, None)?)
     }
 
-    fn send_json<T: serde::de::DeserializeOwned>(&self, method: &str, path: &str, body: &impl serde::Serialize) -> Result<T, ClientError> {
-        let text = serde_json::to_string(body).map_err(|e| ClientError::Protocol(format!("请求体编码失败：{e}")))?;
+    fn send_json<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl serde::Serialize,
+    ) -> Result<T, ClientError> {
+        let text = serde_json::to_string(body)
+            .map_err(|e| ClientError::Protocol(format!("请求体编码失败：{e}")))?;
         decode(self.request(method, path, Some(&text))?)
     }
 }
@@ -114,10 +149,19 @@ fn decode<T: serde::de::DeserializeOwned>(response: http1::Response) -> Result<T
         return match serde_json::from_slice::<ErrorBody>(&response.body) {
             Ok(body) => Err(ClientError::Api(body)),
             // 没有错误体的应答：把原文带上，不要把它当成一次成功的空应答
-            Err(_) => Err(ClientError::Protocol(format!("HTTP {}：{}", response.status, String::from_utf8_lossy(&response.body)))),
+            Err(_) => Err(ClientError::Protocol(format!(
+                "HTTP {}：{}",
+                response.status,
+                String::from_utf8_lossy(&response.body)
+            ))),
         };
     }
-    serde_json::from_slice(&response.body).map_err(|e| ClientError::Protocol(format!("HTTP {} 的应答不是预期的 JSON：{e}", response.status)))
+    serde_json::from_slice(&response.body).map_err(|e| {
+        ClientError::Protocol(format!(
+            "HTTP {} 的应答不是预期的 JSON：{e}",
+            response.status
+        ))
+    })
 }
 
 /// 编解码层的 `InvalidData`（不是 HTTP、分块）算协议错误；超时、断连算 IO 错误。
@@ -162,7 +206,11 @@ mod tests {
                 let _ = stream.write_all(respond.as_bytes());
                 return;
             });
-            Self { _dir: dir, path, request }
+            Self {
+                _dir: dir,
+                path,
+                request,
+            }
         }
 
         fn client(&self) -> Client {
@@ -175,48 +223,113 @@ mod tests {
     }
 
     fn answer(status: &str, body: &str) -> String {
-        format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
     }
 
     #[test]
     fn a_put_sends_json_and_decodes_the_view() {
-        let server = FakeServer::start(answer("200 OK", r#"{"enabled":false,"listen":"127.0.0.1:7788","listening":false,"overridden":true}"#));
-        let view = server.client().set_http(&HttpPatch { enabled: Patch::Set(Some(false)) }).unwrap();
-        assert_eq!(view, HttpView { enabled: false, listen: "127.0.0.1:7788".into(), listening: false, overridden: true });
-        assert_eq!(server.request(), http1::Request { method: "PUT".into(), path: "/api/http".into(), body: r#"{"enabled":false}"#.into() });
+        let server = FakeServer::start(answer(
+            "200 OK",
+            r#"{"enabled":false,"listen":"127.0.0.1:7788","listening":false,"overridden":true}"#,
+        ));
+        let view = server
+            .client()
+            .set_http(&HttpPatch {
+                enabled: Patch::Set(Some(false)),
+            })
+            .unwrap();
+        assert_eq!(
+            view,
+            HttpView {
+                enabled: false,
+                listen: "127.0.0.1:7788".into(),
+                listening: false,
+                overridden: true
+            }
+        );
+        assert_eq!(
+            server.request(),
+            http1::Request {
+                method: "PUT".into(),
+                path: "/api/http".into(),
+                body: r#"{"enabled":false}"#.into()
+            }
+        );
     }
 
     #[test]
     fn an_error_status_comes_back_as_the_error_body() {
-        let server = FakeServer::start(answer("400 Bad Request", r#"{"code":"invalid_request","message":"必须在 1–99 之间","field":"control.target_cpu"}"#));
-        let error = server.client().control(&ControlPatch::default()).unwrap_err();
-        assert_eq!(error, ClientError::Api(ErrorBody { code: "invalid_request".into(), message: "必须在 1–99 之间".into(), field: "control.target_cpu".into() }));
+        let server = FakeServer::start(answer(
+            "400 Bad Request",
+            r#"{"code":"invalid_request","message":"必须在 1–99 之间","field":"control.target_cpu"}"#,
+        ));
+        let error = server
+            .client()
+            .control(&ControlPatch::default())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ClientError::Api(ErrorBody {
+                code: "invalid_request".into(),
+                message: "必须在 1–99 之间".into(),
+                field: "control.target_cpu".into()
+            })
+        );
     }
 
     #[test]
     fn queries_and_bodies_follow_the_api_shapes() {
         let server = FakeServer::start(answer("200 OK", "[]"));
-        assert_eq!(server.client().history(Some(1_000), None).unwrap(), Vec::new());
+        assert_eq!(
+            server.client().history(Some(1_000), None).unwrap(),
+            Vec::new()
+        );
         assert_eq!(server.request().path, "/api/history?from=1000");
 
         let server = FakeServer::start(answer("200 OK", "[]"));
         assert_eq!(server.client().events(None).unwrap(), Vec::new());
-        assert_eq!(server.request(), http1::Request { method: "GET".into(), path: "/api/events".into(), body: String::new() });
+        assert_eq!(
+            server.request(),
+            http1::Request {
+                method: "GET".into(),
+                path: "/api/events".into(),
+                body: String::new()
+            }
+        );
 
-        let server = FakeServer::start(answer("200 OK", r#"{"older_than_days":7,"samples_1m":0,"events":0}"#));
+        let server = FakeServer::start(answer(
+            "200 OK",
+            r#"{"older_than_days":7,"samples_1m":0,"events":0}"#,
+        ));
         server.client().cleanup(&CleanupBody::default()).unwrap();
-        assert_eq!(server.request().body, "{}", "不带参数的清理：请求体是空对象");
+        assert_eq!(
+            server.request().body,
+            "{}",
+            "不带参数的清理：请求体是空对象"
+        );
     }
 
     #[test]
     fn no_listener_is_a_connect_error_that_lists_the_candidates() {
-        let error = Client::connect_any(&[PathBuf::from("/nonexistent/a.sock"), PathBuf::from("/nonexistent/b.sock")]).unwrap_err();
+        let error = Client::connect_any(&[
+            PathBuf::from("/nonexistent/a.sock"),
+            PathBuf::from("/nonexistent/b.sock"),
+        ])
+        .unwrap_err();
         assert_eq!(error, ClientError::Connect("连不上守护进程（尝试过 /nonexistent/a.sock、/nonexistent/b.sock）。守护进程没在运行？".into()));
     }
 
     #[test]
     fn a_garbage_answer_is_a_protocol_error() {
         let server = FakeServer::start("才不是 HTTP\r\n\r\n".to_string());
-        assert_eq!(server.client().status(), Err(ClientError::Protocol("不是 HTTP 状态行：才不是 HTTP".into())));
+        assert_eq!(
+            server.client().status(),
+            Err(ClientError::Protocol(
+                "不是 HTTP 状态行：才不是 HTTP".into()
+            ))
+        );
     }
 }

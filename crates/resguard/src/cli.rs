@@ -7,7 +7,11 @@ use clap::{Parser, Subcommand};
 use crate::daemon::worker_main::WorkerRole;
 
 #[derive(Parser)]
-#[command(name = "resguard", version, about = "把 CPU 与内存利用率维持在设定水平线的轻量守护进程")]
+#[command(
+    name = "resguard",
+    version,
+    about = "把 CPU 与内存利用率维持在设定水平线的轻量守护进程"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,

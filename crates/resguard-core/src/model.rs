@@ -70,8 +70,20 @@ mod tests {
     #[test]
     fn json_uses_snake_case_column_names() {
         let text = serde_json::to_string(&sample()).unwrap();
-        for key in ["cpu_total", "cpu_iowait", "cpu_cores", "mem_available", "swap_used", "loadavg15", "load_worker", "load_holder"] {
-            assert!(text.contains(&format!("\"{key}\":")), "缺少字段 {key}: {text}");
+        for key in [
+            "cpu_total",
+            "cpu_iowait",
+            "cpu_cores",
+            "mem_available",
+            "swap_used",
+            "loadavg15",
+            "load_worker",
+            "load_holder",
+        ] {
+            assert!(
+                text.contains(&format!("\"{key}\":")),
+                "缺少字段 {key}: {text}"
+            );
         }
     }
 

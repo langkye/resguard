@@ -7,11 +7,21 @@ use resguard_core::model::Snapshot;
 const GIB: u64 = 1024 * 1024 * 1024;
 
 fn cpu_off() -> cpu::CpuConfig {
-    cpu::CpuConfig { enabled: false, target: 0.0, deadband: 0.0, max_workers: 0 }
+    cpu::CpuConfig {
+        enabled: false,
+        target: 0.0,
+        deadband: 0.0,
+        max_workers: 0,
+    }
 }
 
 fn memory_off() -> memory::MemConfig {
-    memory::MemConfig { enabled: false, target_percent: 0.0, deadband_percent: 0.0, safety_floor_percent: 0.0 }
+    memory::MemConfig {
+        enabled: false,
+        target_percent: 0.0,
+        deadband_percent: 0.0,
+        safety_floor_percent: 0.0,
+    }
 }
 
 /// 被控对象：整机 CPU = 外部负载 + 真实增益 × 本区间生效的 D，带一阶滞后与 ±0.2 个百分点的测量噪声。
@@ -25,11 +35,20 @@ struct Plant {
 
 impl Plant {
     fn new(ncpu: usize, external: f32) -> Self {
-        Self { ncpu, external, true_gain: 100.0 / ncpu as f32, measured: external, seed: 0x2545_F491_4F6C_DD1D }
+        Self {
+            ncpu,
+            external,
+            true_gain: 100.0 / ncpu as f32,
+            measured: external,
+            seed: 0x2545_F491_4F6C_DD1D,
+        }
     }
 
     fn noise(&mut self) -> f32 {
-        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.seed = self
+            .seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.seed >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.4
     }
 
@@ -68,7 +87,12 @@ impl CpuSim {
         Self {
             plant: Plant::new(ncpu, 0.0),
             controller: Controller::new(ncpu),
-            cpu_cfg: cpu::CpuConfig { enabled: true, target, deadband: 5.0, max_workers: ncpu as u32 },
+            cpu_cfg: cpu::CpuConfig {
+                enabled: true,
+                target,
+                deadband: 5.0,
+                max_workers: ncpu as u32,
+            },
             current_d: 0.0,
         }
     }
@@ -78,7 +102,13 @@ impl CpuSim {
             .map(|_| {
                 // 测得的是"当前生效的 D"带来的负载；决策算出的新 D 从下一个区间开始生效（H1 第二点）
                 let snapshot = self.plant.observe(self.current_d);
-                let decision = self.controller.on_sample(&snapshot, &WorkerState::NONE, &self.cpu_cfg, &memory_off(), 0);
+                let decision = self.controller.on_sample(
+                    &snapshot,
+                    &WorkerState::NONE,
+                    &self.cpu_cfg,
+                    &memory_off(),
+                    0,
+                );
                 self.current_d = decision.cpu.d;
                 (snapshot, decision)
             })
@@ -87,7 +117,10 @@ impl CpuSim {
 }
 
 fn inside_fraction(rows: &[(Snapshot, ControlDecision)], target: f32, deadband: f32) -> f32 {
-    let inside = rows.iter().filter(|(s, _)| (s.cpu_total - target).abs() <= deadband).count();
+    let inside = rows
+        .iter()
+        .filter(|(s, _)| (s.cpu_total - target).abs() <= deadband)
+        .count();
     inside as f32 / rows.len().max(1) as f32
 }
 
@@ -98,7 +131,10 @@ fn target_steps_converge_into_the_deadband_on_four_cores() {
         sim.cpu_cfg.target = target;
         let rows = sim.run(150);
         let fraction = inside_fraction(&rows[30..], target, 5.0);
-        assert!(fraction >= 0.95, "目标 {target}：调节时间后死区内占比 {fraction}");
+        assert!(
+            fraction >= 0.95,
+            "目标 {target}：调节时间后死区内占比 {fraction}"
+        );
     }
 }
 
@@ -109,7 +145,10 @@ fn an_external_load_jump_is_absorbed_by_reducing_d() {
     sim.plant.external = 20.0; // 外部负载抬高 20 个百分点
     let rows = sim.run(60);
     assert!(inside_fraction(&rows[30..], 30.0, 5.0) >= 0.95);
-    assert!(rows.last().unwrap().1.cpu.d < 0.6, "外部负载升高后 D 应下调");
+    assert!(
+        rows.last().unwrap().1.cpu.d < 0.6,
+        "外部负载升高后 D 应下调"
+    );
     sim.plant.external = 0.0;
     let rows = sim.run(60);
     assert!(inside_fraction(&rows[30..], 30.0, 5.0) >= 0.95);
@@ -123,7 +162,10 @@ fn gain_drift_is_tracked_by_the_online_estimate() {
     let rows = sim.run(150);
     assert!(inside_fraction(&rows[60..], 30.0, 5.0) >= 0.95);
     let gain = sim.controller.cpu.gain;
-    assert!((12.0..=13.0).contains(&gain), "增益估计应跟到 12.5 附近，实际 {gain}");
+    assert!(
+        (12.0..=13.0).contains(&gain),
+        "增益估计应跟到 12.5 附近，实际 {gain}"
+    );
 }
 
 #[test]
@@ -133,8 +175,13 @@ fn low_core_machines_do_not_oscillate_between_worker_counts() {
         let mut sim = CpuSim::new(ncpu, 30.0);
         sim.run(80);
         let rows = sim.run(300);
-        let counts: std::collections::BTreeSet<u32> = rows.iter().map(|(_, d)| d.cpu.desired_workers).collect();
-        assert_eq!(counts.len(), 1, "{ncpu} 核：worker 数在稳定后仍在变化 {counts:?}");
+        let counts: std::collections::BTreeSet<u32> =
+            rows.iter().map(|(_, d)| d.cpu.desired_workers).collect();
+        assert_eq!(
+            counts.len(),
+            1,
+            "{ncpu} 核：worker 数在稳定后仍在变化 {counts:?}"
+        );
         assert!(inside_fraction(&rows, 30.0, 5.0) >= 0.95, "{ncpu} 核");
     }
 }
@@ -153,9 +200,17 @@ fn saturation_holds_the_cap_and_reports_it() {
 #[test]
 fn ten_failed_samples_pause_the_loop_and_three_good_ones_resume_it() {
     let mut controller = Controller::new(4);
-    let cfg = cpu::CpuConfig { enabled: true, target: 30.0, deadband: 5.0, max_workers: 4 };
+    let cfg = cpu::CpuConfig {
+        enabled: true,
+        target: 30.0,
+        deadband: 5.0,
+        max_workers: 4,
+    };
     let low = Plant::new(4, 0.0).observe(0.0);
-    let first = controller.on_sample(&low, &WorkerState::NONE, &cfg, &memory_off(), 0).cpu.d;
+    let first = controller
+        .on_sample(&low, &WorkerState::NONE, &cfg, &memory_off(), 0)
+        .cpu
+        .d;
     for i in 1..10 {
         assert!(!controller.on_failure(), "第 {i} 次失败不应触发暂停");
     }
@@ -165,7 +220,10 @@ fn ten_failed_samples_pause_the_loop_and_three_good_ones_resume_it() {
         paused.push(controller.on_sample(&low, &WorkerState::NONE, &cfg, &memory_off(), 0));
     }
     assert!(paused[0].paused && paused[1].paused);
-    assert!((paused[0].cpu.d - first).abs() < 1e-6 && (paused[1].cpu.d - first).abs() < 1e-6, "暂停期 D 不动");
+    assert!(
+        (paused[0].cpu.d - first).abs() < 1e-6 && (paused[1].cpu.d - first).abs() < 1e-6,
+        "暂停期 D 不动"
+    );
     assert!(paused[2].resumed && !paused[2].paused);
     assert!(paused[2].cpu.d > first, "恢复后的第一个样本应继续调节");
 }
@@ -179,7 +237,11 @@ struct MemPlant {
 impl MemPlant {
     fn observe(&mut self, target: u64) -> Snapshot {
         let step = (target as i64 - self.resident as i64).clamp(-(512 << 20), 512 << 20);
-        self.resident = if target < self.resident { target } else { (self.resident as i64 + step) as u64 };
+        self.resident = if target < self.resident {
+            target
+        } else {
+            (self.resident as i64 + step) as u64
+        };
         let used = self.external + self.resident;
         Snapshot {
             ts: 0,
@@ -210,9 +272,17 @@ struct MemSim {
 impl MemSim {
     fn new() -> Self {
         Self {
-            plant: MemPlant { external: GIB, resident: 0 },
+            plant: MemPlant {
+                external: GIB,
+                resident: 0,
+            },
             controller: Controller::new(4),
-            cfg: memory::MemConfig { enabled: true, target_percent: 40.0, deadband_percent: 3.0, safety_floor_percent: 12.0 },
+            cfg: memory::MemConfig {
+                enabled: true,
+                target_percent: 40.0,
+                deadband_percent: 3.0,
+                safety_floor_percent: 12.0,
+            },
             now_ms: 0,
         }
     }
@@ -221,8 +291,12 @@ impl MemSim {
     fn tick(&mut self) -> ControlDecision {
         self.now_ms += 1000;
         let snapshot = self.plant.observe(self.controller.mem.held_cmd);
-        let load = WorkerState { holder_resident: self.plant.resident, holder_alive: true };
-        self.controller.on_sample(&snapshot, &load, &cpu_off(), &self.cfg, self.now_ms)
+        let load = WorkerState {
+            holder_resident: self.plant.resident,
+            holder_alive: true,
+        };
+        self.controller
+            .on_sample(&snapshot, &load, &cpu_off(), &self.cfg, self.now_ms)
     }
 }
 
@@ -235,9 +309,15 @@ fn memory_converges_to_the_target_and_stays_inside_the_deadband() {
         sim.tick();
         largest_step = largest_step.max(sim.controller.mem.held_cmd.abs_diff(before));
     }
-    assert!(largest_step <= 64 * 1024 * 1024, "单 tick 变化 {largest_step}");
+    assert!(
+        largest_step <= 64 * 1024 * 1024,
+        "单 tick 变化 {largest_step}"
+    );
     let used = sim.plant.external + sim.plant.resident;
-    assert!((used as i64 - 32 * GIB as i64 / 10).abs() <= (3 * 8 * GIB / 100) as i64, "used {used}");
+    assert!(
+        (used as i64 - 32 * GIB as i64 / 10).abs() <= (3 * 8 * GIB / 100) as i64,
+        "used {used}"
+    );
 }
 
 #[test]
@@ -260,6 +340,9 @@ fn the_safety_floor_releases_and_refill_resumes_at_half_rate() {
         sim.tick();
         largest_step = largest_step.max(sim.controller.mem.held_cmd.abs_diff(before));
     }
-    assert!(largest_step <= 32 * 1024 * 1024, "恢复期每 tick 不超过 32 MiB，实际 {largest_step}");
+    assert!(
+        largest_step <= 32 * 1024 * 1024,
+        "恢复期每 tick 不超过 32 MiB，实际 {largest_step}"
+    );
     assert_eq!(sim.controller.mem.phase, memory::MemPhase::Normal);
 }

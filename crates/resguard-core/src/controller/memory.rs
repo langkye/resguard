@@ -63,7 +63,16 @@ pub struct MemState {
 
 impl MemState {
     pub fn new() -> Self {
-        Self { held_cmd: 0, phase: MemPhase::Normal, last_available: u64::MAX, holder_expected: false, trips: 0, backoff_until: 0, normal_ticks: 0, suspended_until: 0 }
+        Self {
+            held_cmd: 0,
+            phase: MemPhase::Normal,
+            last_available: u64::MAX,
+            holder_expected: false,
+            trips: 0,
+            backoff_until: 0,
+            normal_ticks: 0,
+            suspended_until: 0,
+        }
     }
 }
 
@@ -100,47 +109,110 @@ pub fn block_size_for(mem_total: u64) -> usize {
 }
 
 /// 一个 tick。`held_res` 是 holder 上报的实际驻留量；`holder_alive` 为 false 表示 holder 进程不在。
-pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cfg: &MemConfig, now_ms: i64, allow_change: bool) -> (MemState, MemAction) {
+pub fn step(
+    state: MemState,
+    s: &Snapshot,
+    held_res: u64,
+    holder_alive: bool,
+    cfg: &MemConfig,
+    now_ms: i64,
+    allow_change: bool,
+) -> (MemState, MemAction) {
     if !cfg.enabled {
-        let off = MemState { held_cmd: 0, phase: MemPhase::Normal, holder_expected: false, ..state };
-        return (off, MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: false });
+        let off = MemState {
+            held_cmd: 0,
+            phase: MemPhase::Normal,
+            holder_expected: false,
+            ..state
+        };
+        return (
+            off,
+            MemAction {
+                target_bytes: 0,
+                rebuild_holder: false,
+                holder_needed: false,
+            },
+        );
     }
     let total = s.mem_total;
     let floor = pct_bytes(total, cfg.safety_floor_percent);
-    let resume = pct_bytes(total, cfg.safety_floor_percent + FLOOR_RESUME_MARGIN_PERCENT);
+    let resume = pct_bytes(
+        total,
+        cfg.safety_floor_percent + FLOOR_RESUME_MARGIN_PERCENT,
+    );
     let suspended = now_ms < state.suspended_until;
 
     // 定案 M1：holder 被 OOM 杀或异常退出后 held 立即清零——旧进程的内存已不存在。
     if state.holder_expected && !holder_alive {
         // 退出时处于底线状态，或上一个采样点尚未回到恢复线：转入"底线触发"，等恢复线；否则下一 tick 直接重建。
-        let to_floor = matches!(state.phase, MemPhase::FloorTripped | MemPhase::Backoff) || state.last_available < resume;
+        let to_floor = matches!(state.phase, MemPhase::FloorTripped | MemPhase::Backoff)
+            || state.last_available < resume;
         let entered_floor = to_floor && state.phase != MemPhase::FloorTripped;
         let next = MemState {
             held_cmd: 0,
-            phase: if to_floor { MemPhase::FloorTripped } else { state.phase },
+            phase: if to_floor {
+                MemPhase::FloorTripped
+            } else {
+                state.phase
+            },
             trips: state.trips.saturating_add(u32::from(entered_floor)),
             normal_ticks: 0,
             last_available: s.mem_available,
             holder_expected: false,
             ..state
         };
-        return (next, MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: true });
+        return (
+            next,
+            MemAction {
+                target_bytes: 0,
+                rebuild_holder: false,
+                holder_needed: true,
+            },
+        );
     }
 
     // 安全底线优先于目标；回到恢复线之后先退避一段，等待结束才按减半速率重填。
     let (phase, backoff_until) = match state.phase {
-        MemPhase::Normal | MemPhase::Recovering if s.mem_available < floor => (MemPhase::FloorTripped, state.backoff_until),
-        MemPhase::FloorTripped if s.mem_available >= resume => (MemPhase::Backoff, now_ms + backoff_ms(state.trips)),
+        MemPhase::Normal | MemPhase::Recovering if s.mem_available < floor => {
+            (MemPhase::FloorTripped, state.backoff_until)
+        }
+        MemPhase::FloorTripped if s.mem_available >= resume => {
+            (MemPhase::Backoff, now_ms + backoff_ms(state.trips))
+        }
         // 等待期内内存又吃紧：回到触发态，重新等恢复线
-        MemPhase::Backoff if s.mem_available < resume => (MemPhase::FloorTripped, state.backoff_until),
-        MemPhase::Backoff if now_ms >= state.backoff_until => (MemPhase::Recovering, state.backoff_until),
+        MemPhase::Backoff if s.mem_available < resume => {
+            (MemPhase::FloorTripped, state.backoff_until)
+        }
+        MemPhase::Backoff if now_ms >= state.backoff_until => {
+            (MemPhase::Recovering, state.backoff_until)
+        }
         other => (other, state.backoff_until),
     };
     let entered_floor = phase == MemPhase::FloorTripped && state.phase != MemPhase::FloorTripped;
-    let trips = if entered_floor { state.trips.saturating_add(1) } else { state.trips };
+    let trips = if entered_floor {
+        state.trips.saturating_add(1)
+    } else {
+        state.trips
+    };
     if matches!(phase, MemPhase::FloorTripped | MemPhase::Backoff) {
-        let next = MemState { held_cmd: 0, phase, trips, backoff_until, normal_ticks: 0, last_available: s.mem_available, holder_expected: state.holder_expected, ..state };
-        return (next, MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: true });
+        let next = MemState {
+            held_cmd: 0,
+            phase,
+            trips,
+            backoff_until,
+            normal_ticks: 0,
+            last_available: s.mem_available,
+            holder_expected: state.holder_expected,
+            ..state
+        };
+        return (
+            next,
+            MemAction {
+                target_bytes: 0,
+                rebuild_holder: false,
+                holder_needed: true,
+            },
+        );
     }
 
     // S1：死区以实测利用率为准。误差 = 目标 − mem_used。
@@ -148,20 +220,57 @@ pub fn step(state: MemState, s: &Snapshot, held_res: u64, holder_alive: bool, cf
     let inside = err.unsigned_abs() <= pct_bytes(total, cfg.deadband_percent);
     let held_cmd = if allow_change && !suspended && !inside {
         // 速率限幅：恢复期减半
-        let (up, down) = if phase == MemPhase::Recovering { (STEP_UP_BYTES / 2, STEP_DOWN_BYTES / 2) } else { (STEP_UP_BYTES, STEP_DOWN_BYTES) };
+        let (up, down) = if phase == MemPhase::Recovering {
+            (STEP_UP_BYTES / 2, STEP_DOWN_BYTES / 2)
+        } else {
+            (STEP_UP_BYTES, STEP_DOWN_BYTES)
+        };
         // M4：需要的驻留量 = 实际驻留 + 误差。命令量向它逼近，单 tick 不超过限幅。
-        (err + held_res as i64).clamp(state.held_cmd as i64 - down as i64, state.held_cmd as i64 + up as i64).max(0) as u64
+        (err + held_res as i64)
+            .clamp(
+                state.held_cmd as i64 - down as i64,
+                state.held_cmd as i64 + up as i64,
+            )
+            .max(0) as u64
     } else {
         state.held_cmd
     };
-    let phase = if phase == MemPhase::Recovering && inside { MemPhase::Normal } else { phase };
+    let phase = if phase == MemPhase::Recovering && inside {
+        MemPhase::Normal
+    } else {
+        phase
+    };
     // 退避复位：Normal 连续满 60 tick
-    let normal_ticks = if phase == MemPhase::Normal { state.normal_ticks.saturating_add(1) } else { 0 };
-    let trips = if normal_ticks >= BACKOFF_RESET_NORMAL_TICKS { 0 } else { state.trips };
+    let normal_ticks = if phase == MemPhase::Normal {
+        state.normal_ticks.saturating_add(1)
+    } else {
+        0
+    };
+    let trips = if normal_ticks >= BACKOFF_RESET_NORMAL_TICKS {
+        0
+    } else {
+        state.trips
+    };
     let rebuild_holder = !holder_alive && held_cmd > 0 && !suspended;
     let holder_expected = state.holder_expected || rebuild_holder;
-    let next = MemState { held_cmd, phase, trips, backoff_until, normal_ticks, last_available: s.mem_available, holder_expected, ..state };
-    (next, MemAction { target_bytes: held_cmd, rebuild_holder, holder_needed: true })
+    let next = MemState {
+        held_cmd,
+        phase,
+        trips,
+        backoff_until,
+        normal_ticks,
+        last_available: s.mem_available,
+        holder_expected,
+        ..state
+    };
+    (
+        next,
+        MemAction {
+            target_bytes: held_cmd,
+            rebuild_holder,
+            holder_needed: true,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -174,7 +283,12 @@ mod tests {
     const TARGET: u64 = 32 * GIB / 10;
 
     fn cfg() -> MemConfig {
-        MemConfig { enabled: true, target_percent: 40.0, deadband_percent: 3.0, safety_floor_percent: 12.0 }
+        MemConfig {
+            enabled: true,
+            target_percent: 40.0,
+            deadband_percent: 3.0,
+            safety_floor_percent: 12.0,
+        }
     }
 
     /// 8 GiB 机器：目标 3277 MiB，死区 246 MiB，底线 983 MiB，恢复线 1229 MiB。
@@ -200,7 +314,11 @@ mod tests {
 
     /// 持有 `held` 字节、holder 在位的常规状态。
     fn filled(held: u64) -> MemState {
-        MemState { held_cmd: held, holder_expected: true, ..MemState::new() }
+        MemState {
+            held_cmd: held,
+            holder_expected: true,
+            ..MemState::new()
+        }
     }
 
     #[test]
@@ -214,7 +332,15 @@ mod tests {
     #[test]
     fn releasing_is_limited_to_128_mib_per_tick() {
         let held = 300 * MIB;
-        let (next, _) = step(filled(held), &snap(TARGET + held), held, true, &cfg(), 0, true);
+        let (next, _) = step(
+            filled(held),
+            &snap(TARGET + held),
+            held,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.held_cmd, held - 128 * MIB);
     }
 
@@ -222,9 +348,25 @@ mod tests {
     fn inside_the_memory_deadband_the_hold_does_not_change() {
         // S1：deadband_percent = 3 → 8 GiB 的 3% = 246 MiB
         let held = GIB;
-        let (next, _) = step(filled(held), &snap(TARGET + 200 * MIB), held, true, &cfg(), 0, true);
+        let (next, _) = step(
+            filled(held),
+            &snap(TARGET + 200 * MIB),
+            held,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.held_cmd, held);
-        let (next, _) = step(filled(held), &snap(TARGET - 200 * MIB), held, true, &cfg(), 0, true);
+        let (next, _) = step(
+            filled(held),
+            &snap(TARGET - 200 * MIB),
+            held,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.held_cmd, held);
     }
 
@@ -233,13 +375,29 @@ mod tests {
         // M4：命令 1024 MiB，但只有 600 MiB 真正驻留（其余被换出），利用率比目标低 300 MiB。
         // 需要的驻留量 = 实际驻留 + 误差 = 900 MiB，命令量应精确落到 900 MiB（映射 1024 MiB 已够用，
         // holder 把缺的页 touch 回来即可）。若按命令量计算，会误以为还差 300 + 424 MiB 而继续加码。
-        let (next, _) = step(filled(1024 * MIB), &snap(TARGET - 300 * MIB), 600 * MIB, true, &cfg(), 0, true);
+        let (next, _) = step(
+            filled(1024 * MIB),
+            &snap(TARGET - 300 * MIB),
+            600 * MIB,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.held_cmd, 900 * MIB);
     }
 
     #[test]
     fn dropping_below_the_safety_floor_releases_everything_at_once() {
-        let (next, action) = step(filled(GIB), &snap(8 * GIB - 900 * MIB), GIB, true, &cfg(), 0, true);
+        let (next, action) = step(
+            filled(GIB),
+            &snap(8 * GIB - 900 * MIB),
+            GIB,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.phase, MemPhase::FloorTripped);
         assert_eq!(next.held_cmd, 0);
         assert_eq!(action.target_bytes, 0);
@@ -248,17 +406,44 @@ mod tests {
     #[test]
     fn the_floor_beats_the_deadband() {
         let held = GIB;
-        let (next, _) = step(filled(held), &snap(TARGET + held), held, true, &cfg(), 0, true);
+        let (next, _) = step(
+            filled(held),
+            &snap(TARGET + held),
+            held,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.phase, MemPhase::Normal);
-        let (next, _) = step(filled(held), &snap(8 * GIB - 900 * MIB), held, true, &cfg(), 0, true);
+        let (next, _) = step(
+            filled(held),
+            &snap(8 * GIB - 900 * MIB),
+            held,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.held_cmd, 0);
     }
 
     #[test]
     fn nothing_is_refilled_until_mem_available_recovers_past_the_resume_line() {
-        let tripped = MemState { phase: MemPhase::FloorTripped, ..MemState::new() };
+        let tripped = MemState {
+            phase: MemPhase::FloorTripped,
+            ..MemState::new()
+        };
         // 高于底线（983 MiB）但还没到恢复线（1229 MiB）
-        let (next, action) = step(tripped, &snap(8 * GIB - 1100 * MIB), 0, true, &cfg(), 0, true);
+        let (next, action) = step(
+            tripped,
+            &snap(8 * GIB - 1100 * MIB),
+            0,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(next.phase, MemPhase::FloorTripped);
         assert_eq!(next.held_cmd, 0);
         assert!(!action.rebuild_holder);
@@ -266,7 +451,12 @@ mod tests {
 
     #[test]
     fn after_the_backoff_the_refill_runs_at_half_rate() {
-        let waiting = MemState { phase: MemPhase::Backoff, trips: 1, backoff_until: 5_000, ..MemState::new() };
+        let waiting = MemState {
+            phase: MemPhase::Backoff,
+            trips: 1,
+            backoff_until: 5_000,
+            ..MemState::new()
+        };
         let (still, _) = step(waiting, &snap(GIB), 0, false, &cfg(), 4_999, true);
         assert_eq!(still.phase, MemPhase::Backoff);
         assert_eq!(still.held_cmd, 0);
@@ -278,7 +468,12 @@ mod tests {
 
     #[test]
     fn recovery_ends_once_utilization_is_back_inside_the_target_band() {
-        let recovering = MemState { held_cmd: 32 * MIB, phase: MemPhase::Recovering, holder_expected: true, ..MemState::new() };
+        let recovering = MemState {
+            held_cmd: 32 * MIB,
+            phase: MemPhase::Recovering,
+            holder_expected: true,
+            ..MemState::new()
+        };
         let (next, _) = step(recovering, &snap(TARGET), 32 * MIB, true, &cfg(), 0, true);
         assert_eq!(next.phase, MemPhase::Normal);
     }
@@ -296,7 +491,11 @@ mod tests {
 
     #[test]
     fn holder_lost_while_in_floor_state_waits_for_the_resume_line() {
-        let tripped = MemState { phase: MemPhase::FloorTripped, holder_expected: true, ..MemState::new() };
+        let tripped = MemState {
+            phase: MemPhase::FloorTripped,
+            holder_expected: true,
+            ..MemState::new()
+        };
         // holder 被 OOM 杀，内存随之释放：下一个采样点已经在恢复线之上
         let (next, action) = step(tripped, &snap(GIB), 0, false, &cfg(), 0, true);
         assert_eq!(next.phase, MemPhase::FloorTripped);
@@ -314,7 +513,12 @@ mod tests {
     #[test]
     fn holder_killed_under_pressure_before_the_floor_was_seen_is_treated_as_a_floor_trip() {
         // 上一个采样点尚未回到恢复线（内存紧张），holder 随后被 OOM 杀：不能按"不在底线状态"立即重建
-        let pressured = MemState { held_cmd: GIB, holder_expected: true, last_available: 1100 * MIB, ..MemState::new() };
+        let pressured = MemState {
+            held_cmd: GIB,
+            holder_expected: true,
+            last_available: 1100 * MIB,
+            ..MemState::new()
+        };
         let (next, action) = step(pressured, &snap(GIB), 0, false, &cfg(), 0, true);
         assert_eq!(next.held_cmd, 0);
         assert_eq!(next.phase, MemPhase::FloorTripped);
@@ -323,9 +527,27 @@ mod tests {
 
     #[test]
     fn a_disabled_memory_section_releases_and_retires_the_holder() {
-        let (next, action) = step(filled(GIB), &snap(2 * GIB), GIB, true, &MemConfig { enabled: false, ..cfg() }, 0, true);
+        let (next, action) = step(
+            filled(GIB),
+            &snap(2 * GIB),
+            GIB,
+            true,
+            &MemConfig {
+                enabled: false,
+                ..cfg()
+            },
+            0,
+            true,
+        );
         assert_eq!(next.held_cmd, 0);
-        assert_eq!(action, MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: false });
+        assert_eq!(
+            action,
+            MemAction {
+                target_bytes: 0,
+                rebuild_holder: false,
+                holder_needed: false
+            }
+        );
     }
 
     #[test]
@@ -333,7 +555,15 @@ mod tests {
         let held = GIB;
         let (next, _) = step(filled(held), &snap(GIB), held, true, &cfg(), 0, false);
         assert_eq!(next.held_cmd, held);
-        let (next, _) = step(filled(held), &snap(8 * GIB - 100 * MIB), held, true, &cfg(), 0, false);
+        let (next, _) = step(
+            filled(held),
+            &snap(8 * GIB - 100 * MIB),
+            held,
+            true,
+            &cfg(),
+            0,
+            false,
+        );
         assert_eq!(next.held_cmd, 0);
     }
 
@@ -358,7 +588,11 @@ mod tests {
 
     #[test]
     fn refill_waits_out_the_backoff_after_the_resume_line() {
-        let tripped = MemState { phase: MemPhase::FloorTripped, trips: 1, ..MemState::new() };
+        let tripped = MemState {
+            phase: MemPhase::FloorTripped,
+            trips: 1,
+            ..MemState::new()
+        };
         let (waiting, action) = step(tripped, &snap(GIB), 0, false, &cfg(), 10_000, true);
         assert_eq!(waiting.phase, MemPhase::Backoff);
         assert_eq!(waiting.held_cmd, 0);
@@ -372,11 +606,27 @@ mod tests {
 
     #[test]
     fn a_second_trip_waits_longer_than_the_first() {
-        let (first, _) = step(MemState::new(), &snap(8 * GIB - 100 * MIB), 0, true, &cfg(), 0, true);
+        let (first, _) = step(
+            MemState::new(),
+            &snap(8 * GIB - 100 * MIB),
+            0,
+            true,
+            &cfg(),
+            0,
+            true,
+        );
         assert_eq!(first.trips, 1);
         let (waiting, _) = step(first, &snap(GIB), 0, true, &cfg(), 1_000, true);
         assert_eq!(waiting.backoff_until, 6_000);
-        let (tripped_again, _) = step(waiting, &snap(8 * GIB - 100 * MIB), 0, true, &cfg(), 2_000, true);
+        let (tripped_again, _) = step(
+            waiting,
+            &snap(8 * GIB - 100 * MIB),
+            0,
+            true,
+            &cfg(),
+            2_000,
+            true,
+        );
         assert_eq!(tripped_again.trips, 2);
         let (waiting, _) = step(tripped_again, &snap(GIB), 0, true, &cfg(), 3_000, true);
         assert_eq!(waiting.backoff_until, 13_000);
@@ -384,19 +634,43 @@ mod tests {
 
     #[test]
     fn trips_reset_after_a_minute_of_normal_operation() {
-        let mut state = MemState { trips: 4, ..MemState::new() };
+        let mut state = MemState {
+            trips: 4,
+            ..MemState::new()
+        };
         for tick in 0..59 {
-            state = step(state, &snap(TARGET + state.held_cmd), state.held_cmd, true, &cfg(), tick * 1000, true).0;
+            state = step(
+                state,
+                &snap(TARGET + state.held_cmd),
+                state.held_cmd,
+                true,
+                &cfg(),
+                tick * 1000,
+                true,
+            )
+            .0;
         }
         assert_eq!(state.trips, 4);
-        state = step(state, &snap(TARGET + state.held_cmd), state.held_cmd, true, &cfg(), 59_000, true).0;
+        state = step(
+            state,
+            &snap(TARGET + state.held_cmd),
+            state.held_cmd,
+            true,
+            &cfg(),
+            59_000,
+            true,
+        )
+        .0;
         assert_eq!(state.trips, 0);
     }
 
     #[test]
     fn while_suspended_the_holder_is_not_rebuilt_and_the_hold_does_not_move() {
         // holder 在常规状态下退出并清账之后，进入崩溃风暴暂停（子计划 3 Task 25）：不重建、持有量不动
-        let suspended = MemState { suspended_until: 60_000, ..MemState::new() };
+        let suspended = MemState {
+            suspended_until: 60_000,
+            ..MemState::new()
+        };
         let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 5_000, true);
         assert!(!action.rebuild_holder);
         assert_eq!(next.held_cmd, 0);
@@ -409,7 +683,11 @@ mod tests {
     #[test]
     fn suspension_keeps_the_floor_logic_and_the_half_rate_refill() {
         // 恢复期内进入暂停：底线迟滞照常，减半速率不丢
-        let suspended = MemState { phase: MemPhase::Recovering, suspended_until: 60_000, ..MemState::new() };
+        let suspended = MemState {
+            phase: MemPhase::Recovering,
+            suspended_until: 60_000,
+            ..MemState::new()
+        };
         let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 5_000, true);
         assert_eq!(next.phase, MemPhase::Recovering);
         assert_eq!(next.held_cmd, 0);
@@ -417,7 +695,19 @@ mod tests {
         let (next, action) = step(suspended, &snap(GIB), 0, false, &cfg(), 60_000, true);
         assert!(action.rebuild_holder);
         assert_eq!(next.held_cmd, 32 * MIB, "重填速率仍减半");
-        let (next, _) = step(suspended, &snap(8 * GIB - 900 * MIB), 0, false, &cfg(), 5_000, true);
-        assert_eq!(next.phase, MemPhase::FloorTripped, "暂停期内跌破底线照常处理");
+        let (next, _) = step(
+            suspended,
+            &snap(8 * GIB - 900 * MIB),
+            0,
+            false,
+            &cfg(),
+            5_000,
+            true,
+        );
+        assert_eq!(
+            next.phase,
+            MemPhase::FloorTripped,
+            "暂停期内跌破底线照常处理"
+        );
     }
 }

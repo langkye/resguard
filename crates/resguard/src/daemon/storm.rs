@@ -20,13 +20,30 @@ pub struct Storm {
 impl Storm {
     /// 记一次退出。第二个返回值：是否刚刚进入一次新的暂停（调用方据此记 error）。
     pub fn record(self, now_ms: i64) -> (Storm, bool) {
-        let mut exits: VecDeque<i64> = self.exits.iter().copied().filter(|ts| now_ms - ts < STORM_WINDOW_MS).collect();
+        let mut exits: VecDeque<i64> = self
+            .exits
+            .iter()
+            .copied()
+            .filter(|ts| now_ms - ts < STORM_WINDOW_MS)
+            .collect();
         exits.push_back(now_ms);
         if exits.len() as u32 > STORM_EXITS {
             let just_started = !self.holding(now_ms);
-            return (Storm { exits: VecDeque::new(), hold_until: now_ms + STORM_HOLD_MS }, just_started);
+            return (
+                Storm {
+                    exits: VecDeque::new(),
+                    hold_until: now_ms + STORM_HOLD_MS,
+                },
+                just_started,
+            );
         }
-        (Storm { exits, hold_until: self.hold_until }, false)
+        (
+            Storm {
+                exits,
+                hold_until: self.hold_until,
+            },
+            false,
+        )
     }
 
     pub fn holding(&self, now_ms: i64) -> bool {
@@ -64,7 +81,11 @@ mod tests {
         assert!(triggered);
         assert!(storm.holding(62_999));
         assert!(!storm.holding(63_000), "60 秒后结束");
-        assert_eq!(storm.deadline(), 63_000, "控制律里的 suspended_until 直接取它");
+        assert_eq!(
+            storm.deadline(),
+            63_000,
+            "控制律里的 suspended_until 直接取它"
+        );
     }
 
     #[test]

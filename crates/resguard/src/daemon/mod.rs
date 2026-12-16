@@ -10,6 +10,6 @@ pub mod serve;
 pub mod settings;
 pub mod shared;
 pub mod storm;
-pub mod worker_main;
 #[cfg(test)]
 mod testsupport;
+pub mod worker_main;

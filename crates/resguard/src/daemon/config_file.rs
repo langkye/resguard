@@ -61,21 +61,31 @@ pub enum Source {
 pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
     let candidates: Vec<PathBuf> = match explicit {
         Some(path) => vec![path.to_path_buf()],
-        None => user_config(env).into_iter().chain(std::iter::once(env.system_config.clone())).collect(),
+        None => user_config(env)
+            .into_iter()
+            .chain(std::iter::once(env.system_config.clone()))
+            .collect(),
     };
     for path in candidates {
         match std::fs::read(&path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 return match config::parse(&text) {
-                    Ok(config) => Ok(Source::File { path, bytes, config }),
+                    Ok(config) => Ok(Source::File {
+                        path,
+                        bytes,
+                        config,
+                    }),
                     Err(error) => Err(Unusable { path, error }),
                 };
             }
             // 没有这个文件：看下一个位置；全部落空则用默认值
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                let error = ConfigError { field: String::new(), message: format!("读取配置失败：{e}") };
+                let error = ConfigError {
+                    field: String::new(),
+                    message: format!("读取配置失败：{e}"),
+                };
                 return Err(Unusable { path, error });
             }
         }
@@ -84,7 +94,10 @@ pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
         // `--config` 指定的路径必须有：不存在是错误，不悄悄退回默认位置
         Some(path) => Err(Unusable {
             path: path.to_path_buf(),
-            error: ConfigError { field: String::new(), message: "读取配置失败：没有这个文件".into() },
+            error: ConfigError {
+                field: String::new(),
+                message: "读取配置失败：没有这个文件".into(),
+            },
         }),
         None => Ok(Source::Defaults),
     }
@@ -96,7 +109,10 @@ fn user_config(env: &Env) -> Option<PathBuf> {
     // 设了但是空的，按没设处理。判断放在这里而不只放在 `Env::from_env`：手工构造的 `Env` 也要守这条
     let dir = match env.xdg_config_home.as_deref().filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
-        None => env.home.as_ref().map(|home| PathBuf::from(home).join(".config"))?,
+        None => env
+            .home
+            .as_ref()
+            .map(|home| PathBuf::from(home).join(".config"))?,
     };
     Some(dir.join(USER_CONFIG))
 }
@@ -132,7 +148,9 @@ mod tests {
 
     /// 用户目录里的那份：`~/.config/resguard/config.toml`。
     fn home_config(env: &Env) -> PathBuf {
-        PathBuf::from(env.home.as_deref().unwrap()).join(".config").join(USER_CONFIG)
+        PathBuf::from(env.home.as_deref().unwrap())
+            .join(".config")
+            .join(USER_CONFIG)
     }
 
     fn write(path: &Path, text: &str) {
@@ -155,13 +173,21 @@ mod tests {
         write(&explicit, VALID);
         assert_eq!(
             resolve(Some(&explicit), &env),
-            Ok(Source::File { path: explicit.clone(), bytes: VALID.as_bytes().to_vec(), config: config::parse(VALID).unwrap() })
+            Ok(Source::File {
+                path: explicit.clone(),
+                bytes: VALID.as_bytes().to_vec(),
+                config: config::parse(VALID).unwrap()
+            })
         );
         // 指定的路径不存在：报错，不悄悄退回默认位置
         let missing = dir.path().join("nope.toml");
         let error = resolve(Some(&missing), &env).unwrap_err();
         assert_eq!(error.path, missing);
-        assert!(error.error.message.contains("没有这个文件"), "{}", error.error.message);
+        assert!(
+            error.error.message.contains("没有这个文件"),
+            "{}",
+            error.error.message
+        );
     }
 
     #[test]
@@ -198,7 +224,10 @@ mod tests {
         write(&home, "[control]\ntarget_cpu = 150\n");
         // 用户目录里的文件不合法：报它的错，不去用系统级那份
         let error = resolve(None, &env).unwrap_err();
-        assert_eq!((error.path, error.error.field), (home, "control.target_cpu".to_owned()));
+        assert_eq!(
+            (error.path, error.error.field),
+            (home, "control.target_cpu".to_owned())
+        );
     }
 
     #[test]
@@ -209,10 +238,20 @@ mod tests {
         assert_eq!(write_target(&env, false), Some(home_config(&env)));
         // 系统实例（以 root 运行）：写系统级的那份
         assert_eq!(write_target(&env, true), Some(PathBuf::from(SYSTEM_CONFIG)));
-        let env = Env { xdg_config_home: Some(dir.path().join("xdg").into_os_string()), ..env };
-        assert_eq!(write_target(&env, false), Some(dir.path().join("xdg").join(USER_CONFIG)));
+        let env = Env {
+            xdg_config_home: Some(dir.path().join("xdg").into_os_string()),
+            ..env
+        };
+        assert_eq!(
+            write_target(&env, false),
+            Some(dir.path().join("xdg").join(USER_CONFIG))
+        );
         // 既没有 $XDG_CONFIG_HOME 也没有 HOME：没有地方可写
-        let env = Env { xdg_config_home: None, home: None, ..env };
+        let env = Env {
+            xdg_config_home: None,
+            home: None,
+            ..env
+        };
         assert_eq!(write_target(&env, false), None);
     }
 }

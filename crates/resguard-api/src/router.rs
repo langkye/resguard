@@ -35,7 +35,11 @@ pub fn api_router(backend: Arc<dyn Backend>) -> Router {
 
 /// 每个端点只接受一种方法，其余回答 405。
 fn allow(expected: Method, actual: Method) -> Result<(), Response> {
-    if actual == expected { Ok(()) } else { Err(ApiError::MethodNotAllowed.into_response()) }
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(ApiError::MethodNotAllowed.into_response())
+    }
 }
 
 /// `Backend` 的结果：成功是 200 + JSON，失败是对应状态码 + 错误体。
@@ -59,12 +63,20 @@ fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Response> {
 
 /// 查询串里的一个整数参数：没带就是 `None`。重复出现或不是整数都算错。
 fn query_number(query: &str, name: &str) -> Result<Option<i64>, Response> {
-    let mut values = query.split('&').filter_map(|pair| pair.split_once('=').filter(|(key, _)| *key == name).map(|(_, value)| value));
-    let Some(value) = values.next() else { return Ok(None) };
+    let mut values = query.split('&').filter_map(|pair| {
+        pair.split_once('=')
+            .filter(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+    });
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
     if values.next().is_some() {
         return Err(ApiError::bad_request(name, "重复出现").into_response());
     }
-    let parsed = value.parse::<i64>().map_err(|_| ApiError::bad_request(name, format!("必须是整数，实际 {value}")).into_response())?;
+    let parsed = value.parse::<i64>().map_err(|_| {
+        ApiError::bad_request(name, format!("必须是整数，实际 {value}")).into_response()
+    })?;
     Ok(Some(parsed))
 }
 
@@ -93,13 +105,23 @@ async fn events(State(ctx): State<Ctx>, method: Method, uri: Uri) -> Response {
     let limit = match query_number(uri.query().unwrap_or(""), "limit") {
         Ok(None) => EVENTS_DEFAULT,
         Ok(Some(limit)) if (1..=EVENTS_MAX as i64).contains(&limit) => limit as u32,
-        Ok(Some(limit)) => return ApiError::bad_request("limit", format!("必须在 1–{EVENTS_MAX} 之间，实际 {limit}")).into_response(),
+        Ok(Some(limit)) => {
+            return ApiError::bad_request(
+                "limit",
+                format!("必须在 1–{EVENTS_MAX} 之间，实际 {limit}"),
+            )
+            .into_response()
+        }
         Err(response) => return response,
     };
     finish(ctx.backend.events(Some(limit)))
 }
 
-async fn control(State(ctx): State<Ctx>, method: Method, patch: Result<Json<ControlPatch>, JsonRejection>) -> Response {
+async fn control(
+    State(ctx): State<Ctx>,
+    method: Method,
+    patch: Result<Json<ControlPatch>, JsonRejection>,
+) -> Response {
     if let Err(response) = allow(Method::PUT, method) {
         return response;
     }
@@ -109,7 +131,11 @@ async fn control(State(ctx): State<Ctx>, method: Method, patch: Result<Json<Cont
     }
 }
 
-async fn set_http(State(ctx): State<Ctx>, method: Method, patch: Result<Json<HttpPatch>, JsonRejection>) -> Response {
+async fn set_http(
+    State(ctx): State<Ctx>,
+    method: Method,
+    patch: Result<Json<HttpPatch>, JsonRejection>,
+) -> Response {
     if let Err(response) = allow(Method::PUT, method) {
         return response;
     }
@@ -119,7 +145,11 @@ async fn set_http(State(ctx): State<Ctx>, method: Method, patch: Result<Json<Htt
     }
 }
 
-async fn cleanup(State(ctx): State<Ctx>, method: Method, body: Result<Json<CleanupBody>, JsonRejection>) -> Response {
+async fn cleanup(
+    State(ctx): State<Ctx>,
+    method: Method,
+    body: Result<Json<CleanupBody>, JsonRejection>,
+) -> Response {
     if let Err(response) = allow(Method::POST, method) {
         return response;
     }
@@ -147,7 +177,9 @@ mod tests {
 
     impl FakeBackend {
         fn shared() -> Arc<Self> {
-            Arc::new(Self { calls: std::sync::Mutex::new(Vec::new()) })
+            Arc::new(Self {
+                calls: std::sync::Mutex::new(Vec::new()),
+            })
         }
 
         fn note(&self, call: impl Into<String>) {
@@ -165,7 +197,11 @@ mod tests {
             status_response()
         }
 
-        fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>) -> Result<Vec<HistoryPointDto>, ApiError> {
+        fn history(
+            &self,
+            from_ms: Option<i64>,
+            to_ms: Option<i64>,
+        ) -> Result<Vec<HistoryPointDto>, ApiError> {
             self.note(format!("history {from_ms:?} {to_ms:?}"));
             Ok(vec![HistoryPointDto::from(HistoryPoint {
                 ts: 1_000,
@@ -185,17 +221,29 @@ mod tests {
 
         fn control(&self, patch: &ControlPatch) -> Result<ControlView, ApiError> {
             self.note(format!("control {patch:?}"));
-            Err(ApiError::bad_request("control.target_cpu", "必须在 1–99 之间"))
+            Err(ApiError::bad_request(
+                "control.target_cpu",
+                "必须在 1–99 之间",
+            ))
         }
 
         fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ApiError> {
             self.note(format!("set_http {patch:?}"));
-            Ok(HttpView { enabled: patch.enabled.applied(Some(false)).unwrap(), listen: "127.0.0.1:7788".into(), listening: true, overridden: false })
+            Ok(HttpView {
+                enabled: patch.enabled.applied(Some(false)).unwrap(),
+                listen: "127.0.0.1:7788".into(),
+                listening: true,
+                overridden: false,
+            })
         }
 
         fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError> {
             self.note(format!("cleanup {:?}", body.older_than_days));
-            Ok(CleanupView { older_than_days: body.older_than_days.unwrap_or(7), samples_1m: 12, events: 3 })
+            Ok(CleanupView {
+                older_than_days: body.older_than_days.unwrap_or(7),
+                samples_1m: 12,
+                events: 3,
+            })
         }
     }
 
@@ -247,16 +295,29 @@ mod tests {
             paused: false,
             fail_streak: 0,
             store_degraded: false,
-            http: HttpView { enabled: true, listen: "127.0.0.1:7788".into(), listening: true, overridden: false },
+            http: HttpView {
+                enabled: true,
+                listen: "127.0.0.1:7788".into(),
+                listening: true,
+                overridden: false,
+            },
             uptime_ms: 60_000,
         }
     }
 
     /// 对着路由发一个请求。
     /// 返回 (状态码, 应答 JSON；不是 JSON 时为 null)。起服务、发请求的写法在 `testsupport`。
-    fn call(backend: Arc<FakeBackend>, method: &str, path: &str, body: Option<&str>) -> (u16, serde_json::Value) {
+    fn call(
+        backend: Arc<FakeBackend>,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> (u16, serde_json::Value) {
         let response = crate::testsupport::call(api_router(backend), method, path, body);
-        (response.status, serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null))
+        (
+            response.status,
+            serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null),
+        )
     }
 
     #[test]
@@ -274,17 +335,32 @@ mod tests {
     #[test]
     fn history_parses_the_window_and_rejects_anything_else() {
         let backend = FakeBackend::shared();
-        let (status, json) = call(backend.clone(), "GET", "/api/history?from=1000&to=2000", None);
+        let (status, json) = call(
+            backend.clone(),
+            "GET",
+            "/api/history?from=1000&to=2000",
+            None,
+        );
         assert_eq!(status, 200);
         assert_eq!(
             json,
             serde_json::json!([{ "ts": 1000, "cpu_total": 30.0, "cpu_min": 20.0, "cpu_max": 35.0, "mem_used": 1073741824, "load_worker": 25.0, "load_holder": 0.5 }])
         );
         call(backend.clone(), "GET", "/api/history", None);
-        assert_eq!(backend.calls(), vec!["history Some(1000) Some(2000)", "history None None"]);
-        for (path, message) in [("/api/history?from=abc", "必须是整数，实际 abc"), ("/api/history?from=1&from=2", "重复出现")] {
+        assert_eq!(
+            backend.calls(),
+            vec!["history Some(1000) Some(2000)", "history None None"]
+        );
+        for (path, message) in [
+            ("/api/history?from=abc", "必须是整数，实际 abc"),
+            ("/api/history?from=1&from=2", "重复出现"),
+        ] {
             let (status, json) = call(backend.clone(), "GET", path, None);
-            assert_eq!((status, json["field"].as_str().unwrap()), (400, "from"), "{path}");
+            assert_eq!(
+                (status, json["field"].as_str().unwrap()),
+                (400, "from"),
+                "{path}"
+            );
             assert_eq!(json["message"], message);
         }
     }
@@ -293,12 +369,23 @@ mod tests {
     fn events_default_to_100_and_are_capped_at_1000() {
         let backend = FakeBackend::shared();
         let (status, json) = call(backend.clone(), "GET", "/api/events", None);
-        assert_eq!((status, json["code"].as_str().unwrap()), (503, "store_unavailable"));
+        assert_eq!(
+            (status, json["code"].as_str().unwrap()),
+            (503, "store_unavailable")
+        );
         assert_eq!(json["message"], "存储降级中");
         assert_eq!(backend.calls(), vec!["events Some(100)"]);
-        for path in ["/api/events?limit=5000", "/api/events?limit=0", "/api/events?limit=x"] {
+        for path in [
+            "/api/events?limit=5000",
+            "/api/events?limit=0",
+            "/api/events?limit=x",
+        ] {
             let (status, json) = call(backend.clone(), "GET", path, None);
-            assert_eq!((status, json["field"].as_str().unwrap()), (400, "limit"), "{path}");
+            assert_eq!(
+                (status, json["field"].as_str().unwrap()),
+                (400, "limit"),
+                "{path}"
+            );
         }
     }
 
@@ -306,13 +393,32 @@ mod tests {
     fn control_takes_a_patch_and_rejects_a_malformed_one() {
         let backend = FakeBackend::shared();
         // 假后端对任何补丁都回 400；这里只看它收到了什么
-        let (status, json) = call(backend.clone(), "PUT", "/api/control", Some(r#"{"target_cpu":45}"#));
-        assert_eq!((status, json["field"].as_str().unwrap()), (400, "control.target_cpu"));
-        assert_eq!(backend.calls(), vec![r#"control ControlPatch { enabled: Keep, target_cpu: Set(Some(45.0)) }"#]);
+        let (status, json) = call(
+            backend.clone(),
+            "PUT",
+            "/api/control",
+            Some(r#"{"target_cpu":45}"#),
+        );
+        assert_eq!(
+            (status, json["field"].as_str().unwrap()),
+            (400, "control.target_cpu")
+        );
+        assert_eq!(
+            backend.calls(),
+            vec![r#"control ControlPatch { enabled: Keep, target_cpu: Set(Some(45.0)) }"#]
+        );
         // 未知字段、类型不对、不带请求体：由 JSON 提取器拒绝，统一成 400
-        for body in [Some(r#"{"target":30}"#), Some(r#"{"target_cpu":"30"}"#), None] {
+        for body in [
+            Some(r#"{"target":30}"#),
+            Some(r#"{"target_cpu":"30"}"#),
+            None,
+        ] {
             let (status, json) = call(backend.clone(), "PUT", "/api/control", body);
-            assert_eq!((status, json["field"].as_str().unwrap()), (400, "body"), "{body:?}");
+            assert_eq!(
+                (status, json["field"].as_str().unwrap()),
+                (400, "body"),
+                "{body:?}"
+            );
         }
     }
 
@@ -321,7 +427,11 @@ mod tests {
         let backend = FakeBackend::shared();
         for method in ["GET", "PATCH", "DELETE"] {
             let (status, json) = call(backend.clone(), method, "/api/control", None);
-            assert_eq!((status, json["code"].as_str().unwrap()), (405, "method_not_allowed"), "{method}");
+            assert_eq!(
+                (status, json["code"].as_str().unwrap()),
+                (405, "method_not_allowed"),
+                "{method}"
+            );
         }
         let (status, json) = call(backend.clone(), "GET", "/nope", None);
         assert_eq!((status, json["code"].as_str().unwrap()), (404, "not_found"));
@@ -331,19 +441,34 @@ mod tests {
     #[test]
     fn the_http_switch_and_cleanup_round_trip() {
         let backend = FakeBackend::shared();
-        let (status, json) = call(backend.clone(), "PUT", "/api/http", Some(r#"{"enabled":false}"#));
+        let (status, json) = call(
+            backend.clone(),
+            "PUT",
+            "/api/http",
+            Some(r#"{"enabled":false}"#),
+        );
         assert_eq!(status, 200);
-        assert_eq!(json, serde_json::json!({ "enabled": false, "listen": "127.0.0.1:7788", "listening": true, "overridden": false }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "enabled": false, "listen": "127.0.0.1:7788", "listening": true, "overridden": false })
+        );
         // 清理不带参数时请求体是空对象
         for (body, days) in [(r#"{}"#, 7), (r#"{"older_than_days":3}"#, 3)] {
             let (status, json) = call(backend.clone(), "POST", "/api/cleanup", Some(body));
-            assert_eq!((status, json["older_than_days"].as_u64().unwrap()), (200, days), "{body}");
+            assert_eq!(
+                (status, json["older_than_days"].as_u64().unwrap()),
+                (200, days),
+                "{body}"
+            );
             assert_eq!(json["events"], 3);
         }
         // 请求体不能省略
         let (status, json) = call(backend.clone(), "POST", "/api/cleanup", None);
         assert_eq!((status, json["field"].as_str().unwrap()), (400, "body"));
-        assert_eq!(backend.calls().as_slice()[1..], ["cleanup None", "cleanup Some(3)"]);
+        assert_eq!(
+            backend.calls().as_slice()[1..],
+            ["cleanup None", "cleanup Some(3)"]
+        );
     }
 
     #[test]

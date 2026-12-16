@@ -51,7 +51,10 @@ mod tests {
     fn the_same_content_is_admitted_only_once() {
         let mut gate = ReloadGate::default();
         assert!(gate.admit(b"target = 1").is_some());
-        assert!(gate.admit(b"target = 1").is_none(), "SIGHUP 与文件监听对同一内容只重载一次");
+        assert!(
+            gate.admit(b"target = 1").is_none(),
+            "SIGHUP 与文件监听对同一内容只重载一次"
+        );
         assert!(gate.admit(b"target = 2").is_some());
     }
 
@@ -70,6 +73,9 @@ mod tests {
         moved.api.http_listen = "127.0.0.1:7789".into();
         assert_eq!(restart_required(&base, &moved), vec!["api.http_listen"]);
         moved.store.path = "/var/lib/resguard/history.db".into();
-        assert_eq!(restart_required(&base, &moved), vec!["store.path", "api.http_listen"]);
+        assert_eq!(
+            restart_required(&base, &moved),
+            vec!["store.path", "api.http_listen"]
+        );
     }
 }

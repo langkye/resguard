@@ -35,7 +35,10 @@ pub enum WriteError {
 impl fmt::Display for WriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WriteError::Nowhere => write!(f, "没有配置文件可写：环境里没有 HOME，也没有 XDG_CONFIG_HOME"),
+            WriteError::Nowhere => write!(
+                f,
+                "没有配置文件可写：环境里没有 HOME，也没有 XDG_CONFIG_HOME"
+            ),
             WriteError::Read(reason) => write!(f, "读不了配置文件：{reason}"),
             WriteError::Parse(reason) => write!(f, "配置文件不是合法的 TOML：{reason}"),
             WriteError::Invalid(error) => write!(f, "写回去会是一份不合法的配置：{error}"),
@@ -48,9 +51,14 @@ impl fmt::Display for WriteError {
 ///
 /// 返回 `Some(写进去的字节)`：文件变了。返回 `None`：改完与原文一字不差，没有写。
 /// 改完的文本先过一遍配置校验，通不过就不落盘：写进文件的一定是一份能用的配置。
-pub fn update(path: &Path, edit: impl FnOnce(&mut DocumentMut)) -> Result<Option<Vec<u8>>, WriteError> {
+pub fn update(
+    path: &Path,
+    edit: impl FnOnce(&mut DocumentMut),
+) -> Result<Option<Vec<u8>>, WriteError> {
     let text = read(path)?;
-    let mut doc: DocumentMut = text.parse::<DocumentMut>().map_err(|error| WriteError::Parse(error.to_string()))?;
+    let mut doc: DocumentMut = text
+        .parse::<DocumentMut>()
+        .map_err(|error| WriteError::Parse(error.to_string()))?;
     edit(&mut doc);
     let updated = doc.to_string();
     if updated == text {
@@ -58,7 +66,8 @@ pub fn update(path: &Path, edit: impl FnOnce(&mut DocumentMut)) -> Result<Option
     }
     config::parse(&updated).map_err(WriteError::Invalid)?;
     let path = real_path(path);
-    write_atomically(&path, updated.as_bytes()).map_err(|error| WriteError::Write(error.to_string()))?;
+    write_atomically(&path, updated.as_bytes())
+        .map_err(|error| WriteError::Write(error.to_string()))?;
     Ok(Some(updated.into_bytes()))
 }
 
@@ -70,7 +79,10 @@ pub fn put(doc: &mut DocumentMut, table: &str, key: &str, mut item: Item) {
     if !doc.get(table).is_some_and(Item::is_table_like) {
         doc.insert(table, toml_edit::table());
     }
-    let section = doc.get_mut(table).and_then(Item::as_table_like_mut).expect("上一步保证了它是表");
+    let section = doc
+        .get_mut(table)
+        .and_then(Item::as_table_like_mut)
+        .expect("上一步保证了它是表");
     let slot = section.entry(key).or_insert(Item::None);
     if let (Some(before), Some(after)) = (slot.as_value(), item.as_value_mut()) {
         *after.decor_mut() = before.decor().clone();
@@ -81,7 +93,11 @@ pub fn put(doc: &mut DocumentMut, table: &str, key: &str, mut item: Item) {
 /// f32 → 写进 TOML 的 f64。直接换算会把 33.3 写成 `33.29999923706055`；
 /// 取 f32 最短的十进制写法再读回 f64，写出来就是 `33.3`，解析回 f32 还是原来的值。
 pub fn f64_for_toml(value: f32) -> f64 {
-    let shortest = if value == value.trunc() { format!("{value:.1}") } else { format!("{value}") };
+    let shortest = if value == value.trunc() {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
+    };
     shortest.parse().unwrap_or(f64::from(value))
 }
 
@@ -112,9 +128,12 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     // 权限照原文件来：改名替换之后，文件的权限是临时文件的，不照搬就被换成新建时的结果
-    let mode = fs::metadata(path).map(|metadata| metadata.permissions().mode() & 0o777).unwrap_or(NEW_FILE_MODE);
+    let mode = fs::metadata(path)
+        .map(|metadata| metadata.permissions().mode() & 0o777)
+        .unwrap_or(NEW_FILE_MODE);
     let temporary = temporary_path(path);
-    let written = write_temporary(&temporary, bytes, mode).and_then(|()| fs::rename(&temporary, path));
+    let written =
+        write_temporary(&temporary, bytes, mode).and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         // 没写成的临时文件不留着
         let _ = fs::remove_file(&temporary);
@@ -123,7 +142,12 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn write_temporary(temporary: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(temporary)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(temporary)?;
     // 落到盘上再改名：刚写回的修改不因为断电变成一个空文件
     file.write_all(bytes)?;
     file.sync_all()
@@ -155,7 +179,11 @@ mod tests {
         let written = update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
         let expected = "# ResGuard 配置\n\n[control]\nenabled = true\ntarget_cpu = 45.0  # 整机目标\ndeadband = 5.0\n\n[api]\nhttp_enabled = true\n";
         assert_eq!(read(&path), expected, "行尾注释留在原位，别的一个字符不变");
-        assert_eq!(written.as_deref(), Some(expected.as_bytes()), "返回的就是写进去的字节");
+        assert_eq!(
+            written.as_deref(),
+            Some(expected.as_bytes()),
+            "返回的就是写进去的字节"
+        );
     }
 
     #[test]
@@ -168,9 +196,17 @@ mod tests {
     fn a_new_key_joins_its_table_and_a_missing_table_is_created_at_the_end() {
         let (_dir, path) = file("[store]\nretention_days = 7\n");
         update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
-        assert_eq!(read(&path), "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\n", "缺的表追加在文件末尾，前面空一行");
+        assert_eq!(
+            read(&path),
+            "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\n",
+            "缺的表追加在文件末尾，前面空一行"
+        );
         update(&path, |doc| put(doc, "control", "deadband", value(2.5))).unwrap();
-        assert_eq!(read(&path), "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\ndeadband = 2.5\n", "缺的键接在表的末尾");
+        assert_eq!(
+            read(&path),
+            "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\ndeadband = 2.5\n",
+            "缺的键接在表的末尾"
+        );
     }
 
     #[test]
@@ -182,7 +218,10 @@ mod tests {
             put(doc, "api", "http_enabled", value(false));
         })
         .unwrap();
-        assert_eq!(read(&path), "[control]\nenabled = false\n\n[api]\nhttp_enabled = false\n");
+        assert_eq!(
+            read(&path),
+            "[control]\nenabled = false\n\n[api]\nhttp_enabled = false\n"
+        );
         // 临时文件写完就改名走了：目录里只有配置文件自己
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -191,15 +230,24 @@ mod tests {
     fn an_inline_table_is_edited_in_place() {
         let (_dir, path) = file("control = { enabled = true, target_cpu = 30.0 }\n");
         update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
-        assert_eq!(config::parse(&read(&path)).unwrap().control.target_cpu, 45.0, "{}", read(&path));
+        assert_eq!(
+            config::parse(&read(&path)).unwrap().control.target_cpu,
+            45.0,
+            "{}",
+            read(&path)
+        );
     }
 
     #[test]
     fn text_that_would_not_validate_is_never_written() {
         // 磁盘上的文件已经不合法了（死区 25 超出范围），只是还没重载到：改完的文本过不了校验，原文件一个字节不动
         let (_dir, path) = file("[control]\ndeadband = 25.0\n");
-        let error = update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap_err();
-        assert!(matches!(&error, WriteError::Invalid(e) if e.field == "control.deadband"), "{error}");
+        let error =
+            update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap_err();
+        assert!(
+            matches!(&error, WriteError::Invalid(e) if e.field == "control.deadband"),
+            "{error}"
+        );
         assert_eq!(read(&path), "[control]\ndeadband = 25.0\n");
     }
 
@@ -207,7 +255,10 @@ mod tests {
     fn a_file_that_cannot_be_read_or_parsed_is_reported_and_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         // 路径是个目录：读不了
-        assert!(matches!(update(dir.path(), |_| {}), Err(WriteError::Read(_))));
+        assert!(matches!(
+            update(dir.path(), |_| {}),
+            Err(WriteError::Read(_))
+        ));
         let (_dir, path) = file("[control\ntarget_cpu = 30.0\n");
         assert!(matches!(update(&path, |_| {}), Err(WriteError::Parse(_))));
         assert_eq!(read(&path), "[control\ntarget_cpu = 30.0\n");
@@ -218,7 +269,10 @@ mod tests {
         let (_dir, path) = file(CONFIG);
         // 临时文件的位置被一个目录占着：谁来写都写不进去，root 也一样
         std::fs::create_dir_all(temporary_path(&path)).unwrap();
-        assert!(matches!(update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))), Err(WriteError::Write(_))));
+        assert!(matches!(
+            update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))),
+            Err(WriteError::Write(_))
+        ));
         assert_eq!(read(&path), CONFIG);
     }
 
@@ -228,7 +282,11 @@ mod tests {
         let (_dir, path) = file(CONFIG);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "改名替换之后文件的权限是临时文件的，所以要照原文件来");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "改名替换之后文件的权限是临时文件的，所以要照原文件来"
+        );
     }
 
     #[test]
@@ -239,14 +297,24 @@ mod tests {
         let link = dir.path().join("config.toml");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         update(&link, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
-        assert!(link.symlink_metadata().unwrap().file_type().is_symlink(), "链接还是链接");
+        assert!(
+            link.symlink_metadata().unwrap().file_type().is_symlink(),
+            "链接还是链接"
+        );
         assert_eq!(read(&real), "[control]\ntarget_cpu = 45.0\n");
     }
 
     #[test]
     fn fractional_values_are_written_the_short_way_round() {
         let (_dir, path) = file("[control]\ntarget_cpu = 30.0\n");
-        update(&path, |doc| put(doc, "control", "target_cpu", value(f64_for_toml(33.3)))).unwrap();
-        assert_eq!(read(&path), "[control]\ntarget_cpu = 33.3\n", "不是 33.29999923706055");
+        update(&path, |doc| {
+            put(doc, "control", "target_cpu", value(f64_for_toml(33.3)))
+        })
+        .unwrap();
+        assert_eq!(
+            read(&path),
+            "[control]\ntarget_cpu = 33.3\n",
+            "不是 33.29999923706055"
+        );
     }
 }

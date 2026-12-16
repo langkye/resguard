@@ -32,7 +32,7 @@ fn cpu_us() -> i64 {
 #[cfg(target_os = "macos")]
 fn cpu_us() -> i64 {
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 rusage 的合法初值
-    // SAFETY: 传入有效的 rusage 缓冲区。
+                                                                 // SAFETY: 传入有效的 rusage 缓冲区。
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
         return 0;
     }
@@ -43,7 +43,7 @@ fn cpu_us() -> i64 {
 
 fn clock_us(clock_id: libc::clockid_t) -> i64 {
     let mut ts: libc::timespec = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 timespec 的合法值
-    // SAFETY: 传入有效的 timespec 缓冲区。
+                                                                // SAFETY: 传入有效的 timespec 缓冲区。
     if unsafe { libc::clock_gettime(clock_id, &mut ts) } != 0 {
         return 0;
     }
@@ -59,7 +59,10 @@ pub struct FakeClock {
 
 impl FakeClock {
     pub fn new(quantum_us: i64) -> Self {
-        Self { ticks_us: AtomicI64::new(0), quantum_us }
+        Self {
+            ticks_us: AtomicI64::new(0),
+            quantum_us,
+        }
     }
 
     /// 到目前为止走过的微秒数。

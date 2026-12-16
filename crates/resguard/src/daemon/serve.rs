@@ -59,7 +59,12 @@ unsafe fn bind_raw(path: &Path) -> io::Result<RawFd> {
         if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
             return Err(io::Error::last_os_error());
         }
-        if libc::bind(fd, &addr as *const libc::sockaddr_un as *const libc::sockaddr, length) != 0 {
+        if libc::bind(
+            fd,
+            &addr as *const libc::sockaddr_un as *const libc::sockaddr,
+            length,
+        ) != 0
+        {
             return Err(io::Error::last_os_error());
         }
         created = true;
@@ -92,12 +97,22 @@ fn unix_addr(path: &Path) -> io::Result<(libc::sockaddr_un, libc::socklen_t)> {
     if bytes.contains(&0) || bytes.len() >= capacity {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("socket 路径不合法或过长（最多 {} 字节）：{}", capacity - 1, path.display()),
+            format!(
+                "socket 路径不合法或过长（最多 {} 字节）：{}",
+                capacity - 1,
+                path.display()
+            ),
         ));
     }
     addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
     // SAFETY: bytes 是合法的字节切片，长度已经确认放得进 sun_path。
-    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), addr.sun_path.as_mut_ptr().cast(), bytes.len()) };
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            addr.sun_path.as_mut_ptr().cast(),
+            bytes.len(),
+        )
+    };
     let length = std::mem::offset_of!(libc::sockaddr_un, sun_path) + 1 + bytes.len();
     // macOS 从结构体自己的 sun_len 读长度；Linux 没有这个字段
     #[cfg(target_os = "macos")]
@@ -131,7 +146,13 @@ fn bind_http(listen: &str) -> io::Result<TcpListener> {
 /// - 变成开：绑定并开始服务，回报「开始监听」。绑定失败（多半是端口被占用）只报一次，之后每隔 `retry` 再试；
 ///   试成功之前面板上显示的是「开着，但没在监听」。
 /// - 变成关：服务随即停止（进行中的请求断开），回报「已停止」。
-pub async fn supervise_http(mut wanted: watch::Receiver<bool>, listen: &str, router: Router, shared: Arc<DaemonShared>, retry: Duration) {
+pub async fn supervise_http(
+    mut wanted: watch::Receiver<bool>,
+    listen: &str,
+    router: Router,
+    shared: Arc<DaemonShared>,
+    retry: Duration,
+) {
     let mut failure_reported = false;
     loop {
         if !*wanted.borrow_and_update() {
@@ -165,7 +186,9 @@ pub async fn supervise_http(mut wanted: watch::Receiver<bool>, listen: &str, rou
             Err(error) => {
                 if !failure_reported {
                     failure_reported = true;
-                    shared.lock().report_http_failure(&error.to_string(), now_ms());
+                    shared
+                        .lock()
+                        .report_http_failure(&error.to_string(), now_ms());
                 }
                 tokio::select! {
                     changed = wanted.changed() => {
@@ -188,11 +211,11 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixStream;
 
-    use resguard_api::{http1, router::api_router};
     use resguard_api::proto::{HttpPatch, Patch};
+    use resguard_api::{http1, router::api_router};
 
     use crate::daemon::core::{DaemonCore, Event};
-    use crate::daemon::testsupport::{FakeCollector, low_memory, parts, wait_until};
+    use crate::daemon::testsupport::{low_memory, parts, wait_until, FakeCollector};
 
     /// 一个真的 `DaemonCore`（假采集器、假负载程序）连同它的临时目录。
     /// 字段顺序有意如此：`shared` 先销毁，子进程先被结束，目录再被清掉。
@@ -207,7 +230,11 @@ mod tests {
             let collector = FakeCollector::steady(low_memory());
             let dir = tempfile::tempdir().unwrap();
             let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
-            Self { shared: DaemonShared::new(core).into_shared(), _dir: dir, now_ms: 0 }
+            Self {
+                shared: DaemonShared::new(core).into_shared(),
+                _dir: dir,
+                now_ms: 0,
+            }
         }
 
         /// 反复走拍（假时钟每次 1 秒，真实等待 20 毫秒），直到 `accept` 认可这一拍的事件；最多 5 秒。
@@ -226,12 +253,25 @@ mod tests {
     }
 
     /// 在后台线程的单线程运行时里跑 `supervise_http`（重试间隔 100 毫秒）。`wanted` 的发送端被丢弃时它自己退出。
-    fn supervisor(wanted: watch::Receiver<bool>, listen: &str, shared: Arc<DaemonShared>) -> std::thread::JoinHandle<()> {
+    fn supervisor(
+        wanted: watch::Receiver<bool>,
+        listen: &str,
+        shared: Arc<DaemonShared>,
+    ) -> std::thread::JoinHandle<()> {
         let router = api_router(shared.clone());
         let listen = listen.to_owned();
         std::thread::spawn(move || {
-            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-                .block_on(supervise_http(wanted, &listen, router, shared, Duration::from_millis(100)));
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(supervise_http(
+                    wanted,
+                    &listen,
+                    router,
+                    shared,
+                    Duration::from_millis(100),
+                ));
         })
     }
 
@@ -246,7 +286,9 @@ mod tests {
         let mut stream = stream;
         http1::write_request(&mut stream, "GET", target, None).ok()?;
         let response = http1::read_response(&mut BufReader::new(stream)).ok()?;
-        (response.status == 200).then(|| serde_json::from_slice(&response.body).ok()).flatten()
+        (response.status == 200)
+            .then(|| serde_json::from_slice(&response.body).ok())
+            .flatten()
     }
 
     /// 连上 HTTP 发一个 GET；读超时 2 秒。
@@ -280,7 +322,11 @@ mod tests {
             });
         });
         wait_until(|| get_unix(&probe).is_some());
-        assert_eq!(std::fs::metadata(&probe).unwrap().permissions().mode() & 0o777, 0o600, "只有本用户能连");
+        assert_eq!(
+            std::fs::metadata(&probe).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "只有本用户能连"
+        );
         let _ = stop_tx.send(());
         served.join().unwrap();
         assert!(!probe.exists(), "退出时删掉 socket 文件（总览 D-17）");
@@ -304,9 +350,18 @@ mod tests {
         let harness = Harness::new();
         let router = api_router(harness.shared.clone());
         // 要在运行时里调用（`from_std` 的要求）
-        let error = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(serve_unix(&path, router)).expect_err("地址已被占用");
+        let error = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(serve_unix(&path, router))
+            .expect_err("地址已被占用");
         assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse, "{error}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "别人的文件", "绑定失败：那个位置上的文件不是我们建的，不动它");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "别人的文件",
+            "绑定失败：那个位置上的文件不是我们建的，不动它"
+        );
     }
 
     #[test]
@@ -319,12 +374,20 @@ mod tests {
         // 开：先监听上，再回报
         wanted_tx.send(true).unwrap();
         wait_until(|| get_http(&listen).is_some());
-        let events = harness.tick_until(|events| events.iter().any(|event| event.message.contains("HTTP 开始监听")));
+        let events = harness.tick_until(|events| {
+            events
+                .iter()
+                .any(|event| event.message.contains("HTTP 开始监听"))
+        });
         assert!(harness.shared.lock().status().http.listening, "{events:?}");
         // 关：端口随即放开，记一条「已停止」
         wanted_tx.send(false).unwrap();
         wait_until(|| get_http(&listen).is_none());
-        let events = harness.tick_until(|events| events.iter().any(|event| event.message.contains("HTTP 已停止监听")));
+        let events = harness.tick_until(|events| {
+            events
+                .iter()
+                .any(|event| event.message.contains("HTTP 已停止监听"))
+        });
         assert!(!harness.shared.lock().status().http.listening, "{events:?}");
         // 再开：又监听上
         wanted_tx.send(true).unwrap();
@@ -347,14 +410,26 @@ mod tests {
         assert_eq!(events.len(), 1, "{events:?}");
         assert!(events[0].message.contains("HTTP 起不来"), "{events:?}");
         // 面板上看得出问题：开关是开着的（这里直接驱动开关，修改照常写回配置文件），但没在监听
-        harness.shared.lock().set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }, harness.now_ms).unwrap();
+        harness
+            .shared
+            .lock()
+            .set_http(
+                &HttpPatch {
+                    enabled: Patch::Set(Some(true)),
+                },
+                harness.now_ms,
+            )
+            .unwrap();
         let _ = harness.tick_until(|events| !events.is_empty());
         let status = harness.shared.lock().status();
         assert_eq!((status.http.enabled, status.http.listening), (true, false));
         // 每 100 毫秒重试一次；同一轮失败只报一次
         std::thread::sleep(Duration::from_millis(350));
         harness.now_ms += 1_000;
-        assert!(harness.shared.tick(harness.now_ms).is_empty(), "重试不重复报");
+        assert!(
+            harness.shared.tick(harness.now_ms).is_empty(),
+            "重试不重复报"
+        );
         // 端口放开了：下一次重试就监听上
         drop(squatter);
         wait_until(|| get_http(&listen).is_some());

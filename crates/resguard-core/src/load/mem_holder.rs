@@ -40,7 +40,11 @@ pub fn refill_tolerance(held_bytes: u64) -> u64 {
 
 /// 本 tick 需要补 touch 的字节数。
 pub fn refill_plan(resident: u64, target: u64) -> u64 {
-    if resident + refill_tolerance(target) < target { target - resident } else { 0 }
+    if resident + refill_tolerance(target) < target {
+        target - resident
+    } else {
+        0
+    }
 }
 
 /// holder 用到的内存操作。`HoldRegion` 是真实实现，测试用假实现。
@@ -79,7 +83,13 @@ pub fn tick(region: &mut dyn ResidentMemory, target_bytes: u64) -> io::Result<(u
 
 /// 主循环。stdin 每行一个 `{"target_bytes": N}`，每 tick 向 stdout 回报一行 `{"resident": R}`。
 /// 任何一行都算心跳；`heartbeat_timeout` 内没有任何帧就自退。
-pub fn run_holder(region: &mut dyn ResidentMemory, control: &Receiver<Line>, output: &mut dyn Write, tick_every: Duration, heartbeat_timeout: Duration) -> HolderExit {
+pub fn run_holder(
+    region: &mut dyn ResidentMemory,
+    control: &Receiver<Line>,
+    output: &mut dyn Write,
+    tick_every: Duration,
+    heartbeat_timeout: Duration,
+) -> HolderExit {
     let mut target_bytes = 0;
     let mut last_frame = Instant::now();
     let mut last_tick = Instant::now();
@@ -118,7 +128,11 @@ pub fn run_holder(region: &mut dyn ResidentMemory, control: &Receiver<Line>, out
 
 impl std::fmt::Display for HolderReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", serde_json::to_string(self).unwrap_or_else(|_| "{\"resident\":0}".into()))
+        write!(
+            f,
+            "{}",
+            serde_json::to_string(self).unwrap_or_else(|_| "{\"resident\":0}".into())
+        )
     }
 }
 
@@ -204,33 +218,57 @@ mod tests {
     #[test]
     fn a_tick_resizes_then_fills_only_what_is_missing() {
         let mut region = FakeRegion::default();
-        assert_eq!(tick(&mut region, 1024 * MIB).unwrap(), (1024 * MIB, 1024 * MIB));
+        assert_eq!(
+            tick(&mut region, 1024 * MIB).unwrap(),
+            (1024 * MIB, 1024 * MIB)
+        );
         // 400 MiB 被换出
         region.resident = 600 * MIB;
         region.touched = 0;
-        assert_eq!(tick(&mut region, 1024 * MIB).unwrap(), (1024 * MIB, 1024 * MIB));
+        assert_eq!(
+            tick(&mut region, 1024 * MIB).unwrap(),
+            (1024 * MIB, 1024 * MIB)
+        );
         assert_eq!(region.touched, 424 * MIB, "只补缺的页（定案 H2）");
         region.touched = 0;
-        assert_eq!(tick(&mut region, 256 * MIB).unwrap(), (256 * MIB, 256 * MIB));
+        assert_eq!(
+            tick(&mut region, 256 * MIB).unwrap(),
+            (256 * MIB, 256 * MIB)
+        );
         assert_eq!(region.touched, 0, "释放不需要 touch");
     }
 
     #[test]
     fn the_holder_follows_targets_from_stdin_and_reports_residency() {
         let (mut writer, reader) = UnixStream::pair().unwrap();
-        writer.write_all(b"{\"target_bytes\":1048576}\n{\"target_bytes\":2097152}\n").unwrap();
+        writer
+            .write_all(b"{\"target_bytes\":1048576}\n{\"target_bytes\":2097152}\n")
+            .unwrap();
         let closer = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(80));
             drop(writer);
         });
         let control = spawn_line_reader(reader);
         let mut output = Vec::new();
-        let exit = run_holder(&mut FakeRegion::default(), &control, &mut output, Duration::from_millis(5), Duration::from_secs(5));
+        let exit = run_holder(
+            &mut FakeRegion::default(),
+            &control,
+            &mut output,
+            Duration::from_millis(5),
+            Duration::from_secs(5),
+        );
         closer.join().unwrap();
         assert_eq!(exit, HolderExit::TargetGone);
-        let reports: Vec<HolderReport> = String::from_utf8(output).unwrap().lines().map(|line| serde_json::from_str(line).expect("报告应是 JSON")).collect();
+        let reports: Vec<HolderReport> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("报告应是 JSON"))
+            .collect();
         assert!(!reports.is_empty(), "stdin 关闭之前应至少上报一次");
-        assert!(reports.iter().all(|r| r.resident == 2 * 1024 * 1024), "{reports:?}");
+        assert!(
+            reports.iter().all(|r| r.resident == 2 * 1024 * 1024),
+            "{reports:?}"
+        );
     }
 
     #[test]
@@ -238,7 +276,13 @@ mod tests {
         let (writer, reader) = UnixStream::pair().unwrap();
         let control = spawn_line_reader(reader);
         let mut output = Vec::new();
-        let exit = run_holder(&mut FakeRegion::default(), &control, &mut output, Duration::from_millis(10), Duration::from_millis(50));
+        let exit = run_holder(
+            &mut FakeRegion::default(),
+            &control,
+            &mut output,
+            Duration::from_millis(10),
+            Duration::from_millis(50),
+        );
         assert_eq!(exit, HolderExit::HeartbeatLost);
         drop(writer);
     }
@@ -249,7 +293,13 @@ mod tests {
         writer.write_all(b"{\"target_bytes\":1048576}\n").unwrap();
         let control = spawn_line_reader(reader);
         let mut output = Vec::new();
-        let exit = run_holder(&mut FaultyRegion, &control, &mut output, Duration::from_millis(5), Duration::from_secs(5));
+        let exit = run_holder(
+            &mut FaultyRegion,
+            &control,
+            &mut output,
+            Duration::from_millis(5),
+            Duration::from_secs(5),
+        );
         assert_eq!(exit, HolderExit::Failed);
         assert!(output.is_empty(), "出错时不回报驻留量");
         drop(writer);
@@ -268,6 +318,11 @@ mod tests {
     #[test]
     fn the_holder_is_first_in_line_for_the_oom_killer() {
         apply_oom_score_adj().unwrap();
-        assert_eq!(std::fs::read_to_string("/proc/self/oom_score_adj").unwrap().trim(), "1000");
+        assert_eq!(
+            std::fs::read_to_string("/proc/self/oom_score_adj")
+                .unwrap()
+                .trim(),
+            "1000"
+        );
     }
 }

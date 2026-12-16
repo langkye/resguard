@@ -30,7 +30,9 @@ struct DutyFrame {
 
 /// 控制帧 `{"duty":0.6}`。解析不了返回 `None`——帧本身仍然算心跳。
 pub fn parse_duty(text: &str) -> Option<f32> {
-    serde_json::from_str::<DutyFrame>(text).ok().map(|frame| frame.duty)
+    serde_json::from_str::<DutyFrame>(text)
+        .ok()
+        .map(|frame| frame.duty)
 }
 
 /// 一个周期的执行：忙到预算用完，返回 (CPU 使用量, 结算后的预算)。
@@ -52,7 +54,11 @@ pub fn run_period(clock: &dyn CpuClock, budget: Budget) -> (i64, Budget) {
 }
 
 /// 主循环：固定 100 ms 网格，每个周期开头执行预算，其余时间休息。
-pub fn run_loop(clock: &dyn CpuClock, control: &Receiver<Line>, heartbeat_timeout_us: i64) -> ExitReason {
+pub fn run_loop(
+    clock: &dyn CpuClock,
+    control: &Receiver<Line>,
+    heartbeat_timeout_us: i64,
+) -> ExitReason {
     let mut budget = Budget::new(0.0);
     let mut last_frame_us = clock.monotonic_us();
     let mut period_start_us = last_frame_us;
@@ -60,7 +66,14 @@ pub fn run_loop(clock: &dyn CpuClock, control: &Receiver<Line>, heartbeat_timeou
         let (_, settled) = run_period(clock, budget);
         budget = settled;
         let period_end_us = period_start_us + BUDGET_PERIOD_US;
-        let exit = rest_until(clock, control, period_end_us, &mut budget, &mut last_frame_us, heartbeat_timeout_us);
+        let exit = rest_until(
+            clock,
+            control,
+            period_end_us,
+            &mut budget,
+            &mut last_frame_us,
+            heartbeat_timeout_us,
+        );
         if let Some(reason) = exit {
             return reason;
         }
@@ -70,14 +83,23 @@ pub fn run_loop(clock: &dyn CpuClock, control: &Receiver<Line>, heartbeat_timeou
 
 /// 休息到周期结束。期间收到的帧立即更新占空比，但不提前结束休息。
 /// 返回 `Some` 表示应当退出。
-fn rest_until(clock: &dyn CpuClock, control: &Receiver<Line>, period_end_us: i64, budget: &mut Budget, last_frame_us: &mut i64, heartbeat_timeout_us: i64) -> Option<ExitReason> {
+fn rest_until(
+    clock: &dyn CpuClock,
+    control: &Receiver<Line>,
+    period_end_us: i64,
+    budget: &mut Budget,
+    last_frame_us: &mut i64,
+    heartbeat_timeout_us: i64,
+) -> Option<ExitReason> {
     loop {
         let wait_us = (period_end_us - clock.monotonic_us()).max(0);
         if wait_us == 0 {
             return None;
         }
         match control.recv_timeout(Duration::from_micros(wait_us as u64)) {
-            Ok(Line::Eof) | Err(RecvTimeoutError::Disconnected) => return Some(ExitReason::ParentGone),
+            Ok(Line::Eof) | Err(RecvTimeoutError::Disconnected) => {
+                return Some(ExitReason::ParentGone)
+            }
             Ok(Line::Data(text)) => {
                 if let Some(duty) = parse_duty(&text) {
                     *budget = budget.with_duty(duty);
@@ -128,7 +150,12 @@ mod tests {
                 let mut count = libc::THREAD_BASIC_INFO_COUNT;
                 // SAFETY: port 是当前线程的有效 port；info 与 count 指向有效缓冲区，count 初值为缓冲区容量。
                 let kr = unsafe {
-                    libc::thread_info(*port, libc::THREAD_BASIC_INFO as libc::thread_flavor_t, &mut info as *mut libc::thread_basic_info as libc::thread_info_t, &mut count)
+                    libc::thread_info(
+                        *port,
+                        libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
+                        &mut info as *mut libc::thread_basic_info as libc::thread_info_t,
+                        &mut count,
+                    )
                 };
                 if kr != libc::KERN_SUCCESS {
                     return 0;
@@ -165,7 +192,11 @@ mod tests {
             let wall = std::time::Instant::now();
             let cpu = clock.thread_cpu_us();
             let reason = run_loop(&clock, &rx, HEARTBEAT_TIMEOUT_US);
-            (reason, clock.thread_cpu_us() - cpu, wall.elapsed().as_micros() as i64)
+            (
+                reason,
+                clock.thread_cpu_us() - cpu,
+                wall.elapsed().as_micros() as i64,
+            )
         })
     }
 
@@ -180,7 +211,10 @@ mod tests {
     #[test]
     fn credit_from_the_previous_period_is_spent_too() {
         let clock = FakeClock::new(1_000);
-        let credit = Budget { budget_us: 30_000, carry_us: 20_000 };
+        let credit = Budget {
+            budget_us: 30_000,
+            carry_us: 20_000,
+        };
         let (used, _) = run_period(&clock, credit);
         assert_eq!(used, 50_000);
     }
@@ -188,7 +222,10 @@ mod tests {
     #[test]
     fn debt_pauses_the_period() {
         let clock = FakeClock::new(1_000);
-        let debt = Budget { budget_us: 30_000, carry_us: -40_000 };
+        let debt = Budget {
+            budget_us: 30_000,
+            carry_us: -40_000,
+        };
         assert_eq!(run_period(&clock, debt), (0, debt));
     }
 
@@ -226,7 +263,10 @@ mod tests {
     fn the_loop_exits_when_heartbeats_stop() {
         let (tx, rx) = mpsc::channel();
         let start = std::time::Instant::now();
-        assert_eq!(run_loop(&SystemClock, &rx, 150_000), ExitReason::HeartbeatLost);
+        assert_eq!(
+            run_loop(&SystemClock, &rx, 150_000),
+            ExitReason::HeartbeatLost
+        );
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         drop(tx);
     }

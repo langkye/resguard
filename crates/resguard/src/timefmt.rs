@@ -5,7 +5,12 @@ pub fn utc(ms: i64) -> String {
     let secs = ms.div_euclid(1_000);
     let (year, month, day) = civil_from_days(secs.div_euclid(86_400));
     let clock = secs.rem_euclid(86_400);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", clock / 3_600, clock / 60 % 60, clock % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        clock / 3_600,
+        clock / 60 % 60,
+        clock % 60
+    )
 }
 
 /// Unix 毫秒 → 本地时间的 `YYYY-MM-DD HH:MM:SS`。时区取系统的；系统给不出时退回 UTC。
@@ -13,7 +18,7 @@ pub fn local(ms: i64) -> String {
     // 不写类型名：musl 目标上 `libc::time_t` 带 deprecated 标记，`-D warnings` 下是错误。类型由 `localtime_r` 的签名推出来
     let secs = ms.div_euclid(1_000) as _;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 tm 的合法初值
-    // SAFETY: 传入的是有效的 time_t 与可写的 tm；localtime_r 不用全局状态，线程安全。
+                                                          // SAFETY: 传入的是有效的 time_t 与可写的 tm；localtime_r 不用全局状态，线程安全。
     if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
         return utc(ms);
     }
@@ -38,7 +43,15 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m as u32, d as u32)
+    (
+        if m <= 2 {
+            yoe + era * 400 + 1
+        } else {
+            yoe + era * 400
+        },
+        m as u32,
+        d as u32,
+    )
 }
 
 #[cfg(test)]
@@ -62,6 +75,10 @@ mod tests {
         let later = local(noon + 1_000);
         assert_eq!((first.len(), &first[10..11]), (19, " "), "{first}");
         assert!(first.ends_with(":00"), "{first}");
-        assert_eq!((&later[..17], &later[17..]), (&first[..17], "01"), "晚一秒：只差秒数：{first} → {later}");
+        assert_eq!(
+            (&later[..17], &later[17..]),
+            (&first[..17], "01"),
+            "晚一秒：只差秒数：{first} → {later}"
+        );
     }
 }

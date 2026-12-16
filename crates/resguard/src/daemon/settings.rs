@@ -61,7 +61,11 @@ pub enum WriteBack {
 }
 
 /// 请求里的一个字段落在内存里的结果。`file_value` 是文件里这个键现在的值。
-fn settle<T: Copy + PartialEq>(patch: Patch<T>, pending: Option<Pending<T>>, file_value: T) -> Option<Pending<T>> {
+fn settle<T: Copy + PartialEq>(
+    patch: Patch<T>,
+    pending: Option<Pending<T>>,
+    file_value: T,
+) -> Option<Pending<T>> {
     match patch {
         // 没带：之前没写回去的修改留着，等下一次写回
         Patch::Keep => pending,
@@ -85,15 +89,26 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(config: Config, path: Option<PathBuf>, ncpu: usize) -> Self {
-        Self { config, path, pending: Overrides::default(), ncpu }
+        Self {
+            config,
+            path,
+            pending: Overrides::default(),
+            ncpu,
+        }
     }
 
     /// CPU 控制的生效参数：文件里的值，加上还没写回去的修改。
     pub fn cpu(&self) -> CpuConfig {
         let control = &self.config.control;
         CpuConfig {
-            enabled: self.pending.enabled.map_or(control.enabled, |pending| pending.value),
-            target: self.pending.target_cpu.map_or(control.target_cpu, |pending| pending.value),
+            enabled: self
+                .pending
+                .enabled
+                .map_or(control.enabled, |pending| pending.value),
+            target: self
+                .pending
+                .target_cpu
+                .map_or(control.target_cpu, |pending| pending.value),
             deadband: control.deadband,
             max_workers: config::max_workers_or_default(control.max_workers, self.ncpu),
         }
@@ -111,7 +126,9 @@ impl Settings {
 
     /// HTTP 开关的生效值。
     pub fn http_enabled(&self) -> bool {
-        self.pending.http_enabled.map_or(self.config.api.http_enabled, |pending| pending.value)
+        self.pending
+            .http_enabled
+            .map_or(self.config.api.http_enabled, |pending| pending.value)
     }
 
     /// `enabled` 或 `target_cpu` 的生效值与配置文件不一致（写回失败）。
@@ -141,7 +158,11 @@ impl Settings {
 
     /// `PUT /api/http`。开关是个布尔值，没有范围可校验。
     pub fn set_http(&mut self, patch: &HttpPatch) -> WriteBack {
-        self.pending.http_enabled = settle(patch.enabled, self.pending.http_enabled, self.config.api.http_enabled);
+        self.pending.http_enabled = settle(
+            patch.enabled,
+            self.pending.http_enabled,
+            self.config.api.http_enabled,
+        );
         self.persist()
     }
 
@@ -162,11 +183,16 @@ impl Settings {
     }
 
     /// 生效值（含这次请求）叠到配置上，只用来跑校验。
-    fn candidate(&self, enabled: Option<Pending<bool>>, target_cpu: Option<Pending<f32>>) -> Config {
+    fn candidate(
+        &self,
+        enabled: Option<Pending<bool>>,
+        target_cpu: Option<Pending<f32>>,
+    ) -> Config {
         Config {
             control: ControlSection {
                 enabled: enabled.map_or(self.config.control.enabled, |pending| pending.value),
-                target_cpu: target_cpu.map_or(self.config.control.target_cpu, |pending| pending.value),
+                target_cpu: target_cpu
+                    .map_or(self.config.control.target_cpu, |pending| pending.value),
                 ..self.config.control.clone()
             },
             ..self.config.clone()
@@ -179,8 +205,14 @@ impl Settings {
         let restart = config::reload::restart_required(&self.config, &new);
         self.pending = self.pending.after_reload(&new);
         self.config = Config {
-            store: StoreSection { path: self.config.store.path.clone(), ..new.store },
-            api: ApiSection { http_listen: self.config.api.http_listen.clone(), ..new.api },
+            store: StoreSection {
+                path: self.config.store.path.clone(),
+                ..new.store
+            },
+            api: ApiSection {
+                http_listen: self.config.api.http_listen.clone(),
+                ..new.api
+            },
             control: new.control,
             memory: new.memory,
         };
@@ -231,7 +263,15 @@ mod tests {
     #[test]
     fn effective_values_come_from_the_config_file_and_zero_workers_means_the_core_count() {
         let (_dir, settings) = on_disk("");
-        assert_eq!(settings.cpu(), CpuConfig { enabled: true, target: 30.0, deadband: 5.0, max_workers: 8 });
+        assert_eq!(
+            settings.cpu(),
+            CpuConfig {
+                enabled: true,
+                target: 30.0,
+                deadband: 5.0,
+                max_workers: 8
+            }
+        );
         assert_eq!(settings.overrides(), Overrides::default());
         assert!(!settings.control_overridden() && !settings.http_overridden());
         assert!(settings.http_enabled());
@@ -240,20 +280,32 @@ mod tests {
     #[test]
     fn a_change_is_written_to_the_file_keeping_its_comments_and_a_reload_picks_it_up() {
         let (_dir, mut settings) = on_disk(CONFIG);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
         let written = settings.set_control(&patch).unwrap();
         let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = true\n";
         assert_eq!(read(&settings), expected, "只换了值，注释和排版原样保留");
         assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
         // 写进去的内容由调用方当一次配置重载交回来（Task 31）
-        assert!(settings.reload(config::parse(&read(&settings)).unwrap()).is_empty());
-        assert_eq!((settings.cpu().target, settings.control_overridden()), (45.0, false), "写回了文件：内存与文件一致");
+        assert!(settings
+            .reload(config::parse(&read(&settings)).unwrap())
+            .is_empty());
+        assert_eq!(
+            (settings.cpu().target, settings.control_overridden()),
+            (45.0, false),
+            "写回了文件：内存与文件一致"
+        );
     }
 
     #[test]
     fn a_value_equal_to_the_file_writes_nothing() {
         let (_dir, mut settings) = on_disk(CONFIG);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(30.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(30.0)),
+        };
         assert_eq!(settings.set_control(&patch).unwrap(), WriteBack::Unchanged);
         assert_eq!(read(&settings), CONFIG);
     }
@@ -261,11 +313,21 @@ mod tests {
     #[test]
     fn an_out_of_range_target_is_rejected_and_nothing_changes() {
         let (_dir, mut settings) = on_disk(CONFIG);
-        let error = settings.set_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(150.0)) }).unwrap_err();
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(150.0)),
+            })
+            .unwrap_err();
         assert_eq!(error.field, "control.target_cpu");
         assert_eq!(settings.cpu().target, 30.0);
         // 跨字段规则同样生效（L9）：死区 5 要求目标落在 5–95
-        let error = settings.set_control(&ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(3.0)) }).unwrap_err();
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(3.0)),
+            })
+            .unwrap_err();
         assert_eq!(error.field, "control.deadband");
         assert_eq!(settings.overrides(), Overrides::default());
         assert_eq!(read(&settings), CONFIG, "被拒的请求不碰文件");
@@ -275,26 +337,50 @@ mod tests {
     fn a_change_that_cannot_be_written_stays_in_memory_until_null() {
         let (_dir, mut settings) = on_disk(CONFIG);
         let _obstacle = block_write(&settings);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
-        assert!(matches!(settings.set_control(&patch).unwrap(), WriteBack::Failed(WriteError::Write(_))));
-        assert_eq!((settings.cpu().target, settings.control_overridden()), (45.0, true), "写不进去：修改只在内存里生效");
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
+        assert!(matches!(
+            settings.set_control(&patch).unwrap(),
+            WriteBack::Failed(WriteError::Write(_))
+        ));
+        assert_eq!(
+            (settings.cpu().target, settings.control_overridden()),
+            (45.0, true),
+            "写不进去：修改只在内存里生效"
+        );
         assert_eq!(read(&settings), CONFIG);
         // null：放弃这份修改，回到文件里的值。没有要写的了，不再去碰文件
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(None) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(None),
+        };
         assert_eq!(settings.set_control(&patch).unwrap(), WriteBack::Unchanged);
-        assert_eq!((settings.cpu().target, settings.control_overridden()), (30.0, false));
+        assert_eq!(
+            (settings.cpu().target, settings.control_overridden()),
+            (30.0, false)
+        );
     }
 
     #[test]
     fn a_good_write_back_takes_an_earlier_failed_one_along() {
         let (_dir, mut settings) = on_disk(CONFIG);
         let obstacle = block_write(&settings);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
         settings.set_control(&patch).unwrap();
         assert!(settings.control_overridden());
         // 障碍撤掉，改另一个开关：上一次没写成的目标一起落盘
         std::fs::remove_dir(obstacle).unwrap();
-        assert!(matches!(settings.set_http(&HttpPatch { enabled: Patch::Set(Some(false)) }), WriteBack::Saved(_)));
+        assert!(matches!(
+            settings.set_http(&HttpPatch {
+                enabled: Patch::Set(Some(false))
+            }),
+            WriteBack::Saved(_)
+        ));
         assert_eq!(read(&settings), "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = false\n");
         // 重载之后都写进去了，没有留在内存里的修改
         settings.reload(config::parse(&read(&settings)).unwrap());
@@ -305,26 +391,47 @@ mod tests {
     fn a_failed_change_yields_to_a_reload_that_touches_its_key_and_survives_one_that_does_not() {
         let (_dir, mut settings) = on_disk(CONFIG);
         let _obstacle = block_write(&settings);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
         settings.set_control(&patch).unwrap();
         // 重载没有动这个键（文件里还是 30）：内存里的修改留着
         settings.reload(config::parse("[store]\nretention_days = 3\n").unwrap());
-        assert_eq!((settings.cpu().target, settings.control_overridden()), (45.0, true));
+        assert_eq!(
+            (settings.cpu().target, settings.control_overridden()),
+            (45.0, true)
+        );
         assert_eq!(settings.config.store.retention_days, 3, "重载本身生效");
         // 别人在文件里改了同一个键：以文件为准
         settings.reload(config::parse("[control]\ntarget_cpu = 50.0\n").unwrap());
-        assert_eq!((settings.cpu().target, settings.control_overridden()), (50.0, false));
+        assert_eq!(
+            (settings.cpu().target, settings.control_overridden()),
+            (50.0, false)
+        );
     }
 
     #[test]
     fn a_missing_file_is_created_and_an_explicit_worker_cap_wins_over_the_core_count() {
         let dir = tempfile::tempdir().unwrap();
-        let mut settings = Settings::new(Config::default(), Some(dir.path().join("config.toml")), 8);
-        let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
-        assert_eq!(settings.set_http(&patch), WriteBack::Saved(b"[api]\nhttp_enabled = false\n".to_vec()));
+        let mut settings =
+            Settings::new(Config::default(), Some(dir.path().join("config.toml")), 8);
+        let patch = HttpPatch {
+            enabled: Patch::Set(Some(false)),
+        };
+        assert_eq!(
+            settings.set_http(&patch),
+            WriteBack::Saved(b"[api]\nhttp_enabled = false\n".to_vec())
+        );
         // 重载之后显式配置生效
-        settings.reload(config::parse("[control]\nmax_workers = 2\n[store]\nretention_days = 3\n").unwrap());
-        assert_eq!(settings.cpu().max_workers, 2, "显式配置优先于跟随核数的默认值");
+        settings.reload(
+            config::parse("[control]\nmax_workers = 2\n[store]\nretention_days = 3\n").unwrap(),
+        );
+        assert_eq!(
+            settings.cpu().max_workers,
+            2,
+            "显式配置优先于跟随核数的默认值"
+        );
         assert_eq!(settings.config.store.retention_days, 3);
     }
 
@@ -332,9 +439,17 @@ mod tests {
     fn without_a_config_file_to_write_to_a_change_only_lives_in_memory() {
         // 启动时哪里都没有配置文件，环境里也没有可以新建它的位置（Task 33 给不出写回的目标）
         let mut settings = Settings::new(Config::default(), None, 8);
-        let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
-        assert_eq!(settings.set_http(&patch), WriteBack::Failed(WriteError::Nowhere));
-        assert!(!settings.http_enabled() && settings.http_overridden(), "修改只在内存里生效");
+        let patch = HttpPatch {
+            enabled: Patch::Set(Some(false)),
+        };
+        assert_eq!(
+            settings.set_http(&patch),
+            WriteBack::Failed(WriteError::Nowhere)
+        );
+        assert!(
+            !settings.http_enabled() && settings.http_overridden(),
+            "修改只在内存里生效"
+        );
     }
 
     #[test]
@@ -342,14 +457,23 @@ mod tests {
         let (_dir, mut settings) = on_disk(CONFIG);
         let restart = settings.reload(config::parse("[api]\nhttp_listen = \"127.0.0.1:7789\"\n[store]\npath = \"/var/lib/resguard/history.db\"\n").unwrap());
         assert_eq!(restart, vec!["store.path", "api.http_listen"]);
-        assert_eq!(settings.config.api.http_listen, "127.0.0.1:7788", "监听地址没变：新值要重启才生效");
-        assert_eq!(settings.config.store.path, "~/.local/share/resguard/history.db");
+        assert_eq!(
+            settings.config.api.http_listen, "127.0.0.1:7788",
+            "监听地址没变：新值要重启才生效"
+        );
+        assert_eq!(
+            settings.config.store.path,
+            "~/.local/share/resguard/history.db"
+        );
     }
 
     #[test]
     fn fractional_targets_are_written_the_short_way_round() {
         let (_dir, mut settings) = on_disk("[control]\ntarget_cpu = 30.0\n");
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(33.3)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(33.3)),
+        };
         settings.set_control(&patch).unwrap();
         assert_eq!(read(&settings), "[control]\ntarget_cpu = 33.3\n");
     }

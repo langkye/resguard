@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::mpsc;
 
 use resguard_api::{proto::Backend, router::api_router};
@@ -19,8 +19,7 @@ use super::{
     config_file::{self, Source, Unusable},
     core::{DaemonCore, Event, Parts},
     lock::{self, InstanceLock, LockError},
-    paths,
-    serve,
+    paths, serve,
     shared::DaemonShared,
 };
 
@@ -39,7 +38,10 @@ pub fn daemon(config_path: Option<PathBuf>) -> ExitCode {
         Ok(ready) => ready,
         Err(error) => return failed(error),
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(runtime) => runtime,
         Err(error) => return failed(format!("建不了 tokio 运行时：{error}")),
     };
@@ -89,22 +91,36 @@ impl fmt::Display for StartError {
 }
 
 fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, StartError> {
-    let (config, config_file, initial, write_to) = match config_file::resolve(config_path, env).map_err(StartError::Config)? {
-        Source::File { path, bytes, config } => {
-            // 启动时读的这个文件：监听它所在的目录，运行时修改也写回它
-            let write_to = Some(path.clone());
-            (config, Some(path), Some(bytes), write_to)
-        }
-        Source::Defaults => {
-            eprintln!("resguard: 没有找到配置文件，全部使用默认值（文件放在哪里见 README「配置」一节）");
-            (config::Config::default(), None, None, config_file::write_target(env, is_root()))
-        }
-    };
+    let (config, config_file, initial, write_to) =
+        match config_file::resolve(config_path, env).map_err(StartError::Config)? {
+            Source::File {
+                path,
+                bytes,
+                config,
+            } => {
+                // 启动时读的这个文件：监听它所在的目录，运行时修改也写回它
+                let write_to = Some(path.clone());
+                (config, Some(path), Some(bytes), write_to)
+            }
+            Source::Defaults => {
+                eprintln!(
+                "resguard: 没有找到配置文件，全部使用默认值（文件放在哪里见 README「配置」一节）"
+            );
+                (
+                    config::Config::default(),
+                    None,
+                    None,
+                    config_file::write_target(env, is_root()),
+                )
+            }
+        };
     // 先拿锁，再做别的（定案 M3）：同一目录已有实例时不留下任何痕迹
     let runtime_dir = paths::runtime_dir(std::env::var_os("XDG_RUNTIME_DIR").as_deref());
     let instance = lock::acquire(&runtime_dir).map_err(StartError::Lock)?;
-    let store_path = config::expand_path(&config.store.path, env.home.as_deref()).ok_or(StartError::NoHome)?;
-    let program = std::env::current_exe().map_err(|error| StartError::Io(format!("找不到自己的可执行文件路径：{error}")))?;
+    let store_path =
+        config::expand_path(&config.store.path, env.home.as_deref()).ok_or(StartError::NoHome)?;
+    let program = std::env::current_exe()
+        .map_err(|error| StartError::Io(format!("找不到自己的可执行文件路径：{error}")))?;
     let listen = config.api.http_listen.clone();
     let (mut core, events) = DaemonCore::new(Parts {
         collector: collector::platform(),
@@ -120,7 +136,14 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
     let socket = instance.socket_path().to_path_buf();
     let shared = DaemonShared::new(core).into_shared();
     warn_foreign_instances(&socket);
-    Ok(Ready { shared, socket, listen, events, config_file, _lock: instance })
+    Ok(Ready {
+        shared,
+        socket,
+        listen,
+        events,
+        config_file,
+        _lock: instance,
+    })
 }
 
 /// 以 root 运行的是系统实例（总览 D-19）：没有配置文件时，运行时修改写到系统级位置。
@@ -135,7 +158,11 @@ fn is_root() -> bool {
 fn warn_foreign_instances(own_socket: &Path) {
     let others = paths::foreign_instances(own_socket);
     if !others.is_empty() {
-        let listed = others.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join("、");
+        let listed = others
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("、");
         eprintln!("resguard: 另外的运行时目录里还有 ResGuard 实例在运行（{listed}）。它们会各自调同一台机器的 CPU，建议只留一个。");
     }
 }
@@ -162,7 +189,14 @@ impl Signals {
 /// SIGTERM / SIGINT 到了就走退出流程。
 async fn serve_until_signal(ready: Ready) -> ExitCode {
     // 只借不拆：`ready` 要整体活到函数结束，单实例锁才不会在服务中途被放开
-    let Ready { shared, socket, listen, events, config_file, .. } = &ready;
+    let Ready {
+        shared,
+        socket,
+        listen,
+        events,
+        config_file,
+        ..
+    } = &ready;
     DaemonShared::print(events);
     let mut signals = match Signals::install() {
         Ok(signals) => signals,
@@ -177,7 +211,13 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
     let router = api_router(backend);
     let unix = serve::serve_unix(socket, router.clone());
     tokio::pin!(unix);
-    let http = serve::supervise_http(shared.http_wanted(), listen, router, Arc::clone(shared), HTTP_RETRY);
+    let http = serve::supervise_http(
+        shared.http_wanted(),
+        listen,
+        router,
+        Arc::clone(shared),
+        HTTP_RETRY,
+    );
     tokio::pin!(http);
     let mut ticker = tokio::time::interval(TICK);
     // 一拍要是拖过了一秒，下一拍顺延，不追着补拍
@@ -223,12 +263,18 @@ fn stopped(served: io::Result<()>) -> String {
 
 /// 监听配置文件所在的目录，变化平息之后叫一次 `on_change`。
 /// 没有配置文件，或监听起不来时返回 `None`：SIGHUP 仍然可以重载。
-fn watch_config(config_file: Option<&Path>, on_change: impl Fn() + Send + 'static) -> Option<config::watch::Watcher> {
+fn watch_config(
+    config_file: Option<&Path>,
+    on_change: impl Fn() + Send + 'static,
+) -> Option<config::watch::Watcher> {
     let path = config_file?;
     match config::watch::spawn(path.to_path_buf(), WATCH_QUIET, on_change) {
         Ok(watcher) => Some(watcher),
         Err(error) => {
-            eprintln!("resguard: 监听不了配置文件所在的目录（{}）：{error}。改完配置后用 SIGHUP 重载", path.display());
+            eprintln!(
+                "resguard: 监听不了配置文件所在的目录（{}）：{error}。改完配置后用 SIGHUP 重载",
+                path.display()
+            );
             None
         }
     }
@@ -237,11 +283,16 @@ fn watch_config(config_file: Option<&Path>, on_change: impl Fn() + Send + 'stati
 /// SIGHUP 与文件监听都落到这里（L3）：读文件，交给 `reload_config`——内容没变不重载，非法配置保留旧配置。
 fn reload(shared: &DaemonShared, config_file: Option<&Path>) {
     let Some(path) = config_file else {
-        eprintln!("resguard: 收到重载请求，但启动时没有配置文件（用的是默认值）：写好文件后重启才生效");
+        eprintln!(
+            "resguard: 收到重载请求，但启动时没有配置文件（用的是默认值）：写好文件后重启才生效"
+        );
         return;
     };
     match std::fs::read(path) {
         Ok(bytes) => shared.reload_config(&bytes, now_ms()),
-        Err(error) => eprintln!("resguard: 读不了配置文件 {}，继续用旧配置：{error}", path.display()),
+        Err(error) => eprintln!(
+            "resguard: 读不了配置文件 {}，继续用旧配置：{error}",
+            path.display()
+        ),
     }
 }

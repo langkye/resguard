@@ -33,12 +33,20 @@ struct FakeState {
 impl FakeCollector {
     /// 按脚本出采样；用完之后一律失败。
     pub fn scripted(samples: impl IntoIterator<Item = SampleResult>) -> Self {
-        Self(Arc::new(Mutex::new(FakeState { samples: samples.into_iter().collect(), ncpu: 4, ..FakeState::default() })))
+        Self(Arc::new(Mutex::new(FakeState {
+            samples: samples.into_iter().collect(),
+            ncpu: 4,
+            ..FakeState::default()
+        })))
     }
 
     /// 每一拍都成功，读数不变。
     pub fn steady(snapshot: Snapshot) -> Self {
-        Self(Arc::new(Mutex::new(FakeState { ncpu: 4, fallback: Some(snapshot), ..FakeState::default() })))
+        Self(Arc::new(Mutex::new(FakeState {
+            ncpu: 4,
+            fallback: Some(snapshot),
+            ..FakeState::default()
+        })))
     }
 
     /// 往采样序列的末尾添一个。
@@ -56,10 +64,13 @@ impl Collector for FakeCollector {
     fn sample(&mut self, procs: &ProcIds, now_ms: i64) -> SampleResult {
         let mut state = self.0.lock().unwrap();
         state.seen.push(procs.clone());
-        let result = state.samples.pop_front().unwrap_or_else(|| match &state.fallback {
-            Some(snapshot) => SampleResult::Data(Box::new(snapshot.clone())),
-            None => SampleResult::Failed("没有更多采样".into()),
-        });
+        let result = state
+            .samples
+            .pop_front()
+            .unwrap_or_else(|| match &state.fallback {
+                Some(snapshot) => SampleResult::Data(Box::new(snapshot.clone())),
+                None => SampleResult::Failed("没有更多采样".into()),
+            });
         stamped(now_ms, result)
     }
 
@@ -71,7 +82,10 @@ impl Collector for FakeCollector {
 /// 与真采集器一致：`Data` 的 `ts` 就是采样那一刻的时间。
 fn stamped(now_ms: i64, result: SampleResult) -> SampleResult {
     match result {
-        SampleResult::Data(snapshot) => SampleResult::Data(Box::new(Snapshot { ts: now_ms, ..*snapshot })),
+        SampleResult::Data(snapshot) => SampleResult::Data(Box::new(Snapshot {
+            ts: now_ms,
+            ..*snapshot
+        })),
         other => other,
     }
 }
@@ -162,7 +176,13 @@ impl Rig {
         parts.config = config;
         let (core, events) = DaemonCore::new(parts);
         assert_eq!(kinds(&events), ["info"], "启动时只记一条 info");
-        Self { core, dir, collector, now_ms: 0, config_path }
+        Self {
+            core,
+            dir,
+            collector,
+            now_ms: 0,
+            config_path,
+        }
     }
 
     /// 走一拍，假时钟前进 1 秒。返回这一拍产生的事件。
@@ -246,7 +266,10 @@ pub fn kinds(events: &[Event]) -> Vec<&str> {
 
 /// 文本里提到「风暴」的 error 事件数。
 pub fn storm_errors(events: &[Event]) -> usize {
-    events.iter().filter(|event| event.kind == "error" && event.message.contains("风暴")).count()
+    events
+        .iter()
+        .filter(|event| event.kind == "error" && event.message.contains("风暴"))
+        .count()
 }
 
 pub fn close(a: f32, b: f32) -> bool {

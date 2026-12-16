@@ -25,15 +25,29 @@ impl CpuDelta {
 
     /// 推入一次读数。首个读数只记基线并返回 `None`（L2：首采样点不产出数据）。
     /// 核数变化、时间没有前进或总增量为 0 时同样只记基线。
-    pub fn push(&mut self, aggregate: CpuTimes, cores: Vec<CpuTimes>, now_ms: i64) -> Option<CpuSample> {
+    pub fn push(
+        &mut self,
+        aggregate: CpuTimes,
+        cores: Vec<CpuTimes>,
+        now_ms: i64,
+    ) -> Option<CpuSample> {
         // 先把本次读数记为基线：之后的任何"不产出数据"都不会沿用旧基线
         let prev = self.prev.replace((aggregate, cores.clone(), now_ms))?;
         if prev.1.len() != cores.len() || now_ms <= prev.2 {
             return None;
         }
         let (busy, iowait) = diff_percent(&prev.0, &aggregate)?;
-        let per_core = prev.1.iter().zip(&cores).map(|(p, c)| diff_percent(p, c).map(|d| d.0)).collect::<Option<Vec<_>>>()?;
-        Some(CpuSample { busy, iowait, cores: per_core })
+        let per_core = prev
+            .1
+            .iter()
+            .zip(&cores)
+            .map(|(p, c)| diff_percent(p, c).map(|d| d.0))
+            .collect::<Option<Vec<_>>>()?;
+        Some(CpuSample {
+            busy,
+            iowait,
+            cores: per_core,
+        })
     }
 
     pub fn reset(&mut self) {
@@ -49,7 +63,14 @@ pub struct ProcDelta {
 
 impl ProcDelta {
     /// `unit_ms` 是一个 `cpu_units` 对应的毫秒数（滴答按 `1000 / clk_tck`，纳秒按 `0.000001`）。
-    pub fn push(&mut self, pid: u32, cpu_units: u64, unit_ms: f64, now_ms: i64, ncpu: usize) -> Option<f32> {
+    pub fn push(
+        &mut self,
+        pid: u32,
+        cpu_units: u64,
+        unit_ms: f64,
+        now_ms: i64,
+        ncpu: usize,
+    ) -> Option<f32> {
         let prev = self.prev.insert(pid, (cpu_units, now_ms))?;
         let elapsed_ms = now_ms - prev.1;
         let delta = cpu_units.checked_sub(prev.0)?;
@@ -71,7 +92,11 @@ mod tests {
     use super::*;
 
     fn times(user: u64, idle: u64) -> CpuTimes {
-        CpuTimes { user, idle, ..Default::default() }
+        CpuTimes {
+            user,
+            idle,
+            ..Default::default()
+        }
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -81,14 +106,19 @@ mod tests {
     #[test]
     fn first_reading_is_warmup_without_data() {
         let mut delta = CpuDelta::new();
-        assert_eq!(delta.push(times(100, 900), vec![times(100, 900); 2], 0), None);
+        assert_eq!(
+            delta.push(times(100, 900), vec![times(100, 900); 2], 0),
+            None
+        );
     }
 
     #[test]
     fn second_reading_yields_percent_over_the_interval() {
         let mut delta = CpuDelta::new();
         delta.push(times(100, 900), vec![times(100, 900); 2], 0);
-        let sample = delta.push(times(200, 1800), vec![times(200, 1800); 2], 1000).unwrap();
+        let sample = delta
+            .push(times(200, 1800), vec![times(200, 1800); 2], 1000)
+            .unwrap();
         assert!(close(sample.busy, 10.0), "{:?}", sample.busy); // 忙 +100，总量 +1000
         assert!(close(sample.iowait, 0.0));
         assert_eq!(sample.cores.len(), 2);
@@ -99,8 +129,13 @@ mod tests {
     fn core_count_change_resets_to_warmup() {
         let mut delta = CpuDelta::new();
         delta.push(times(100, 900), vec![times(100, 900); 2], 0);
-        assert_eq!(delta.push(times(100, 900), vec![times(100, 900); 4], 1000), None);
-        let sample = delta.push(times(200, 1700), vec![times(200, 1700); 4], 2000).unwrap();
+        assert_eq!(
+            delta.push(times(100, 900), vec![times(100, 900); 4], 1000),
+            None
+        );
+        let sample = delta
+            .push(times(200, 1700), vec![times(200, 1700); 4], 2000)
+            .unwrap();
         assert_eq!(sample.cores.len(), 4);
     }
 
@@ -109,7 +144,10 @@ mod tests {
         let mut delta = CpuDelta::new();
         delta.push(times(100, 900), vec![times(100, 900)], 0);
         delta.reset();
-        assert_eq!(delta.push(times(100, 900), vec![times(100, 900)], 1000), None);
+        assert_eq!(
+            delta.push(times(100, 900), vec![times(100, 900)], 1000),
+            None
+        );
     }
 
     #[test]

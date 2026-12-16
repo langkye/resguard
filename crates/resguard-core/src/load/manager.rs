@@ -37,8 +37,15 @@ pub struct LoadCommand {
 impl LoadCommand {
     /// `holder_alive`：此刻是否有 holder 进程。
     pub fn from_decision(cpu: &CpuAction, mem: &MemAction, holder_alive: bool) -> Self {
-        let holder_target = mem.holder_needed.then_some(mem.target_bytes).filter(|target| *target > 0 || holder_alive);
-        Self { workers: cpu.desired_workers, d: cpu.d, holder_target }
+        let holder_target = mem
+            .holder_needed
+            .then_some(mem.target_bytes)
+            .filter(|target| *target > 0 || holder_alive);
+        Self {
+            workers: cpu.desired_workers,
+            d: cpu.d,
+            holder_target,
+        }
     }
 }
 
@@ -104,7 +111,13 @@ pub struct LoadManager {
 impl LoadManager {
     /// `program` 是本二进制的路径；`block_size` 是 holder 的块尺寸（`controller::memory::block_size_for`）。
     pub fn new(program: PathBuf, block_size: usize) -> Self {
-        Self { program, block_size, workers: Vec::new(), holder: None, last: LoadCommand::default() }
+        Self {
+            program,
+            block_size,
+            workers: Vec::new(),
+            holder: None,
+            last: LoadCommand::default(),
+        }
     }
 
     fn spawn(&self, role: &str, block_size: Option<usize>) -> io::Result<Supervised> {
@@ -131,9 +144,17 @@ impl LoadManager {
             command.pre_exec(orphan::pre_exec_pdeathsig());
         }
         let mut child = command.spawn()?;
-        let stdin = child.stdin.take().ok_or_else(|| io::Error::other("子进程没有 stdin"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("子进程没有 stdin"))?;
         let reports = child.stdout.take().map(spawn_line_reader);
-        Ok(Supervised { child, stdin, reports, resident: 0 })
+        Ok(Supervised {
+            child,
+            stdin,
+            reports,
+            resident: 0,
+        })
     }
 
     /// 让进程布局与命令一致，然后给每个子进程发控制帧。
@@ -174,7 +195,11 @@ impl LoadManager {
         if let (Some(target), Some(holder)) = (self.last.holder_target, self.holder.as_mut()) {
             holder.send(&format!("{{\"target_bytes\":{target}}}"));
         }
-        let duty = if self.last.workers == 0 { 0.0 } else { self.last.d / self.last.workers as f32 };
+        let duty = if self.last.workers == 0 {
+            0.0
+        } else {
+            self.last.d / self.last.workers as f32
+        };
         let frame = format!("{{\"duty\":{duty}}}");
         for worker in &mut self.workers {
             worker.send(&frame);
@@ -211,11 +236,19 @@ impl LoadManager {
     }
 
     pub fn proc_ids(&self) -> ProcIds {
-        ProcIds { workers: self.workers.iter().map(|w| w.child.id()).collect(), holder: self.holder.as_ref().map(|h| h.child.id()) }
+        ProcIds {
+            workers: self.workers.iter().map(|w| w.child.id()).collect(),
+            holder: self.holder.as_ref().map(|h| h.child.id()),
+        }
     }
 
     pub fn worker_state(&self) -> WorkerState {
-        self.holder.as_ref().map_or(WorkerState::NONE, |h| WorkerState { holder_resident: h.resident, holder_alive: true })
+        self.holder
+            .as_ref()
+            .map_or(WorkerState::NONE, |h| WorkerState {
+                holder_resident: h.resident,
+                holder_alive: true,
+            })
     }
 
     pub fn holder_alive(&self) -> bool {
@@ -276,7 +309,11 @@ mod tests {
     }
 
     fn command(workers: u32, d: f32, holder_target: Option<u64>) -> LoadCommand {
-        LoadCommand { workers, d, holder_target }
+        LoadCommand {
+            workers,
+            d,
+            holder_target,
+        }
     }
 
     fn wait_until(mut condition: impl FnMut() -> bool) {
@@ -294,39 +331,90 @@ mod tests {
 
     #[test]
     fn a_decision_becomes_a_command() {
-        let cpu = CpuAction { zone: Zone::Below, d: 1.2, desired_workers: 2, saturated: false };
-        let holding = MemAction { target_bytes: 64 * 1024 * 1024, rebuild_holder: true, holder_needed: true };
+        let cpu = CpuAction {
+            zone: Zone::Below,
+            d: 1.2,
+            desired_workers: 2,
+            saturated: false,
+        };
+        let holding = MemAction {
+            target_bytes: 64 * 1024 * 1024,
+            rebuild_holder: true,
+            holder_needed: true,
+        };
         // holder 不在而命令量大于 0：重建
-        assert_eq!(LoadCommand::from_decision(&cpu, &holding, false), command(2, 1.2, Some(64 * 1024 * 1024)));
+        assert_eq!(
+            LoadCommand::from_decision(&cpu, &holding, false),
+            command(2, 1.2, Some(64 * 1024 * 1024))
+        );
         // 底线状态：命令量为 0。holder 还在就留着，不在就不重建（定案 M1）
-        let floor = MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: true };
-        assert_eq!(LoadCommand::from_decision(&cpu, &floor, true), command(2, 1.2, Some(0)));
-        assert_eq!(LoadCommand::from_decision(&cpu, &floor, false), command(2, 1.2, None));
-        let off = MemAction { target_bytes: 0, rebuild_holder: false, holder_needed: false };
-        assert_eq!(LoadCommand::from_decision(&cpu, &off, true), command(2, 1.2, None));
+        let floor = MemAction {
+            target_bytes: 0,
+            rebuild_holder: false,
+            holder_needed: true,
+        };
+        assert_eq!(
+            LoadCommand::from_decision(&cpu, &floor, true),
+            command(2, 1.2, Some(0))
+        );
+        assert_eq!(
+            LoadCommand::from_decision(&cpu, &floor, false),
+            command(2, 1.2, None)
+        );
+        let off = MemAction {
+            target_bytes: 0,
+            rebuild_holder: false,
+            holder_needed: false,
+        };
+        assert_eq!(
+            LoadCommand::from_decision(&cpu, &off, true),
+            command(2, 1.2, None)
+        );
     }
 
     #[test]
     fn heartbeats_resend_the_last_frames_without_changing_the_process_layout() {
         let mut rig = rig();
-        rig.manager.apply(&command(1, 1.0, Some(1024 * 1024))).unwrap();
+        rig.manager
+            .apply(&command(1, 1.0, Some(1024 * 1024)))
+            .unwrap();
         let before = rig.manager.proc_ids();
         kill(before.workers[0]);
         wait_until(|| !rig.manager.reap().is_empty());
         rig.manager.heartbeat();
-        assert_eq!(rig.manager.proc_ids(), ProcIds { workers: vec![], holder: before.holder }, "心跳不补拉退出的 worker，holder 照旧");
+        assert_eq!(
+            rig.manager.proc_ids(),
+            ProcIds {
+                workers: vec![],
+                holder: before.holder
+            },
+            "心跳不补拉退出的 worker，holder 照旧"
+        );
     }
 
     #[test]
     fn workers_are_spawned_to_order_and_the_surplus_is_released_from_the_newest() {
         let mut rig = rig();
         let applied = rig.manager.apply(&command(2, 1.5, None)).unwrap();
-        assert_eq!(applied, Applied { spawned_workers: 2, ..Applied::default() });
+        assert_eq!(
+            applied,
+            Applied {
+                spawned_workers: 2,
+                ..Applied::default()
+            }
+        );
         let oldest = rig.manager.proc_ids().workers[0];
         let applied = rig.manager.apply(&command(1, 1.0, None)).unwrap();
         assert_eq!(applied.killed_workers, 1);
-        assert_eq!(rig.manager.proc_ids().workers, vec![oldest], "留下的应是最早拉起的那个");
-        assert!(rig.manager.reap().is_empty(), "主动结束的 worker 不算异常退出");
+        assert_eq!(
+            rig.manager.proc_ids().workers,
+            vec![oldest],
+            "留下的应是最早拉起的那个"
+        );
+        assert!(
+            rig.manager.reap().is_empty(),
+            "主动结束的 worker 不算异常退出"
+        );
     }
 
     #[test]
@@ -334,9 +422,17 @@ mod tests {
         let mut rig = rig();
         let copy_to = rig.dir.path().join("stdin-copy.txt");
         rig.manager.apply(&command(1, 0.5, None)).unwrap();
-        wait_until(|| std::fs::read_to_string(&copy_to).map(|text| text.contains("{\"duty\":0.5}")).unwrap_or(false));
+        wait_until(|| {
+            std::fs::read_to_string(&copy_to)
+                .map(|text| text.contains("{\"duty\":0.5}"))
+                .unwrap_or(false)
+        });
         rig.manager.apply(&command(2, 1.5, None)).unwrap();
-        wait_until(|| std::fs::read_to_string(&copy_to).map(|text| text.contains("{\"duty\":0.75}")).unwrap_or(false));
+        wait_until(|| {
+            std::fs::read_to_string(&copy_to)
+                .map(|text| text.contains("{\"duty\":0.75}"))
+                .unwrap_or(false)
+        });
     }
 
     #[test]
@@ -351,7 +447,9 @@ mod tests {
     #[test]
     fn the_holder_is_stopped_once_it_is_no_longer_needed() {
         let mut rig = rig();
-        rig.manager.apply(&command(0, 0.0, Some(64 * 1024 * 1024))).unwrap();
+        rig.manager
+            .apply(&command(0, 0.0, Some(64 * 1024 * 1024)))
+            .unwrap();
         assert!(rig.manager.proc_ids().holder.is_some());
         wait_until(|| {
             rig.manager.reap();
@@ -360,10 +458,19 @@ mod tests {
         assert!(rig.manager.worker_state().holder_alive);
         kill(rig.manager.proc_ids().holder.unwrap());
         wait_until(|| rig.manager.reap() == vec![LoadEvent::HolderExited]);
-        assert_eq!(rig.manager.worker_state(), WorkerState::NONE, "holder 死后必须被报告为不在：定案 M1 依赖这一点");
+        assert_eq!(
+            rig.manager.worker_state(),
+            WorkerState::NONE,
+            "holder 死后必须被报告为不在：定案 M1 依赖这一点"
+        );
 
-        rig.manager.apply(&command(0, 0.0, Some(1024 * 1024))).unwrap();
-        assert!(rig.manager.proc_ids().holder.is_some(), "命令量大于 0 时重建");
+        rig.manager
+            .apply(&command(0, 0.0, Some(1024 * 1024)))
+            .unwrap();
+        assert!(
+            rig.manager.proc_ids().holder.is_some(),
+            "命令量大于 0 时重建"
+        );
         let applied = rig.manager.apply(&command(0, 0.0, None)).unwrap();
         assert!(applied.killed_holder);
         assert!(rig.manager.proc_ids().holder.is_none());
@@ -372,13 +479,19 @@ mod tests {
     #[test]
     fn shutdown_stops_every_child() {
         let mut rig = rig();
-        rig.manager.apply(&command(2, 2.0, Some(1024 * 1024))).unwrap();
+        rig.manager
+            .apply(&command(2, 2.0, Some(1024 * 1024)))
+            .unwrap();
         let pids = rig.manager.proc_ids();
         rig.manager.shutdown();
         assert_eq!(rig.manager.proc_ids(), ProcIds::default());
         for pid in pids.workers.into_iter().chain(pids.holder) {
             // 信号 0 只做存在性检查；shutdown 里已经 wait 过，不会留僵尸
-            assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "pid {pid} 不应还活着");
+            assert_ne!(
+                unsafe { libc::kill(pid as libc::pid_t, 0) },
+                0,
+                "pid {pid} 不应还活着"
+            );
         }
     }
 }

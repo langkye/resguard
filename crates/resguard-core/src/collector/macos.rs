@@ -7,9 +7,9 @@ use mach2::host_info::{host_info64_t, HOST_VM_INFO64_COUNT};
 use mach2::kern_return::KERN_SUCCESS;
 use mach2::mach_host::host_statistics64;
 use mach2::mach_init::mach_host_self;
-use mach2::vm_types::integer_t;
 use mach2::message::mach_msg_type_number_t;
 use mach2::vm_statistics::vm_statistics64_data_t;
+use mach2::vm_types::integer_t;
 
 use super::delta::{CpuDelta, ProcDelta};
 use super::proc::CpuTimes;
@@ -30,7 +30,12 @@ const CPU_STATE_NICE: usize = 3;
 
 unsafe extern "C" {
     /// libSystem 的 `host_statistics`。mach2 0.8 的 mach_host 只导出 64 位变体，这里自行声明。
-    fn host_statistics(host: libc::mach_port_t, flavor: libc::c_int, host_info_out: *mut integer_t, host_info_outCnt: *mut mach_msg_type_number_t) -> libc::kern_return_t;
+    fn host_statistics(
+        host: libc::mach_port_t,
+        flavor: libc::c_int,
+        host_info_out: *mut integer_t,
+        host_info_outCnt: *mut mach_msg_type_number_t,
+    ) -> libc::kern_return_t;
 }
 
 /// 32 位 `cpu_ticks` 的回绕延伸：按 100 Hz × 核数累计，约 35–40 天回绕一次。
@@ -46,7 +51,11 @@ impl TickUnwrap {
     /// 推入一次原始读数，返回延伸后的计数。首个读数只建立基线（延伸值从 0 起）。
     fn push(&mut self, raw: [u32; 4]) -> [u64; 4] {
         if self.primed {
-            for (slot, (old, new)) in self.extended.iter_mut().zip(self.raw.iter().zip(raw.iter())) {
+            for (slot, (old, new)) in self
+                .extended
+                .iter_mut()
+                .zip(self.raw.iter().zip(raw.iter()))
+            {
                 *slot += new.wrapping_sub(*old) as u64;
             }
         }
@@ -70,7 +79,13 @@ impl MacCollector {
         let ncpu = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as usize;
         // SAFETY: 同上。
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
-        Self { cpu: CpuDelta::new(), procs: ProcDelta::default(), ticks: TickUnwrap::default(), ncpu, page_size }
+        Self {
+            cpu: CpuDelta::new(),
+            procs: ProcDelta::default(),
+            ticks: TickUnwrap::default(),
+            ncpu,
+            page_size,
+        }
     }
 }
 
@@ -113,24 +128,35 @@ impl MacCollector {
         };
         let vm = vm_stats().ok_or("host_statistics64(HOST_VM_INFO64) 失败")?;
         let mem_total = mem_total().ok_or("sysctl(hw.memsize) 失败")?;
-        let mem_available = (vm.free_count as u64 + vm.inactive_count as u64 + vm.speculative_count as u64) * self.page_size;
+        let mem_available =
+            (vm.free_count as u64 + vm.inactive_count as u64 + vm.speculative_count as u64)
+                * self.page_size;
         let (swap_total, swap_used) = swap_bytes().ok_or("sysctl(vm.swapusage) 失败")?;
         let (loadavg1, loadavg5, loadavg15) = load_average().ok_or("getloadavg 失败")?;
 
-        self.procs.retain(procs.workers.iter().copied().chain(procs.holder));
+        self.procs
+            .retain(procs.workers.iter().copied().chain(procs.holder));
         let mut load_worker = 0.0;
         for pid in &procs.workers {
             if let Some((cpu_ns, _)) = proc_rusage(*pid) {
-                load_worker += self.procs.push(*pid, cpu_ns, NS_TO_MS, now_ms, self.ncpu).unwrap_or(0.0);
+                load_worker += self
+                    .procs
+                    .push(*pid, cpu_ns, NS_TO_MS, now_ms, self.ncpu)
+                    .unwrap_or(0.0);
             }
         }
         let mut load_holder = 0.0;
         if let Some(pid) = procs.holder {
             if let Some((cpu_ns, _)) = proc_rusage(pid) {
-                load_holder = self.procs.push(pid, cpu_ns, NS_TO_MS, now_ms, self.ncpu).unwrap_or(0.0);
+                load_holder = self
+                    .procs
+                    .push(pid, cpu_ns, NS_TO_MS, now_ms, self.ncpu)
+                    .unwrap_or(0.0);
             }
         }
-        let Some(cpu) = self.cpu.push(aggregate, vec![aggregate; self.ncpu], now_ms) else { return Ok(SampleResult::Warmup) };
+        let Some(cpu) = self.cpu.push(aggregate, vec![aggregate; self.ncpu], now_ms) else {
+            return Ok(SampleResult::Warmup);
+        };
         Ok(SampleResult::Data(Box::new(Snapshot {
             ts: now_ms,
             cpu_total: cpu.busy,
@@ -155,7 +181,14 @@ fn host_cpu_load() -> Option<[u32; 4]> {
     let mut ticks = [0u32; HOST_CPU_LOAD_INFO_COUNT as usize];
     let mut count = HOST_CPU_LOAD_INFO_COUNT;
     // SAFETY: host 是本进程的 host port；ticks 是 4 个 natural_t（u32）的缓冲区，count 与容量一致。
-    let kr = unsafe { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, ticks.as_mut_ptr() as *mut integer_t, &mut count) };
+    let kr = unsafe {
+        host_statistics(
+            mach_host_self(),
+            HOST_CPU_LOAD_INFO,
+            ticks.as_mut_ptr() as *mut integer_t,
+            &mut count,
+        )
+    };
     (kr == KERN_SUCCESS).then_some(ticks)
 }
 
@@ -163,7 +196,14 @@ fn vm_stats() -> Option<vm_statistics64_data_t> {
     let mut vm: vm_statistics64_data_t = unsafe { std::mem::zeroed() }; // SAFETY: 纯数据结构
     let mut count = HOST_VM_INFO64_COUNT;
     // SAFETY: 缓冲区与计数由同一类型推出；HOST_VM_INFO64 = 4（mach/host_info.h）。
-    let kr = unsafe { host_statistics64(mach_host_self(), libc::HOST_VM_INFO64, &mut vm as *mut _ as host_info64_t, &mut count) };
+    let kr = unsafe {
+        host_statistics64(
+            mach_host_self(),
+            libc::HOST_VM_INFO64,
+            &mut vm as *mut _ as host_info64_t,
+            &mut count,
+        )
+    };
     (kr == KERN_SUCCESS).then_some(vm)
 }
 
@@ -172,7 +212,16 @@ fn mem_total() -> Option<u64> {
     let mut value: u64 = 0;
     let mut len: usize = std::mem::size_of::<u64>();
     // SAFETY: 缓冲区长度与类型匹配。
-    let rc = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, &mut value as *mut u64 as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) };
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            2,
+            &mut value as *mut u64 as *mut libc::c_void,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     (rc == 0).then_some(value)
 }
 
@@ -181,8 +230,21 @@ fn swap_bytes() -> Option<(u64, u64)> {
     let mut usage: libc::xsw_usage = unsafe { std::mem::zeroed() }; // SAFETY: 纯数据结构
     let mut size: usize = std::mem::size_of::<libc::xsw_usage>();
     // SAFETY: 缓冲区长度与类型匹配。
-    let rc = unsafe { libc::sysctlbyname(c"vm.swapusage".as_ptr(), &mut usage as *mut _ as *mut libc::c_void, &mut size, std::ptr::null_mut(), 0) };
-    (rc == 0).then(|| (usage.xsu_total, usage.xsu_total.saturating_sub(usage.xsu_avail)))
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"vm.swapusage".as_ptr(),
+            &mut usage as *mut _ as *mut libc::c_void,
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0).then(|| {
+        (
+            usage.xsu_total,
+            usage.xsu_total.saturating_sub(usage.xsu_avail),
+        )
+    })
 }
 
 fn load_average() -> Option<(f32, f32, f32)> {
@@ -197,8 +259,14 @@ fn load_average() -> Option<(f32, f32, f32)> {
 /// (累计 CPU 纳秒, 驻留字节)。进程已退出时返回 `None`。
 fn proc_rusage(pid: u32) -> Option<(u64, u64)> {
     let mut ri: libc::rusage_info_v2 = unsafe { std::mem::zeroed() }; // SAFETY: 纯数据结构
-    // SAFETY: 缓冲区长度与 flavor 匹配。
-    let rc = unsafe { libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V2, &mut ri as *mut _ as *mut libc::rusage_info_t) };
+                                                                      // SAFETY: 缓冲区长度与 flavor 匹配。
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            pid as i32,
+            libc::RUSAGE_INFO_V2,
+            &mut ri as *mut _ as *mut libc::rusage_info_t,
+        )
+    };
     (rc == 0).then(|| (ri.ri_user_time + ri.ri_system_time, ri.ri_resident_size))
 }
 
@@ -211,7 +279,9 @@ mod tests {
         let mut c = MacCollector::new();
         assert_eq!(c.sample(&ProcIds::default(), 1_000), SampleResult::Warmup);
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        let SampleResult::Data(s) = c.sample(&ProcIds::default(), 2_100) else { panic!("第二次采样应产出数据") };
+        let SampleResult::Data(s) = c.sample(&ProcIds::default(), 2_100) else {
+            panic!("第二次采样应产出数据")
+        };
         assert!((0.0..=100.0).contains(&s.cpu_total));
         assert_eq!(s.cpu_cores.len(), c.ncpu());
         assert!(s.mem_total > 0);
@@ -221,7 +291,10 @@ mod tests {
     #[test]
     fn a_missing_process_counts_as_zero() {
         let mut c = MacCollector::new();
-        let procs = ProcIds { workers: vec![i32::MAX as u32], holder: None };
+        let procs = ProcIds {
+            workers: vec![i32::MAX as u32],
+            holder: None,
+        };
         c.sample(&procs, 1_000);
         // 两拍之间留出真实时间：cpu_ticks 若零增量，第二拍会因差分无数据而返回 Warmup。
         std::thread::sleep(std::time::Duration::from_millis(120));
@@ -234,7 +307,11 @@ mod tests {
         let first = unwrap.push([u32::MAX - 4, 10, 20, 30]);
         assert_eq!(first, [0; 4], "首个读数只建立延伸基线");
         let ext = unwrap.push([3, 10, 20, 30]);
-        assert_eq!(ext, [8, 0, 0, 0], "user 从 u32::MAX-4 走到 3 跨回绕共 8 个滴答");
+        assert_eq!(
+            ext,
+            [8, 0, 0, 0],
+            "user 从 u32::MAX-4 走到 3 跨回绕共 8 个滴答"
+        );
         let ext = unwrap.push([5, 11, 20, 30]);
         assert_eq!(ext, [10, 1, 0, 0], "延伸后的计数单调递增");
     }

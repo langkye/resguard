@@ -1,11 +1,11 @@
 //! 采集：每 1 秒产出一条 `Snapshot`。Linux 走 `/proc`，macOS 走 sysctl / mach。
 
 pub mod delta;
-pub mod proc;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod proc;
 
 use crate::model::Snapshot;
 
@@ -33,9 +33,15 @@ pub trait Collector: Send {
 /// 当前平台的采集器。
 pub fn platform() -> Box<dyn Collector> {
     #[cfg(target_os = "linux")]
-    { Box::new(linux::LinuxCollector::new()) }
+    {
+        Box::new(linux::LinuxCollector::new())
+    }
     #[cfg(target_os = "macos")]
-    { Box::new(macos::MacCollector::new()) }
+    {
+        Box::new(macos::MacCollector::new())
+    }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    { compile_error!("ResGuard 只支持 Linux 与 macOS") }
+    {
+        compile_error!("ResGuard 只支持 Linux 与 macOS")
+    }
 }

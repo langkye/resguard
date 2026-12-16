@@ -15,12 +15,20 @@ pub fn call(router: Router, method: &str, path: &str, body: Option<&str>) -> htt
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), router).await.unwrap();
-        });
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), router)
+                    .await
+                    .unwrap();
+            });
     });
     let mut stream = TcpStream::connect(addr).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     http1::write_request(&mut stream, method, path, body).unwrap();
     http1::read_message(&mut BufReader::new(stream)).unwrap()
 }

@@ -6,11 +6,14 @@
 use std::path::PathBuf;
 
 use resguard_api::proto::{
-    ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, MemoryView, StatusResponse,
+    ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto,
+    HttpPatch, HttpView, MemoryView, StatusResponse,
 };
 use resguard_core::collector::{Collector, ProcIds, SampleResult};
 use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
-use resguard_core::controller::{cpu, memory, ControlDecision, Controller, MAX_CONSECUTIVE_FAILURES};
+use resguard_core::controller::{
+    cpu, memory, ControlDecision, Controller, MAX_CONSECUTIVE_FAILURES,
+};
 use resguard_core::load::manager::{LoadCommand, LoadEvent, LoadManager};
 use resguard_core::model::Snapshot;
 use resguard_core::store::resilient::{Notice, StoreHandle};
@@ -83,9 +86,21 @@ pub struct DaemonCore {
 impl DaemonCore {
     /// 打开库（打不开就降级）、记一条启动事件。**这个函数不失败**（总览 D-14）。
     pub fn new(parts: Parts) -> (DaemonCore, Vec<Event>) {
-        let Parts { collector, program, config, config_path, store_path, now_ms } = parts;
+        let Parts {
+            collector,
+            program,
+            config,
+            config_path,
+            store_path,
+            now_ms,
+        } = parts;
         let ncpu = collector.ncpu();
-        let (store, notices) = StoreHandle::open(&store_path, config.store.retention_days, config.store.auto_cleanup, now_ms);
+        let (store, notices) = StoreHandle::open(
+            &store_path,
+            config.store.retention_days,
+            config.store.auto_cleanup,
+            now_ms,
+        );
         let mut core = Self {
             collector,
             load: LoadManager::new(program, memory::block_size_for(0)),
@@ -151,7 +166,10 @@ impl DaemonCore {
         let load = self.load.worker_state();
         let pids = self.load.proc_ids();
         StatusResponse {
-            ts: self.last.as_ref().map_or(self.started_ms, |snapshot| snapshot.ts),
+            ts: self
+                .last
+                .as_ref()
+                .map_or(self.started_ms, |snapshot| snapshot.ts),
             snapshot: self.last.clone(),
             control: ControlView {
                 enabled: cpu.enabled,
@@ -194,10 +212,18 @@ impl DaemonCore {
     }
 
     /// 历史查询。`to_ms` 缺省是现在，`from_ms` 缺省是往前一小时。
-    pub fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>, now_ms: i64) -> Result<Vec<HistoryPointDto>, ApiError> {
+    pub fn history(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+        now_ms: i64,
+    ) -> Result<Vec<HistoryPointDto>, ApiError> {
         let to_ms = to_ms.unwrap_or(now_ms);
         let from_ms = from_ms.unwrap_or(to_ms - HISTORY_WINDOW_MS);
-        let points = self.store.history(from_ms, to_ms, now_ms).map_err(store_error)?;
+        let points = self
+            .store
+            .history(from_ms, to_ms, now_ms)
+            .map_err(store_error)?;
         Ok(points.into_iter().map(HistoryPointDto::from).collect())
     }
 
@@ -218,7 +244,14 @@ impl DaemonCore {
         let written = self.settings.set_control(patch).map_err(config_error)?;
         self.after_write_back(written, now_ms);
         let view = self.status().control;
-        self.emit(now_ms, "control", format!("CPU 控制更新：enabled = {}，target_cpu = {:.1}", view.enabled, view.target_cpu));
+        self.emit(
+            now_ms,
+            "control",
+            format!(
+                "CPU 控制更新：enabled = {}，target_cpu = {:.1}",
+                view.enabled, view.target_cpu
+            ),
+        );
         Ok(view)
     }
 
@@ -231,7 +264,15 @@ impl DaemonCore {
     pub fn set_http(&mut self, patch: &HttpPatch, now_ms: i64) -> Result<HttpView, ApiError> {
         let written = self.settings.set_http(patch);
         self.after_write_back(written, now_ms);
-        self.emit(now_ms, "control", if self.http_wanted() { "HTTP 开关：开" } else { "HTTP 开关：关" });
+        self.emit(
+            now_ms,
+            "control",
+            if self.http_wanted() {
+                "HTTP 开关：开"
+            } else {
+                "HTTP 开关：关"
+            },
+        );
         Ok(self.status().http)
     }
 
@@ -242,7 +283,13 @@ impl DaemonCore {
             WriteBack::Saved(bytes) => self.reload_config(&bytes, now_ms),
             WriteBack::Unchanged => {}
             WriteBack::Failed(error) => {
-                self.emit(now_ms, "error", format!("运行时修改写回配置文件失败，只在内存里生效，重启后回到文件里的值：{error}"));
+                self.emit(
+                    now_ms,
+                    "error",
+                    format!(
+                        "运行时修改写回配置文件失败，只在内存里生效，重启后回到文件里的值：{error}"
+                    ),
+                );
             }
         }
     }
@@ -269,11 +316,17 @@ impl DaemonCore {
 
     /// `POST /api/cleanup`：不带 `older_than_days` 时用配置里的保留期。
     pub fn cleanup(&mut self, body: &CleanupBody, now_ms: i64) -> Result<CleanupView, ApiError> {
-        let days = body.older_than_days.unwrap_or(self.settings.config.store.retention_days);
+        let days = body
+            .older_than_days
+            .unwrap_or(self.settings.config.store.retention_days);
         if !(limits::RETENTION_DAYS.0..=limits::RETENTION_DAYS.1).contains(&days) {
             return Err(ApiError::bad_request(
                 "older_than_days",
-                format!("必须在 {}–{} 之间", limits::RETENTION_DAYS.0, limits::RETENTION_DAYS.1),
+                format!(
+                    "必须在 {}–{} 之间",
+                    limits::RETENTION_DAYS.0,
+                    limits::RETENTION_DAYS.1
+                ),
             ));
         }
         match self.store.cleanup(days, now_ms) {
@@ -281,9 +334,16 @@ impl DaemonCore {
                 self.emit(
                     now_ms,
                     "control",
-                    format!("手动清理：保留 {days} 天，删除 {} 个聚合点、{} 条事件", report.samples_1m, report.events),
+                    format!(
+                        "手动清理：保留 {days} 天，删除 {} 个聚合点、{} 条事件",
+                        report.samples_1m, report.events
+                    ),
                 );
-                Ok(CleanupView { older_than_days: days, samples_1m: report.samples_1m, events: report.events })
+                Ok(CleanupView {
+                    older_than_days: days,
+                    samples_1m: report.samples_1m,
+                    events: report.events,
+                })
             }
             Err((error, notices)) => {
                 for notice in notices {
@@ -310,13 +370,22 @@ impl DaemonCore {
             Ok(new) => {
                 let restart = self.settings.reload(new);
                 let store = &self.settings.config.store;
-                self.store.set_retention_policy(store.retention_days, store.auto_cleanup);
+                self.store
+                    .set_retention_policy(store.retention_days, store.auto_cleanup);
                 self.emit(now_ms, "info", "配置已重载");
                 if !restart.is_empty() {
-                    self.emit(now_ms, "warn", format!("有配置项要重启才生效，仍是旧值：{}", restart.join("、")));
+                    self.emit(
+                        now_ms,
+                        "warn",
+                        format!("有配置项要重启才生效，仍是旧值：{}", restart.join("、")),
+                    );
                 }
             }
-            Err(error) => self.emit(now_ms, "error", format!("新配置被拒，继续用旧配置：{error}")),
+            Err(error) => self.emit(
+                now_ms,
+                "error",
+                format!("新配置被拒，继续用旧配置：{error}"),
+            ),
         }
     }
 
@@ -356,15 +425,30 @@ impl DaemonCore {
             self.load.set_block_size(self.block_size);
         }
         let before = self.controller.mem.phase;
-        let decision = self.controller.on_sample(&sample, &self.load.worker_state(), &self.settings.cpu(), &self.settings.memory(), now_ms);
+        let decision = self.controller.on_sample(
+            &sample,
+            &self.load.worker_state(),
+            &self.settings.cpu(),
+            &self.settings.memory(),
+            now_ms,
+        );
         self.zone = Some(decision.cpu.zone);
         self.saturated = decision.cpu.saturated;
         if decision.resumed {
             self.emit(now_ms, "info", "采样恢复，控制回路继续增减");
         }
-        if self.controller.mem.phase == memory::MemPhase::FloorTripped && before != memory::MemPhase::FloorTripped {
+        if self.controller.mem.phase == memory::MemPhase::FloorTripped
+            && before != memory::MemPhase::FloorTripped
+        {
             let available = 100.0 * sample.mem_available as f32 / sample.mem_total.max(1) as f32;
-            self.emit(now_ms, "warn", format!("可用内存 {available:.1}%，跌破安全底线 {}%：holder 释放全部持有", self.settings.memory().safety_floor_percent));
+            self.emit(
+                now_ms,
+                "warn",
+                format!(
+                    "可用内存 {available:.1}%，跌破安全底线 {}%：holder 释放全部持有",
+                    self.settings.memory().safety_floor_percent
+                ),
+            );
         }
         for notice in self.store.push(sample, now_ms) {
             self.notice(now_ms, &notice);
@@ -380,13 +464,21 @@ impl DaemonCore {
         self.load.heartbeat();
         if self.controller.on_failure() {
             self.next_failure_warn_ms = now_ms + ERROR_REPEAT_MS;
-            self.emit(now_ms, "error", format!("采样连续失败 {MAX_CONSECUTIVE_FAILURES} 次，控制回路暂停增减：{reason}"));
+            self.emit(
+                now_ms,
+                "error",
+                format!("采样连续失败 {MAX_CONSECUTIVE_FAILURES} 次，控制回路暂停增减：{reason}"),
+            );
         } else if !self.controller.pause.paused {
             self.emit(now_ms, "warn", format!("采样失败，跳过这一拍：{reason}"));
         } else if now_ms >= self.next_failure_warn_ms {
             self.next_failure_warn_ms = now_ms + ERROR_REPEAT_MS;
             let streak = self.controller.pause.fail_streak;
-            self.emit(now_ms, "warn", format!("采样仍在失败（已连续 {streak} 次）：{reason}"));
+            self.emit(
+                now_ms,
+                "warn",
+                format!("采样仍在失败（已连续 {streak} 次）：{reason}"),
+            );
         }
     }
 
@@ -401,7 +493,11 @@ impl DaemonCore {
         };
         if now_ms >= self.next_spawn_error_ms {
             self.next_spawn_error_ms = now_ms + ERROR_REPEAT_MS;
-            self.emit(now_ms, "error", format!("拉起负载子进程失败，下一拍重试：{error}"));
+            self.emit(
+                now_ms,
+                "error",
+                format!("拉起负载子进程失败，下一拍重试：{error}"),
+            );
         }
     }
 
@@ -409,7 +505,15 @@ impl DaemonCore {
     fn report_changes(&mut self, now_ms: i64, before: &ProcIds, d: f32) {
         let after = self.load.proc_ids();
         if after.workers.len() != before.workers.len() {
-            self.emit(now_ms, "control", format!("CPU worker 数 {} → {}（D = {d:.2}）", before.workers.len(), after.workers.len()));
+            self.emit(
+                now_ms,
+                "control",
+                format!(
+                    "CPU worker 数 {} → {}（D = {d:.2}）",
+                    before.workers.len(),
+                    after.workers.len()
+                ),
+            );
         }
         if before.holder.is_none() && after.holder.is_some() {
             self.emit(now_ms, "control", "内存 holder 已启动");
@@ -422,14 +526,22 @@ impl DaemonCore {
     /// 记一条事件：写进 events 表；存储因此报出的告警也是事件。都留给调用方打到 stderr。
     fn emit(&mut self, now_ms: i64, kind: &str, message: impl Into<String>) {
         let message = message.into();
-        self.log.push(Event { ts: now_ms, kind: kind.into(), message: message.clone() });
+        self.log.push(Event {
+            ts: now_ms,
+            kind: kind.into(),
+            message: message.clone(),
+        });
         for notice in self.store.add_event(now_ms, kind, &message) {
             self.notice(now_ms, &notice);
         }
     }
 
     fn notice(&mut self, now_ms: i64, notice: &Notice) {
-        self.log.push(Event { ts: now_ms, kind: notice.kind().into(), message: notice.message().to_string() });
+        self.log.push(Event {
+            ts: now_ms,
+            kind: notice.kind().into(),
+            message: notice.message().to_string(),
+        });
     }
 }
 
@@ -438,15 +550,18 @@ fn store_error(error: StoreError) -> ApiError {
 }
 
 fn config_error(error: ConfigError) -> ApiError {
-    ApiError::BadRequest { field: error.field, message: error.message }
+    ApiError::BadRequest {
+        field: error.field,
+        message: error.message,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::daemon::testsupport::{
-        block_write_back, close, idle, kinds, low_memory, machine, parts, storm_errors, tight_memory, wait_until, CONFIG, FakeCollector, Rig,
-        GIB, MIB,
+        block_write_back, close, idle, kinds, low_memory, machine, parts, storm_errors,
+        tight_memory, wait_until, FakeCollector, Rig, CONFIG, GIB, MIB,
     };
     use resguard_api::proto::{ApiError, Patch};
     use resguard_core::collector::ProcIds;
@@ -455,38 +570,68 @@ mod tests {
     #[test]
     fn the_first_sample_only_records_a_baseline() {
         // L2：首采样点只记基线——不决策、不拉起负载，只补发心跳
-        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(machine(30.0, 4 * GIB)))]));
+        let mut rig = Rig::new(FakeCollector::scripted([
+            SampleResult::Warmup,
+            SampleResult::Data(Box::new(machine(30.0, 4 * GIB))),
+        ]));
         assert!(rig.tick().is_empty(), "预热拍不产生事件");
         let status = rig.core.status();
         assert_eq!(status.control.zone, "warmup");
         assert!(status.snapshot.is_none(), "还没有可用的快照");
         assert_eq!(status.control.workers, 0);
         assert!(!status.memory.holder_alive);
-        assert_eq!((status.http.enabled, status.http.listening), (false, false), "配置里关着 HTTP");
+        assert_eq!(
+            (status.http.enabled, status.http.listening),
+            (false, false),
+            "配置里关着 HTTP"
+        );
         assert!(rig.tick().is_empty(), "CPU 与内存都在目标带里：不产生事件");
         assert_eq!(rig.core.status().control.zone, "inside");
     }
 
     #[test]
     fn a_good_sample_drives_the_load_and_lands_in_the_store() {
-        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(idle()))]));
+        let mut rig = Rig::new(FakeCollector::scripted([
+            SampleResult::Warmup,
+            SampleResult::Data(Box::new(idle())),
+        ]));
         rig.tick();
         let events = rig.tick();
         let status = rig.core.status();
         assert_eq!(status.control.zone, "below");
-        assert_eq!(status.control.workers, 1, "D = (30 − 10) / 25 = 0.8，向上取整是 1 个 worker");
+        assert_eq!(
+            status.control.workers, 1,
+            "D = (30 − 10) / 25 = 0.8，向上取整是 1 个 worker"
+        );
         assert_eq!(status.control.worker_pids.len(), 1);
         assert!(status.memory.holder_alive, "内存低于目标：需要 holder");
-        assert_eq!(status.memory.held_target_bytes, 64 * MIB, "单 tick 最多申请 64 MiB");
+        assert_eq!(
+            status.memory.held_target_bytes,
+            64 * MIB,
+            "单 tick 最多申请 64 MiB"
+        );
         let snapshot = status.snapshot.expect("已有快照");
         assert_eq!((snapshot.cpu_total, snapshot.ts), (10.0, rig.now_ms));
-        assert_eq!(kinds(&events), ["control", "control"], "worker 增加与 holder 启动各记一条");
+        assert_eq!(
+            kinds(&events),
+            ["control", "control"],
+            "worker 增加与 holder 启动各记一条"
+        );
         // 采样先进缓冲；shutdown 不等批量间隔，立即落盘。
         // 查询区间是半开的 `[from, to)`：查询时刻取采样之后的一毫秒，最新的点才落在窗口里
-        assert!(rig.core.history(None, None, rig.now_ms + 1).unwrap().is_empty(), "还没到 5 秒批量提交");
+        assert!(
+            rig.core
+                .history(None, None, rig.now_ms + 1)
+                .unwrap()
+                .is_empty(),
+            "还没到 5 秒批量提交"
+        );
         assert_eq!(kinds(&rig.core.shutdown(rig.now_ms)), ["info"]);
         let points = rig.core.history(None, None, rig.now_ms + 1).unwrap();
-        assert_eq!(points.iter().map(|point| point.ts).collect::<Vec<_>>(), [rig.now_ms]);
+        assert_eq!(
+            points.iter().map(|point| point.ts).collect::<Vec<_>>(),
+            [rig.now_ms]
+        );
         let status = rig.core.status();
         assert_eq!(status.control.workers, 0, "shutdown 结束全部子进程");
         assert!(!status.memory.holder_alive);
@@ -494,7 +639,11 @@ mod tests {
 
     #[test]
     fn the_collector_sees_the_live_worker_pids() {
-        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(idle())), SampleResult::Data(Box::new(idle()))]));
+        let mut rig = Rig::new(FakeCollector::scripted([
+            SampleResult::Warmup,
+            SampleResult::Data(Box::new(idle())),
+            SampleResult::Data(Box::new(idle())),
+        ]));
         rig.tick();
         rig.tick();
         // 采样在前、拉起在后：决策的那一拍，采集器看到的还是上一拍的进程布局
@@ -569,7 +718,11 @@ mod tests {
         assert_eq!(storm_errors(&events), 0, "{events:?}");
         let status = rig.core.status();
         assert!(status.control.suspended, "还在崩，暂停一直在延长");
-        assert!(close(status.control.d, held_d), "暂停期内 D 不上调：{}", status.control.d);
+        assert!(
+            close(status.control.d, held_d),
+            "暂停期内 D 不上调：{}",
+            status.control.d
+        );
         assert!(status.control.workers > 0, "崩溃的 worker 下一拍就补回");
         // 不崩了：60 秒内没有新的退出，暂停结束。读数回到目标带以下，D 恢复上调
         std::fs::write(rig.dir.path().join("crash"), "").unwrap();
@@ -579,21 +732,39 @@ mod tests {
         }
         let _ = rig.tick_until(|core| !core.status().control.suspended);
         let status = rig.core.status();
-        assert!(status.control.d > held_d, "暂停结束后 D 继续上调：{}", status.control.d);
+        assert!(
+            status.control.d > held_d,
+            "暂停结束后 D 继续上调：{}",
+            status.control.d
+        );
     }
 
     #[test]
     fn a_dead_holder_is_rebuilt_on_the_next_tick_and_the_loss_is_logged() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
-        let holder = rig.core.status().memory.holder_pid.expect("内存低于目标：holder 已拉起");
+        let holder = rig
+            .core
+            .status()
+            .memory
+            .holder_pid
+            .expect("内存低于目标：holder 已拉起");
         // SAFETY: 只向本测试拉起的子进程发信号。
-        assert_eq!(unsafe { libc::kill(holder as libc::pid_t, libc::SIGKILL) }, 0);
+        assert_eq!(
+            unsafe { libc::kill(holder as libc::pid_t, libc::SIGKILL) },
+            0
+        );
         // 进程退出是异步的：走到「发现 holder 已经退出」的那一拍为止
         let events = rig.tick_until(|core| !core.status().memory.holder_alive);
-        let losses = events.iter().filter(|event| event.kind == "warn" && event.message.contains("holder 已退出")).count();
+        let losses = events
+            .iter()
+            .filter(|event| event.kind == "warn" && event.message.contains("holder 已退出"))
+            .count();
         assert_eq!(losses, 1, "holder 退出记一条 warn：{events:?}");
-        assert!(events.iter().all(|event| event.kind != "error"), "单次退出不是风暴：{events:?}");
+        assert!(
+            events.iter().all(|event| event.kind != "error"),
+            "单次退出不是风暴：{events:?}"
+        );
         let status = rig.core.status();
         assert_eq!(status.memory.held_target_bytes, 0, "定案 M1：账面立即清零");
         assert!(!status.memory.suspended);
@@ -630,12 +801,16 @@ mod tests {
         rig.tick();
         assert_eq!(rig.core.status().memory.held_target_bytes, 64 * MIB);
         // 可用内存跌破 12%：holder 立即释放全部持有，进程留着
-        rig.collector.push(SampleResult::Data(Box::new(tight_memory())));
+        rig.collector
+            .push(SampleResult::Data(Box::new(tight_memory())));
         assert_eq!(kinds(&rig.tick()), ["warn"]);
         let status = rig.core.status();
         assert_eq!(status.memory.phase, "floor-tripped");
         assert_eq!(status.memory.held_target_bytes, 0);
-        assert!(status.memory.holder_alive, "底线状态：holder 还在就留着，不在也不重建（定案 M1）");
+        assert!(
+            status.memory.holder_alive,
+            "底线状态：holder 还在就留着，不在也不重建（定案 M1）"
+        );
         // 回到恢复线以上：先退避一段（子计划 1 Task 10），再按减半的速率重填，所以用 tick_until
         rig.tick_until(|core| core.status().memory.held_target_bytes == 32 * MIB);
         assert_eq!(rig.core.status().memory.phase, "recovering");
@@ -644,7 +819,10 @@ mod tests {
     #[test]
     fn a_broken_store_degrades_instead_of_failing_and_the_loop_keeps_running() {
         let dir = tempfile::tempdir().unwrap();
-        let collector = FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(low_memory()))]);
+        let collector = FakeCollector::scripted([
+            SampleResult::Warmup,
+            SampleResult::Data(Box::new(low_memory())),
+        ]);
         let mut parts = parts(&collector, dir.path());
         // 父目录的位置上是一个普通文件：库打不开（父目录只是不存在的话，`Store::open` 会顺手建出来）。守护进程照样启动，只是存储降级
         std::fs::write(dir.path().join("nope"), b"not a directory").unwrap();
@@ -656,7 +834,11 @@ mod tests {
         let status = core.status();
         assert!(status.store_degraded, "面板据此标出「存储降级」");
         assert!(status.memory.holder_alive, "存储坏了不影响维持");
-        assert_eq!(core.events(10), Err(ApiError::StoreUnavailable("存储降级中".into())), "降级期间事件查询不可用");
+        assert_eq!(
+            core.events(10),
+            Err(ApiError::StoreUnavailable("存储降级中".into())),
+            "降级期间事件查询不可用"
+        );
         // 降级期间事件不落盘，stderr 是唯一的去处——上面的事件都已经交给调用方
         core.shutdown(3_000);
     }
@@ -664,8 +846,16 @@ mod tests {
     #[test]
     fn the_block_size_follows_the_total_memory_of_the_latest_sample() {
         // M5：块尺寸 = 总内存的 1%，限 1–64 MiB，只影响之后拉起的 holder
-        let small = Snapshot { mem_total: 2_000_000_000, mem_used: 512 * MIB, mem_available: 2_000_000_000 - 512 * MIB, ..low_memory() };
-        let mut rig = Rig::new(FakeCollector::scripted([SampleResult::Warmup, SampleResult::Data(Box::new(small))]));
+        let small = Snapshot {
+            mem_total: 2_000_000_000,
+            mem_used: 512 * MIB,
+            mem_available: 2_000_000_000 - 512 * MIB,
+            ..low_memory()
+        };
+        let mut rig = Rig::new(FakeCollector::scripted([
+            SampleResult::Warmup,
+            SampleResult::Data(Box::new(small)),
+        ]));
         rig.tick();
         assert_eq!(kinds(&rig.tick()), ["control"]);
         let argv = || std::fs::read_to_string(rig.dir.path().join("argv.log")).unwrap_or_default();
@@ -696,31 +886,59 @@ mod tests {
         let mut rig = Rig::new(FakeCollector::steady(idle()));
         rig.tick();
         assert_eq!(rig.core.status().control.workers, 1, "目标 30：D = 0.8");
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(60.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(60.0)),
+        };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.target_cpu, view.overridden), (60.0, false), "写回了文件：内存与文件一致");
+        assert_eq!(
+            (view.target_cpu, view.overridden),
+            (60.0, false),
+            "写回了文件：内存与文件一致"
+        );
         // 配置文件里是新值；原有的 HTTP 开关那一行还在
         let text = std::fs::read_to_string(&rig.config_path).unwrap();
-        assert_eq!(config::parse(&text).unwrap().control.target_cpu, 60.0, "{text}");
+        assert_eq!(
+            config::parse(&text).unwrap().control.target_cpu,
+            60.0,
+            "{text}"
+        );
         assert!(text.contains("http_enabled = false"), "{text}");
         // 命令产生的事件由下一拍带出：写回之后走了一次配置重载（info），命令本身一条 control；
         // 新目标也在这一拍的决策里生效：D = 0.8 + 50 / 23.3 ≈ 2.9，向上取整是 3 个 worker
         let events = rig.tick();
         assert_eq!(kinds(&events), ["info", "control", "control"], "{events:?}");
-        assert!(events[1].message.contains("target_cpu = 60.0"), "{events:?}");
-        assert!(events[2].message.contains("CPU worker 数 1 → 3"), "{events:?}");
+        assert!(
+            events[1].message.contains("target_cpu = 60.0"),
+            "{events:?}"
+        );
+        assert!(
+            events[2].message.contains("CPU worker 数 1 → 3"),
+            "{events:?}"
+        );
     }
 
     #[test]
     fn disabling_control_releases_the_workers_but_keeps_the_holder() {
         let mut rig = Rig::new(FakeCollector::steady(idle()));
         rig.tick();
-        let patch = ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep };
+        let patch = ControlPatch {
+            enabled: Patch::Set(Some(false)),
+            target_cpu: Patch::Keep,
+        };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.enabled, view.d), (false, 0.8), "命令本身不改 D：下一拍的决策才改");
+        assert_eq!(
+            (view.enabled, view.d),
+            (false, 0.8),
+            "命令本身不改 D：下一拍的决策才改"
+        );
         assert_eq!(kinds(&rig.tick()), ["info", "control", "control"]);
         let status = rig.core.status();
-        assert_eq!((status.control.workers, status.control.d), (0, 0.0), "关掉 CPU 维持：worker 全部结束");
+        assert_eq!(
+            (status.control.workers, status.control.d),
+            (0, 0.0),
+            "关掉 CPU 维持：worker 全部结束"
+        );
         assert!(status.memory.holder_alive, "内存维持不受影响");
     }
 
@@ -728,12 +946,25 @@ mod tests {
     fn an_invalid_patch_is_rejected_and_leaves_no_trace() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(150.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(150.0)),
+        };
         // 文案来自 `config::validate`：API 与配置文件报的是同一套错
-        assert_eq!(rig.core.control(&patch, rig.now_ms), Err(ApiError::bad_request("control.target_cpu", "必须在 1–99 之间，实际 150")));
+        assert_eq!(
+            rig.core.control(&patch, rig.now_ms),
+            Err(ApiError::bad_request(
+                "control.target_cpu",
+                "必须在 1–99 之间，实际 150"
+            ))
+        );
         assert!(rig.tick().is_empty(), "被拒的命令不记事件");
         assert_eq!(rig.core.status().control.target_cpu, 30.0);
-        assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "被拒的请求不碰文件");
+        assert_eq!(
+            std::fs::read_to_string(&rig.config_path).unwrap(),
+            CONFIG,
+            "被拒的请求不碰文件"
+        );
     }
 
     #[test]
@@ -741,17 +972,41 @@ mod tests {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
         let _obstacle = block_write_back(&rig.config_path);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.target_cpu, view.overridden), (45.0, true), "写不进去：修改只在内存里生效，状态里看得出来");
+        assert_eq!(
+            (view.target_cpu, view.overridden),
+            (45.0, true),
+            "写不进去：修改只在内存里生效，状态里看得出来"
+        );
         // 新目标 45 高于夹具的 30%：下一拍多拉起一个 worker，那是回路的 control，不是命令的
         let events = rig.tick();
-        assert_eq!(kinds(&events), ["error", "control", "control"], "{events:?}");
-        assert!(events[0].message.contains("运行时修改写回配置文件失败"), "{events:?}");
-        assert!(events[2].message.contains("CPU worker 数 0 → 1"), "{events:?}");
-        assert_eq!(std::fs::read_to_string(&rig.config_path).unwrap(), CONFIG, "写不进去，文件没动");
+        assert_eq!(
+            kinds(&events),
+            ["error", "control", "control"],
+            "{events:?}"
+        );
+        assert!(
+            events[0].message.contains("运行时修改写回配置文件失败"),
+            "{events:?}"
+        );
+        assert!(
+            events[2].message.contains("CPU worker 数 0 → 1"),
+            "{events:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&rig.config_path).unwrap(),
+            CONFIG,
+            "写不进去，文件没动"
+        );
         // null：放弃这份修改，回到文件里的值。没有要写的了，不碰文件，也就没有重载
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(None) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(None),
+        };
         let view = rig.core.control(&patch, rig.now_ms).unwrap();
         assert_eq!((view.target_cpu, view.overridden), (30.0, false));
         assert_eq!(kinds(&rig.tick()), ["control"]);
@@ -762,24 +1017,39 @@ mod tests {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
         let obstacle = block_write_back(&rig.config_path);
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
         rig.core.control(&patch, rig.now_ms).unwrap();
         rig.tick();
         assert!(rig.core.status().control.overridden, "上一次没写回去");
         // 障碍撤掉，改另一个开关：上一次没写成的目标一起落盘，重载之后内存与文件一致
         std::fs::remove_dir(obstacle).unwrap();
-        let patch = HttpPatch { enabled: Patch::Set(Some(true)) };
+        let patch = HttpPatch {
+            enabled: Patch::Set(Some(true)),
+        };
         let view = rig.core.set_http(&patch, rig.now_ms).unwrap();
         assert_eq!((view.enabled, view.overridden), (true, false));
         let status = rig.core.status();
-        assert_eq!((status.control.target_cpu, status.control.overridden), (45.0, false));
+        assert_eq!(
+            (status.control.target_cpu, status.control.overridden),
+            (45.0, false)
+        );
         let text = std::fs::read_to_string(&rig.config_path).unwrap();
         let parsed = config::parse(&text).unwrap();
-        assert_eq!((parsed.control.target_cpu, parsed.api.http_enabled), (45.0, true), "{text}");
+        assert_eq!(
+            (parsed.control.target_cpu, parsed.api.http_enabled),
+            (45.0, true),
+            "{text}"
+        );
         // 目标还是 45，而夹具的 CPU 恒为 30%：D 每一拍继续上调，又多一个 worker（回路的 control）
         let events = rig.tick();
         assert_eq!(kinds(&events), ["info", "control", "control"], "{events:?}");
-        assert!(events[2].message.contains("CPU worker 数 1 → 2"), "{events:?}");
+        assert!(
+            events[2].message.contains("CPU worker 数 1 → 2"),
+            "{events:?}"
+        );
     }
 
     #[test]
@@ -787,13 +1057,24 @@ mod tests {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
         assert!(!rig.core.http_wanted(), "配置里 HTTP 是关的");
-        let patch = HttpPatch { enabled: Patch::Set(Some(true)) };
+        let patch = HttpPatch {
+            enabled: Patch::Set(Some(true)),
+        };
         let view = rig.core.set_http(&patch, rig.now_ms).unwrap();
-        assert_eq!((view.enabled, view.listening, view.overridden), (true, false, false), "写回了文件；serve 一侧还没监听上");
+        assert_eq!(
+            (view.enabled, view.listening, view.overridden),
+            (true, false, false),
+            "写回了文件；serve 一侧还没监听上"
+        );
         assert!(rig.core.http_wanted());
-        assert_eq!(kinds(&rig.tick()), ["info", "control"], "写回之后的重载是一条 info");
+        assert_eq!(
+            kinds(&rig.tick()),
+            ["info", "control"],
+            "写回之后的重载是一条 info"
+        );
         // 端口被占用，起不来：serve 一侧回报一次失败，面板上仍是「没在监听」
-        rig.core.report_http_failure("Address already in use", rig.now_ms);
+        rig.core
+            .report_http_failure("Address already in use", rig.now_ms);
         assert!(!rig.core.status().http.listening);
         assert_eq!(kinds(&rig.tick()), ["error"]);
         // 起来了：开始监听是一条 info
@@ -801,7 +1082,9 @@ mod tests {
         assert!(rig.core.status().http.listening);
         assert_eq!(kinds(&rig.tick()), ["info"]);
         // 关掉：serve 一侧停了之后回报，又是一条 info
-        let patch = HttpPatch { enabled: Patch::Set(Some(false)) };
+        let patch = HttpPatch {
+            enabled: Patch::Set(Some(false)),
+        };
         assert!(!rig.core.set_http(&patch, rig.now_ms).unwrap().enabled);
         assert_eq!(kinds(&rig.tick()), ["info", "control"]);
         rig.core.report_listening(false, rig.now_ms);
@@ -812,11 +1095,38 @@ mod tests {
     fn cleanup_validates_its_argument_and_defaults_to_the_configured_retention() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
-        let error = rig.core.cleanup(&CleanupBody { older_than_days: Some(0) }, rig.now_ms).unwrap_err();
-        assert_eq!(error, ApiError::bad_request("older_than_days", "必须在 1–3650 之间"));
+        let error = rig
+            .core
+            .cleanup(
+                &CleanupBody {
+                    older_than_days: Some(0),
+                },
+                rig.now_ms,
+            )
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ApiError::bad_request("older_than_days", "必须在 1–3650 之间")
+        );
         assert!(rig.tick().is_empty(), "被拒的命令不记事件");
-        let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
-        assert_eq!(report, CleanupView { older_than_days: 7, samples_1m: 0, events: 0 }, "不带参数：用配置里的保留期");
+        let report = rig
+            .core
+            .cleanup(
+                &CleanupBody {
+                    older_than_days: None,
+                },
+                rig.now_ms,
+            )
+            .unwrap();
+        assert_eq!(
+            report,
+            CleanupView {
+                older_than_days: 7,
+                samples_1m: 0,
+                events: 0
+            },
+            "不带参数：用配置里的保留期"
+        );
         let events = rig.tick();
         assert_eq!(kinds(&events), ["control"]);
         assert!(events[0].message.contains("保留 7 天"), "{events:?}");
@@ -832,7 +1142,12 @@ mod tests {
         parts.store_path = dir.path().join("nope").join("history.db");
         let (mut core, _) = DaemonCore::new(parts);
         assert_eq!(
-            core.cleanup(&CleanupBody { older_than_days: None }, 1_000),
+            core.cleanup(
+                &CleanupBody {
+                    older_than_days: None
+                },
+                1_000
+            ),
             Err(ApiError::StoreUnavailable("存储降级中".into()))
         );
         core.shutdown(2_000);
@@ -842,7 +1157,10 @@ mod tests {
     fn a_reload_takes_effect_at_once_and_the_file_wins() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(45.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        };
         rig.core.control(&patch, rig.now_ms).unwrap();
         rig.tick();
         // 运行时修改已经写回文件，内存与文件一致。之后文件被改了：重载之后以文件为准
@@ -851,11 +1169,22 @@ mod tests {
         // 目标从 45 提到 50：这一拍再多一个 worker（回路的 control）
         let events = rig.tick();
         assert_eq!(kinds(&events), ["info", "control"], "{events:?}");
-        assert!(events[1].message.contains("CPU worker 数 1 → 2"), "{events:?}");
+        assert!(
+            events[1].message.contains("CPU worker 数 1 → 2"),
+            "{events:?}"
+        );
         assert_eq!(rig.core.status().control.target_cpu, 50.0);
         assert!(!rig.core.status().control.overridden);
         // 保留期立即生效：不带参数的清理用的是新值
-        let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
+        let report = rig
+            .core
+            .cleanup(
+                &CleanupBody {
+                    older_than_days: None,
+                },
+                rig.now_ms,
+            )
+            .unwrap();
         assert_eq!(report.older_than_days, 3);
     }
 
@@ -868,9 +1197,21 @@ mod tests {
         let events = rig.tick();
         assert_eq!(kinds(&events), ["info", "warn"], "{events:?}");
         assert!(events[1].message.contains("api.http_listen"), "{events:?}");
-        assert_eq!(rig.core.status().http.listen, "127.0.0.1:7788", "监听地址要重启才生效，仍是旧值");
+        assert_eq!(
+            rig.core.status().http.listen,
+            "127.0.0.1:7788",
+            "监听地址要重启才生效，仍是旧值"
+        );
         // 不需要重启的字段照常生效
-        let report = rig.core.cleanup(&CleanupBody { older_than_days: None }, rig.now_ms).unwrap();
+        let report = rig
+            .core
+            .cleanup(
+                &CleanupBody {
+                    older_than_days: None,
+                },
+                rig.now_ms,
+            )
+            .unwrap();
         assert_eq!(report.older_than_days, 2);
     }
 
@@ -882,13 +1223,20 @@ mod tests {
         rig.core.reload_config(CONFIG.as_bytes(), rig.now_ms);
         assert!(rig.tick().is_empty(), "内容没变");
         // 非法配置：拒绝，保留旧配置，记 error
-        rig.core.reload_config(b"[control]\ntarget_cpu = 200\n", rig.now_ms);
+        rig.core
+            .reload_config(b"[control]\ntarget_cpu = 200\n", rig.now_ms);
         let events = rig.tick();
         assert_eq!(kinds(&events), ["error"], "{events:?}");
-        assert!(events[0].message.contains("control.target_cpu"), "{events:?}");
+        assert!(
+            events[0].message.contains("control.target_cpu"),
+            "{events:?}"
+        );
         assert_eq!(rig.core.status().control.target_cpu, 30.0);
         // 改对了：这一份内容放行
-        rig.core.reload_config(b"[control]\ntarget_cpu = 35\n[api]\nhttp_enabled = false\n", rig.now_ms);
+        rig.core.reload_config(
+            b"[control]\ntarget_cpu = 35\n[api]\nhttp_enabled = false\n",
+            rig.now_ms,
+        );
         assert_eq!(kinds(&rig.tick()), ["info"]);
         assert_eq!(rig.core.status().control.target_cpu, 35.0);
     }

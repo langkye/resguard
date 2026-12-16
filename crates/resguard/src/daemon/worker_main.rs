@@ -39,7 +39,10 @@ pub fn run(role: WorkerRole, block_size: Option<usize>, parent: Option<u32>) -> 
 
 fn run_cpu() -> i32 {
     if let Err(e) = cpu_worker::apply_nice(cpu_worker::WORKER_NICE) {
-        eprintln!("resguard worker: 设不了 nice {}，不产生负载：{e}", cpu_worker::WORKER_NICE);
+        eprintln!(
+            "resguard worker: 设不了 nice {}，不产生负载：{e}",
+            cpu_worker::WORKER_NICE
+        );
         return EXIT_SETUP_FAILED;
     }
     let control = lines::spawn_line_reader(io::stdin());

@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::watch;
 
 use resguard_api::proto::{
-    ApiError, Backend, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, StatusResponse,
+    ApiError, Backend, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto,
+    HistoryPointDto, HttpPatch, HttpView, StatusResponse,
 };
 use resguard_api::router::EVENTS_DEFAULT;
 use resguard_core::time::now_ms;
@@ -24,7 +25,10 @@ pub struct DaemonShared {
 impl DaemonShared {
     pub fn new(core: DaemonCore) -> Self {
         let http_wanted = watch::channel(core.http_wanted()).0;
-        Self { core: Mutex::new(core), http_wanted }
+        Self {
+            core: Mutex::new(core),
+            http_wanted,
+        }
     }
 
     /// 包成 `Arc`：路由要的是 `Arc<dyn Backend>`，serve 一侧与主循环也各留一份。
@@ -39,7 +43,9 @@ impl DaemonShared {
 
     /// 拿锁。持锁的线程 panic 过也照常继续用：`DaemonCore` 里没有会被 panic 打断到一半的状态。
     pub fn lock(&self) -> MutexGuard<'_, DaemonCore> {
-        self.core.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.core
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// 走一拍（主循环每秒一次）。
@@ -70,7 +76,12 @@ impl DaemonShared {
     /// 写不进 stderr 也没有别的去处，所以不看 `eprintln!` 的结果。
     pub fn print(events: &[Event]) {
         for event in events {
-            eprintln!("{} [{}] {}", crate::timefmt::local(event.ts), event.kind, event.message);
+            eprintln!(
+                "{} [{}] {}",
+                crate::timefmt::local(event.ts),
+                event.kind,
+                event.message
+            );
         }
     }
 }
@@ -81,7 +92,11 @@ impl Backend for DaemonShared {
         self.lock().status()
     }
 
-    fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>) -> Result<Vec<HistoryPointDto>, ApiError> {
+    fn history(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<HistoryPointDto>, ApiError> {
         self.lock().history(from_ms, to_ms, now_ms())
     }
 
@@ -120,13 +135,24 @@ mod tests {
         let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
         let shared = DaemonShared::new(core).into_shared();
         let mut wanted = shared.http_wanted();
-        assert!(!*wanted.borrow_and_update(), "启动时按配置：CONFIG 里 HTTP 是关的");
+        assert!(
+            !*wanted.borrow_and_update(),
+            "启动时按配置：CONFIG 里 HTTP 是关的"
+        );
         // 开：马上通知 serve 一侧，不用等下一拍
-        shared.set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }).unwrap();
+        shared
+            .set_http(&HttpPatch {
+                enabled: Patch::Set(Some(true)),
+            })
+            .unwrap();
         assert!(wanted.has_changed().unwrap(), "开了开关要有通知");
         assert!(*wanted.borrow_and_update());
         // 还是开：不算变化。serve 一侧若被白白叫醒，会把好好的监听拆掉重来
-        shared.set_http(&HttpPatch { enabled: Patch::Set(Some(true)) }).unwrap();
+        shared
+            .set_http(&HttpPatch {
+                enabled: Patch::Set(Some(true)),
+            })
+            .unwrap();
         assert!(!wanted.has_changed().unwrap(), "值没变不重复通知");
         // 配置重载把开关改回去：同样马上通知
         shared.reload_config(b"[api]\nhttp_enabled = false\n", 3_000);
@@ -147,17 +173,29 @@ mod tests {
         assert!(status.memory.holder_alive);
         assert_eq!(status.uptime_ms, 1_000);
         // API 在另一个线程上（tokio 运行时）：经同一把锁改目标
-        let patch = ControlPatch { enabled: Patch::Keep, target_cpu: Patch::Set(Some(60.0)) };
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(60.0)),
+        };
         let api = {
             let shared = Arc::clone(&shared);
             std::thread::spawn(move || shared.control(&patch).unwrap().target_cpu)
         };
         assert_eq!(api.join().unwrap(), 60.0);
-        assert_eq!(kinds(&shared.tick(2_000)), ["info", "control", "control"], "写回之后的重载是一条 info");
+        assert_eq!(
+            kinds(&shared.tick(2_000)),
+            ["info", "control", "control"],
+            "写回之后的重载是一条 info"
+        );
         assert_eq!(shared.status().control.workers, 3, "新目标在下一拍生效");
         // 事件真的写进了库：API 读得到
         let events = shared.events(Some(100)).unwrap();
-        assert!(events.iter().any(|event| event.message.contains("target_cpu = 60.0")), "{events:?}");
+        assert!(
+            events
+                .iter()
+                .any(|event| event.message.contains("target_cpu = 60.0")),
+            "{events:?}"
+        );
         // 退出路径：shutdown 的事件照样拿得到
         assert_eq!(kinds(&shared.shutdown(3_000)), ["info"]);
         assert!(!shared.status().memory.holder_alive);

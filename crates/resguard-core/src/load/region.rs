@@ -20,7 +20,13 @@ pub struct HoldRegion {
 impl HoldRegion {
     /// 块尺寸取 `controller::memory::block_size_for`（M5）。`initial_bytes` 向上取整到整块。
     pub fn new(block_size: usize, initial_bytes: u64) -> io::Result<Self> {
-        let mut region = Self { blocks: Vec::new(), block_size: block_size.max(1), bytes: 0, page_size: page_size(), cursor: 0 };
+        let mut region = Self {
+            blocks: Vec::new(),
+            block_size: block_size.max(1),
+            bytes: 0,
+            page_size: page_size(),
+            cursor: 0,
+        };
         region.resize(initial_bytes)?;
         Ok(region)
     }
@@ -67,7 +73,10 @@ impl HoldRegion {
         let mut done = 0;
         while done < count {
             let offset = (self.cursor + done) % self.bytes;
-            let (index, in_block) = (offset / self.block_size as u64, offset % self.block_size as u64);
+            let (index, in_block) = (
+                offset / self.block_size as u64,
+                offset % self.block_size as u64,
+            );
             let (base, _) = self.blocks[index as usize];
             // SAFETY: 地址落在本结构体持有的映射内。
             unsafe { std::ptr::write_volatile(base.add(in_block as usize), 1) };
@@ -94,7 +103,16 @@ impl Drop for HoldRegion {
 
 fn mmap_anonymous(len: usize) -> io::Result<*mut u8> {
     // SAFETY: 以匿名方式申请可读写的私有映射；失败时返回 MAP_FAILED，不持有任何资源。
-    let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) };
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            len,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
     if ptr == libc::MAP_FAILED {
         Err(io::Error::last_os_error())
     } else {
@@ -118,17 +136,33 @@ fn page_size() -> usize {
 
 #[cfg(target_os = "linux")]
 fn resident_bytes() -> u64 {
-    let Ok(text) = std::fs::read_to_string("/proc/self/statm") else { return 0 };
-    let pages: u64 = text.split_ascii_whitespace().nth(1).and_then(|field| field.parse().ok()).unwrap_or(0);
+    let Ok(text) = std::fs::read_to_string("/proc/self/statm") else {
+        return 0;
+    };
+    let pages: u64 = text
+        .split_ascii_whitespace()
+        .nth(1)
+        .and_then(|field| field.parse().ok())
+        .unwrap_or(0);
     pages * page_size() as u64
 }
 
 #[cfg(target_os = "macos")]
 fn resident_bytes() -> u64 {
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() }; // SAFETY: 全零是合法的初值
-    // SAFETY: 缓冲区长度与 flavor 匹配。
-    let rc = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V2, &mut info as *mut _ as *mut libc::rusage_info_t) };
-    if rc == 0 { info.ri_resident_size } else { 0 }
+                                                                        // SAFETY: 缓冲区长度与 flavor 匹配。
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            std::process::id() as i32,
+            libc::RUSAGE_INFO_V2,
+            &mut info as *mut _ as *mut libc::rusage_info_t,
+        )
+    };
+    if rc == 0 {
+        info.ri_resident_size
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
@@ -143,8 +177,14 @@ mod tests {
         assert_eq!(region.bytes(), 3 * 64 * KIB as u64);
         // 新申请的页 touch 过，所以已经驻留（容许内核计数的零头）
         assert!(region.resident_bytes() >= 2 * 64 * KIB as u64);
-        assert_eq!(region.resize(5 * 64 * KIB as u64).unwrap(), 5 * 64 * KIB as u64);
-        assert_eq!(region.resize(2 * 64 * KIB as u64).unwrap(), 2 * 64 * KIB as u64);
+        assert_eq!(
+            region.resize(5 * 64 * KIB as u64).unwrap(),
+            5 * 64 * KIB as u64
+        );
+        assert_eq!(
+            region.resize(2 * 64 * KIB as u64).unwrap(),
+            2 * 64 * KIB as u64
+        );
         assert_eq!(region.resize(0).unwrap(), 0);
     }
 

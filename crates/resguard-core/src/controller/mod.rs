@@ -24,7 +24,11 @@ impl PauseState {
         }
         let ok_streak = self.ok_streak + 1;
         let resumed = ok_streak >= RESUME_AFTER_OK_SAMPLES;
-        let next = PauseState { fail_streak: 0, ok_streak: if resumed { 0 } else { ok_streak }, paused: !resumed };
+        let next = PauseState {
+            fail_streak: 0,
+            ok_streak: if resumed { 0 } else { ok_streak },
+            paused: !resumed,
+        };
         (next, resumed)
     }
 
@@ -32,7 +36,11 @@ impl PauseState {
     pub fn on_failure(self) -> (PauseState, bool) {
         let fail_streak = self.fail_streak.saturating_add(1);
         let paused = self.paused || fail_streak >= MAX_CONSECUTIVE_FAILURES;
-        let next = PauseState { fail_streak, ok_streak: 0, paused };
+        let next = PauseState {
+            fail_streak,
+            ok_streak: 0,
+            paused,
+        };
         (next, paused && !self.paused)
     }
 }
@@ -47,7 +55,10 @@ pub struct WorkerState {
 
 impl WorkerState {
     /// 没有 holder 也没有驻留量。
-    pub const NONE: WorkerState = WorkerState { holder_resident: 0, holder_alive: false };
+    pub const NONE: WorkerState = WorkerState {
+        holder_resident: 0,
+        holder_alive: false,
+    };
 }
 
 /// 一个 tick 的控制输出（架构说明 §1 的 `ControlDecision`）。
@@ -70,20 +81,44 @@ pub struct Controller {
 
 impl Controller {
     pub fn new(ncpu: usize) -> Self {
-        Self { cpu: cpu::CpuState::new(ncpu), mem: memory::MemState::new(), pause: PauseState::default() }
+        Self {
+            cpu: cpu::CpuState::new(ncpu),
+            mem: memory::MemState::new(),
+            pause: PauseState::default(),
+        }
     }
 
     /// 采样成功：先推进暂停状态，再各走一步控制律。
-    pub fn on_sample(&mut self, s: &Snapshot, load: &WorkerState, cpu_cfg: &cpu::CpuConfig, mem_cfg: &memory::MemConfig, now_ms: i64) -> ControlDecision {
+    pub fn on_sample(
+        &mut self,
+        s: &Snapshot,
+        load: &WorkerState,
+        cpu_cfg: &cpu::CpuConfig,
+        mem_cfg: &memory::MemConfig,
+        now_ms: i64,
+    ) -> ControlDecision {
         let (pause, resumed) = self.pause.on_success();
         self.pause = pause;
         // 暂停期只允许"立即让位"类动作（内存触底全释放）；D 与持有量不动
         let allow_change = !pause.paused;
         let (cpu_state, cpu_action) = cpu::step(self.cpu, s, cpu_cfg, now_ms, allow_change);
-        let (mem_state, mem_action) = memory::step(self.mem, s, load.holder_resident, load.holder_alive, mem_cfg, now_ms, allow_change);
+        let (mem_state, mem_action) = memory::step(
+            self.mem,
+            s,
+            load.holder_resident,
+            load.holder_alive,
+            mem_cfg,
+            now_ms,
+            allow_change,
+        );
         self.cpu = cpu_state;
         self.mem = mem_state;
-        ControlDecision { cpu: cpu_action, mem: mem_action, paused: pause.paused, resumed }
+        ControlDecision {
+            cpu: cpu_action,
+            mem: mem_action,
+            paused: pause.paused,
+            resumed,
+        }
     }
 
     /// 采样失败。返回 true 表示本 tick 刚进入暂停。
@@ -113,13 +148,20 @@ mod tests {
 
     #[test]
     fn a_good_sample_resets_the_failure_count() {
-        let pause = PauseState { fail_streak: 9, ..PauseState::default() };
+        let pause = PauseState {
+            fail_streak: 9,
+            ..PauseState::default()
+        };
         assert_eq!(pause.on_success().0, PauseState::default());
     }
 
     #[test]
     fn pausing_again_while_paused_is_not_a_new_event() {
-        let pause = PauseState { fail_streak: 10, paused: true, ..PauseState::default() };
+        let pause = PauseState {
+            fail_streak: 10,
+            paused: true,
+            ..PauseState::default()
+        };
         assert!(!pause.on_failure().1);
     }
 }

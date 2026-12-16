@@ -37,7 +37,8 @@ mod tests {
     use super::*;
 
     fn next(rx: &Receiver<Line>) -> Line {
-        rx.recv_timeout(std::time::Duration::from_secs(2)).expect("2 秒内应读到一行")
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .expect("2 秒内应读到一行")
     }
 
     #[test]
@@ -46,7 +47,11 @@ mod tests {
         assert_eq!(next(&rx), Line::Data("a".into()));
         assert_eq!(next(&rx), Line::Data("bb".into()));
         assert_eq!(next(&rx), Line::Data(String::new()));
-        assert_eq!(next(&rx), Line::Data("ccc".into()), "没有换行结尾的最后一行也要交出来");
+        assert_eq!(
+            next(&rx),
+            Line::Data("ccc".into()),
+            "没有换行结尾的最后一行也要交出来"
+        );
         assert_eq!(next(&rx), Line::Eof);
     }
 

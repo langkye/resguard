@@ -39,7 +39,11 @@ where
     Option::<T>::deserialize(deserializer).map(Patch::Set)
 }
 
-fn serialize_field<M, T>(fields: &mut M, name: &'static str, patch: Patch<T>) -> Result<(), M::Error>
+fn serialize_field<M, T>(
+    fields: &mut M,
+    name: &'static str,
+    patch: Patch<T>,
+) -> Result<(), M::Error>
 where
     M: SerializeMap,
     T: Serialize,
@@ -210,7 +214,11 @@ pub struct EventDto {
 
 impl From<EventRow> for EventDto {
     fn from(row: EventRow) -> Self {
-        Self { ts: row.ts, kind: row.kind, message: row.message }
+        Self {
+            ts: row.ts,
+            kind: row.kind,
+            message: row.message,
+        }
     }
 }
 
@@ -237,7 +245,10 @@ pub struct ErrorBody {
 /// 端点返回的错误。`IntoResponse` 把它变成带状态码的 JSON。
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApiError {
-    BadRequest { field: String, message: String },
+    BadRequest {
+        field: String,
+        message: String,
+    },
     NotFound,
     MethodNotAllowed,
     /// 存储不可用：降级中，或读写失败。
@@ -247,7 +258,10 @@ pub enum ApiError {
 
 impl ApiError {
     pub fn bad_request(field: &str, message: impl Into<String>) -> Self {
-        ApiError::BadRequest { field: field.into(), message: message.into() }
+        ApiError::BadRequest {
+            field: field.into(),
+            message: message.into(),
+        }
     }
 
     pub fn status(&self) -> StatusCode {
@@ -272,7 +286,9 @@ impl ApiError {
 
     pub fn body(&self) -> ErrorBody {
         let message = match self {
-            ApiError::BadRequest { message, .. } | ApiError::StoreUnavailable(message) | ApiError::Internal(message) => message.clone(),
+            ApiError::BadRequest { message, .. }
+            | ApiError::StoreUnavailable(message)
+            | ApiError::Internal(message) => message.clone(),
             ApiError::NotFound => "没有这个路径".into(),
             ApiError::MethodNotAllowed => "这个路径不支持该请求方法".into(),
         };
@@ -280,7 +296,11 @@ impl ApiError {
             ApiError::BadRequest { field, .. } => field.clone(),
             _ => String::new(),
         };
-        ErrorBody { code: self.code().into(), message, field }
+        ErrorBody {
+            code: self.code().into(),
+            message,
+            field,
+        }
     }
 }
 
@@ -295,7 +315,11 @@ impl IntoResponse for ApiError {
 pub trait Backend: Send + Sync + 'static {
     fn status(&self) -> StatusResponse;
     /// `from_ms` / `to_ms` 为空时取默认窗口（最近一小时，总览 C-2）。单位：Unix 毫秒。
-    fn history(&self, from_ms: Option<i64>, to_ms: Option<i64>) -> Result<Vec<HistoryPointDto>, ApiError>;
+    fn history(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<HistoryPointDto>, ApiError>;
     /// `limit` 为空时取最近 100 条。
     fn events(&self, limit: Option<u32>) -> Result<Vec<EventDto>, ApiError>;
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ApiError>;
@@ -310,7 +334,13 @@ mod tests {
     #[test]
     fn a_missing_field_keeps_the_current_value() {
         let patch: ControlPatch = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
-        assert_eq!(patch, ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep });
+        assert_eq!(
+            patch,
+            ControlPatch {
+                enabled: Patch::Set(Some(false)),
+                target_cpu: Patch::Keep
+            }
+        );
     }
 
     #[test]
@@ -334,17 +364,40 @@ mod tests {
 
     #[test]
     fn the_cleanup_body_is_optional() {
-        assert_eq!(serde_json::from_str::<CleanupBody>(r#"{}"#).unwrap(), CleanupBody { older_than_days: None });
-        assert_eq!(serde_json::from_str::<CleanupBody>(r#"{"older_than_days":3}"#).unwrap(), CleanupBody { older_than_days: Some(3) });
+        assert_eq!(
+            serde_json::from_str::<CleanupBody>(r#"{}"#).unwrap(),
+            CleanupBody {
+                older_than_days: None
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<CleanupBody>(r#"{"older_than_days":3}"#).unwrap(),
+            CleanupBody {
+                older_than_days: Some(3)
+            }
+        );
     }
 
     #[test]
     fn a_patch_serializes_only_the_fields_it_sets() {
-        let json = serde_json::to_value(ControlPatch { enabled: Patch::Set(Some(false)), target_cpu: Patch::Keep }).unwrap();
-        assert_eq!(json, serde_json::to_value(serde_json::json!({ "enabled": false })).unwrap());
-        let json = serde_json::to_value(HttpPatch { enabled: Patch::Set(None) }).unwrap();
+        let json = serde_json::to_value(ControlPatch {
+            enabled: Patch::Set(Some(false)),
+            target_cpu: Patch::Keep,
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::to_value(serde_json::json!({ "enabled": false })).unwrap()
+        );
+        let json = serde_json::to_value(HttpPatch {
+            enabled: Patch::Set(None),
+        })
+        .unwrap();
         assert_eq!(json, serde_json::json!({ "enabled": null }));
-        assert_eq!(serde_json::to_value(ControlPatch::default()).unwrap(), serde_json::json!({}));
+        assert_eq!(
+            serde_json::to_value(ControlPatch::default()).unwrap(),
+            serde_json::json!({})
+        );
     }
 
     #[test]
@@ -362,8 +415,19 @@ mod tests {
             serde_json::to_value(&point).unwrap(),
             serde_json::json!({ "ts": 1000, "cpu_total": 30.0, "cpu_min": 20.0, "cpu_max": 35.0, "mem_used": 1073741824, "load_worker": 25.0, "load_holder": 0.5 })
         );
-        let event = EventDto::from(EventRow { ts: 1_000, kind: "error".into(), message: "x".into() });
-        assert_eq!(event, EventDto { ts: 1_000, kind: "error".into(), message: "x".into() });
+        let event = EventDto::from(EventRow {
+            ts: 1_000,
+            kind: "error".into(),
+            message: "x".into(),
+        });
+        assert_eq!(
+            event,
+            EventDto {
+                ts: 1_000,
+                kind: "error".into(),
+                message: "x".into()
+            }
+        );
     }
 
     #[test]
@@ -372,29 +436,62 @@ mod tests {
         assert_eq!(error.status(), StatusCode::BAD_REQUEST);
         assert_eq!(error.code(), "invalid_request");
         let json = serde_json::to_value(error.body()).unwrap();
-        assert_eq!(json, serde_json::json!({ "code": "invalid_request", "message": "必须在 1–99 之间", "field": "control.target_cpu" }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "code": "invalid_request", "message": "必须在 1–99 之间", "field": "control.target_cpu" })
+        );
 
         let error = ApiError::NotFound;
         assert_eq!(error.status(), StatusCode::NOT_FOUND);
         let json = serde_json::to_value(error.body()).unwrap();
-        assert_eq!(json, serde_json::json!({ "code": "not_found", "message": "没有这个路径" }), "没有字段名时不输出 field");
+        assert_eq!(
+            json,
+            serde_json::json!({ "code": "not_found", "message": "没有这个路径" }),
+            "没有字段名时不输出 field"
+        );
 
-        assert_eq!(ApiError::MethodNotAllowed.status(), StatusCode::METHOD_NOT_ALLOWED);
-        assert_eq!(ApiError::StoreUnavailable("存储降级中".into()).status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(ApiError::Internal("boom".into()).status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            ApiError::MethodNotAllowed.status(),
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(
+            ApiError::StoreUnavailable("存储降级中".into()).status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            ApiError::Internal("boom".into()).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[test]
     fn a_cleanup_body_is_sent_without_the_field_it_does_not_carry() {
         // 客户端发的请求体：不带参数时是空对象，带上时只有这一个字段
-        assert_eq!(serde_json::to_string(&CleanupBody::default()).unwrap(), "{}");
-        assert_eq!(serde_json::to_string(&CleanupBody { older_than_days: Some(3) }).unwrap(), r#"{"older_than_days":3}"#);
+        assert_eq!(
+            serde_json::to_string(&CleanupBody::default()).unwrap(),
+            "{}"
+        );
+        assert_eq!(
+            serde_json::to_string(&CleanupBody {
+                older_than_days: Some(3)
+            })
+            .unwrap(),
+            r#"{"older_than_days":3}"#
+        );
     }
 
     #[test]
     fn an_error_body_without_a_field_decodes_with_an_empty_field() {
         // 服务端没有字段名时不输出 field（见 errors_render_as_json_with_status_and_code）；客户端要能把这样的应答解回来
-        let body: ErrorBody = serde_json::from_str(r#"{"code":"not_found","message":"没有这个路径"}"#).unwrap();
-        assert_eq!(body, ErrorBody { code: "not_found".into(), message: "没有这个路径".into(), field: String::new() });
+        let body: ErrorBody =
+            serde_json::from_str(r#"{"code":"not_found","message":"没有这个路径"}"#).unwrap();
+        assert_eq!(
+            body,
+            ErrorBody {
+                code: "not_found".into(),
+                message: "没有这个路径".into(),
+                field: String::new()
+            }
+        );
     }
 }

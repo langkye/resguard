@@ -16,7 +16,10 @@ pub struct Budget {
 
 impl Budget {
     pub fn new(duty: f32) -> Self {
-        Self { budget_us: duty_us(duty), carry_us: 0 }
+        Self {
+            budget_us: duty_us(duty),
+            carry_us: 0,
+        }
     }
 
     /// 本周期可用的 CPU 时间。不大于 0 表示本周期整体休息。
@@ -26,12 +29,18 @@ impl Budget {
 
     /// 更换占空比：基础预算变化，结转保留。
     pub fn with_duty(self, duty: f32) -> Self {
-        Self { budget_us: duty_us(duty), carry_us: self.carry_us }
+        Self {
+            budget_us: duty_us(duty),
+            carry_us: self.carry_us,
+        }
     }
 
     /// 周期结束后结算：没用完的结转，超用的记为欠账。
     pub fn settle(self, used_us: i64) -> Self {
-        Self { budget_us: self.budget_us, carry_us: (self.grant_us() - used_us).clamp(-MAX_CARRY_US, MAX_CARRY_US) }
+        Self {
+            budget_us: self.budget_us,
+            carry_us: (self.grant_us() - used_us).clamp(-MAX_CARRY_US, MAX_CARRY_US),
+        }
     }
 }
 
@@ -67,13 +76,19 @@ mod tests {
     #[test]
     fn carry_is_bounded_by_one_period() {
         assert_eq!(Budget::new(1.0).settle(0).carry_us, MAX_CARRY_US);
-        let credit = Budget { budget_us: 100_000, carry_us: 100_000 };
+        let credit = Budget {
+            budget_us: 100_000,
+            carry_us: 100_000,
+        };
         assert_eq!(credit.settle(0).carry_us, MAX_CARRY_US);
     }
 
     #[test]
     fn debt_can_pause_a_whole_period() {
-        let debt = Budget { budget_us: 30_000, carry_us: -40_000 };
+        let debt = Budget {
+            budget_us: 30_000,
+            carry_us: -40_000,
+        };
         assert!(debt.grant_us() <= 0);
     }
 

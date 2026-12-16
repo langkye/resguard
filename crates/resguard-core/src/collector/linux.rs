@@ -23,7 +23,12 @@ impl LinuxCollector {
 
     /// 测试用：指定 proc 根目录与 `clk_tck`。
     pub fn with_root(root: PathBuf, clk_tck: u64) -> Self {
-        Self { cpu: CpuDelta::new(), procs: ProcDelta::default(), clk_tck, root }
+        Self {
+            cpu: CpuDelta::new(),
+            procs: ProcDelta::default(),
+            clk_tck,
+            root,
+        }
     }
 
     fn read(&self, name: &str) -> Result<String, String> {
@@ -32,7 +37,9 @@ impl LinuxCollector {
 
     /// 自有进程的 CPU 时间（滴答）。进程刚好退出时文件已不存在：它不再贡献负载，按 0 计，不让整个采样失败。
     fn cpu_ticks(&self, pid: u32) -> u64 {
-        let Ok(text) = self.read(&format!("{pid}/stat")) else { return 0 };
+        let Ok(text) = self.read(&format!("{pid}/stat")) else {
+            return 0;
+        };
         parse_pid_stat(&text).map_or(0, |(utime, stime)| utime + stime)
     }
 }
@@ -65,22 +72,32 @@ impl Collector for LinuxCollector {
 impl LinuxCollector {
     fn sample_inner(&mut self, procs: &ProcIds, now_ms: i64) -> Result<SampleResult, String> {
         let (aggregate, cores) = parse_stat(&self.read("stat")?).ok_or("stat: 没有 cpu 汇总行")?;
-        let mem = parse_meminfo(&self.read("meminfo")?).ok_or("meminfo: 缺少 MemTotal 或 MemAvailable")?;
+        let mem = parse_meminfo(&self.read("meminfo")?)
+            .ok_or("meminfo: 缺少 MemTotal 或 MemAvailable")?;
         let loadavg = parse_loadavg(&self.read("loadavg")?).ok_or("loadavg: 格式无法解析")?;
         let unit_ms = 1000.0 / self.clk_tck as f64;
         let ncpu = cores.len().max(1);
-        self.procs.retain(procs.workers.iter().copied().chain(procs.holder));
+        self.procs
+            .retain(procs.workers.iter().copied().chain(procs.holder));
         let mut load_worker = 0.0;
         for pid in &procs.workers {
             let used = self.cpu_ticks(*pid);
-            load_worker += self.procs.push(*pid, used, unit_ms, now_ms, ncpu).unwrap_or(0.0);
+            load_worker += self
+                .procs
+                .push(*pid, used, unit_ms, now_ms, ncpu)
+                .unwrap_or(0.0);
         }
         let mut load_holder = 0.0;
         if let Some(pid) = procs.holder {
             let used = self.cpu_ticks(pid);
-            load_holder = self.procs.push(pid, used, unit_ms, now_ms, ncpu).unwrap_or(0.0);
+            load_holder = self
+                .procs
+                .push(pid, used, unit_ms, now_ms, ncpu)
+                .unwrap_or(0.0);
         }
-        let Some(cpu) = self.cpu.push(aggregate, cores, now_ms) else { return Ok(SampleResult::Warmup) };
+        let Some(cpu) = self.cpu.push(aggregate, cores, now_ms) else {
+            return Ok(SampleResult::Warmup);
+        };
         Ok(SampleResult::Data(Box::new(Snapshot {
             ts: now_ms,
             cpu_total: cpu.busy,
@@ -113,7 +130,11 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir, LinuxCollector) {
         let dir = tempfile::tempdir().unwrap();
-        for (name, text) in [("stat", STAT_T0), ("meminfo", MEMINFO), ("loadavg", LOADAVG)] {
+        for (name, text) in [
+            ("stat", STAT_T0),
+            ("meminfo", MEMINFO),
+            ("loadavg", LOADAVG),
+        ] {
             std::fs::write(dir.path().join(name), text).unwrap();
         }
         std::fs::create_dir(dir.path().join("7")).unwrap();
@@ -158,7 +179,10 @@ mod tests {
     fn own_worker_cpu_is_reported_as_machine_percent() {
         // 10 个滴答 = 100 ms；100 ms / 1000 ms × 100% / 2 核 = 5%
         let (dir, mut c) = fixture();
-        let procs = ProcIds { workers: vec![7], holder: None };
+        let procs = ProcIds {
+            workers: vec![7],
+            holder: None,
+        };
         c.sample(&procs, 0);
         std::fs::write(dir.path().join("stat"), STAT_T1).unwrap();
         std::fs::write(dir.path().join("7").join("stat"), PID_T1).unwrap();
@@ -169,7 +193,10 @@ mod tests {
     #[test]
     fn a_vanished_child_counts_as_zero_instead_of_failing_the_sample() {
         let (dir, mut c) = fixture();
-        let procs = ProcIds { workers: vec![999_999], holder: None };
+        let procs = ProcIds {
+            workers: vec![999_999],
+            holder: None,
+        };
         c.sample(&procs, 0);
         std::fs::write(dir.path().join("stat"), STAT_T1).unwrap();
         let s = data(c.sample(&procs, 1000));
@@ -194,7 +221,10 @@ mod tests {
     #[test]
     fn real_proc_yields_a_plausible_snapshot() {
         let mut c = LinuxCollector::new();
-        let procs = ProcIds { workers: vec![std::process::id()], holder: None };
+        let procs = ProcIds {
+            workers: vec![std::process::id()],
+            holder: None,
+        };
         assert_eq!(c.sample(&procs, 1_000), SampleResult::Warmup);
         // 让本测试线程忙 300 ms，自采样的 load_worker 才大于 0
         let start = std::time::Instant::now();

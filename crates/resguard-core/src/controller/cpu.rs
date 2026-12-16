@@ -60,7 +60,12 @@ pub struct CpuState {
 impl CpuState {
     /// 增益初值取理论值 `100 / ncpu`。
     pub fn new(ncpu: usize) -> Self {
-        Self { d: 0.0, gain: 100.0 / ncpu.max(1) as f32, above_ticks: 0, suspended_until: 0 }
+        Self {
+            d: 0.0,
+            gain: 100.0 / ncpu.max(1) as f32,
+            above_ticks: 0,
+            suspended_until: 0,
+        }
     }
 }
 
@@ -98,32 +103,75 @@ pub fn desired_workers(d: f32) -> u32 {
         return 0;
     }
     let near = d.round();
-    let d = if (near - d).abs() < D_EPSILON { near } else { d };
+    let d = if (near - d).abs() < D_EPSILON {
+        near
+    } else {
+        d
+    };
     d.ceil() as u32
 }
 
 /// 一个 tick 的控制律。`allow_change = false`（采样连续失败后的暂停期）时 D 不动。
-pub fn step(state: CpuState, s: &Snapshot, cfg: &CpuConfig, now_ms: i64, allow_change: bool) -> (CpuState, CpuAction) {
+pub fn step(
+    state: CpuState,
+    s: &Snapshot,
+    cfg: &CpuConfig,
+    now_ms: i64,
+    allow_change: bool,
+) -> (CpuState, CpuAction) {
     if !cfg.enabled {
-        let reset = CpuState { d: 0.0, above_ticks: 0, ..state };
-        return (reset, CpuAction { zone: Zone::Inside, d: 0.0, desired_workers: 0, saturated: false });
+        let reset = CpuState {
+            d: 0.0,
+            above_ticks: 0,
+            ..state
+        };
+        return (
+            reset,
+            CpuAction {
+                zone: Zone::Inside,
+                d: 0.0,
+                desired_workers: 0,
+                saturated: false,
+            },
+        );
     }
     let gain = update_gain(state.d, state.gain, s.load_worker);
     let zone = classify(s.cpu_total, cfg);
-    let above_ticks = if zone == Zone::Above { state.above_ticks.saturating_add(1) } else { 0 };
+    let above_ticks = if zone == Zone::Above {
+        state.above_ticks.saturating_add(1)
+    } else {
+        0
+    };
     // 上限可能被配置重载调小：先压到当前上限，D 不会越过它
     let mut d = state.d.min(cfg.max_workers as f32);
     if allow_change {
         let suspended = now_ms < state.suspended_until;
         d = match zone {
-            Zone::Below if !suspended => (d + (cfg.target - s.cpu_total) / state.gain).min(cfg.max_workers as f32),
-            Zone::Above if above_ticks >= ABOVE_TICKS_TO_ACT => (d - (s.cpu_total - cfg.target) / state.gain).max(0.0),
+            Zone::Below if !suspended => {
+                (d + (cfg.target - s.cpu_total) / state.gain).min(cfg.max_workers as f32)
+            }
+            Zone::Above if above_ticks >= ABOVE_TICKS_TO_ACT => {
+                (d - (s.cpu_total - cfg.target) / state.gain).max(0.0)
+            }
             _ => d,
         };
     }
-    let next = CpuState { d, gain, above_ticks, suspended_until: state.suspended_until };
+    let next = CpuState {
+        d,
+        gain,
+        above_ticks,
+        suspended_until: state.suspended_until,
+    };
     let saturated = zone == Zone::Below && (cfg.max_workers as f32 - d).abs() < D_EPSILON;
-    (next, CpuAction { zone, d, desired_workers: desired_workers(d), saturated })
+    (
+        next,
+        CpuAction {
+            zone,
+            d,
+            desired_workers: desired_workers(d),
+            saturated,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -131,7 +179,12 @@ mod tests {
     use super::*;
 
     fn cfg() -> CpuConfig {
-        CpuConfig { enabled: true, target: 30.0, deadband: 5.0, max_workers: 4 }
+        CpuConfig {
+            enabled: true,
+            target: 30.0,
+            deadband: 5.0,
+            max_workers: 4,
+        }
     }
 
     fn snap(cpu: f32, load_worker: f32) -> Snapshot {
@@ -154,7 +207,12 @@ mod tests {
     }
 
     fn state(d: f32, gain: f32) -> CpuState {
-        CpuState { d, gain, above_ticks: 0, suspended_until: 0 }
+        CpuState {
+            d,
+            gain,
+            above_ticks: 0,
+            suspended_until: 0,
+        }
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -209,7 +267,16 @@ mod tests {
 
     #[test]
     fn disabled_means_no_budget_and_no_workers() {
-        let (next, action) = step(state(2.5, 25.0), &snap(10.0, 60.0), &CpuConfig { enabled: false, ..cfg() }, 0, true);
+        let (next, action) = step(
+            state(2.5, 25.0),
+            &snap(10.0, 60.0),
+            &CpuConfig {
+                enabled: false,
+                ..cfg()
+            },
+            0,
+            true,
+        );
         assert_eq!(next.d, 0.0);
         assert_eq!(action.desired_workers, 0);
         assert!(!action.saturated);
@@ -257,7 +324,10 @@ mod tests {
     #[test]
     fn a_smaller_cap_from_a_config_reload_pulls_d_down_at_once() {
         // 配置重载把 max_workers 从 4 调到 2，而 D 已经是 3：此刻即使在死区里，也要立刻收到新的上限
-        let smaller = CpuConfig { max_workers: 2, ..cfg() };
+        let smaller = CpuConfig {
+            max_workers: 2,
+            ..cfg()
+        };
         let (next, action) = step(state(3.0, 25.0), &snap(30.0, 75.0), &smaller, 0, true);
         assert_eq!(next.d, 2.0);
         assert_eq!(action.desired_workers, 2);

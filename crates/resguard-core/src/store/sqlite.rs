@@ -36,7 +36,11 @@ impl std::error::Error for StoreError {}
 
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
-        if is_corruption(&e) { StoreError::Corrupt(e.to_string()) } else { StoreError::Io(e.to_string()) }
+        if is_corruption(&e) {
+            StoreError::Corrupt(e.to_string())
+        } else {
+            StoreError::Io(e.to_string())
+        }
     }
 }
 
@@ -97,7 +101,8 @@ impl Store {
     /// 打开（或新建）库。父目录不存在时一并建出。库损坏时返回 `StoreError::Corrupt`。
     pub fn open(path: &Path) -> Result<Store, StoreError> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| StoreError::Io(format!("创建数据目录失败：{e}")))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| StoreError::Io(format!("创建数据目录失败：{e}")))?;
         }
         let conn = Connection::open(path)?;
         // auto_vacuum 只对空库或 VACUUM 之后生效，所以放在建表之前。
@@ -115,10 +120,19 @@ impl Store {
         match Store::open(path) {
             Ok(store) => Ok((store, None)),
             Err(StoreError::Corrupt(message)) => {
-                quarantine(path, crate::time::now_ms()).map_err(|e| StoreError::Io(format!("隔离损坏的数据库失败：{e}")))?;
+                quarantine(path, crate::time::now_ms())
+                    .map_err(|e| StoreError::Io(format!("隔离损坏的数据库失败：{e}")))?;
                 let store = Store::open(path)?;
-                let name = path.file_name().map_or_else(|| String::from("history.db"), |n| n.to_string_lossy().into_owned());
-                Ok((store, Some(format!("数据库损坏（{message}），旧库已改名为 {name}.corrupt-*，已新建空库"))))
+                let name = path.file_name().map_or_else(
+                    || String::from("history.db"),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                Ok((
+                    store,
+                    Some(format!(
+                        "数据库损坏（{message}），旧库已改名为 {name}.corrupt-*，已新建空库"
+                    )),
+                ))
             }
             Err(other) => Err(other),
         }
@@ -130,8 +144,20 @@ impl Store {
         {
             let mut stmt = tx.prepare("INSERT OR REPLACE INTO samples (ts, cpu_total, cpu_iowait, cpu_cores, mem_used, mem_total, swap_used, loadavg1, load_worker, load_holder) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")?;
             for s in samples {
-                let cores = serde_json::to_string(&s.cpu_cores).map_err(|e| StoreError::Io(e.to_string()))?;
-                stmt.execute(params![s.ts, s.cpu_total, s.cpu_iowait, cores, s.mem_used as i64, s.mem_total as i64, s.swap_used as i64, s.loadavg1, s.load_worker, s.load_holder])?;
+                let cores = serde_json::to_string(&s.cpu_cores)
+                    .map_err(|e| StoreError::Io(e.to_string()))?;
+                stmt.execute(params![
+                    s.ts,
+                    s.cpu_total,
+                    s.cpu_iowait,
+                    cores,
+                    s.mem_used as i64,
+                    s.mem_total as i64,
+                    s.swap_used as i64,
+                    s.loadavg1,
+                    s.load_worker,
+                    s.load_holder
+                ])?;
             }
         }
         tx.commit()?;
@@ -139,20 +165,33 @@ impl Store {
     }
 
     pub fn add_event(&mut self, ts: i64, kind: &str, message: &str) -> Result<(), StoreError> {
-        self.conn.execute("INSERT INTO events (ts, kind, message) VALUES (?1, ?2, ?3)", params![ts, kind, message])?;
+        self.conn.execute(
+            "INSERT INTO events (ts, kind, message) VALUES (?1, ?2, ?3)",
+            params![ts, kind, message],
+        )?;
         Ok(())
     }
 
     /// 最近的事件，新的在前。
     pub fn recent_events(&self, limit: u32) -> Result<Vec<EventRow>, StoreError> {
-        let mut stmt = self.conn.prepare("SELECT ts, kind, message FROM events ORDER BY ts DESC, rowid DESC LIMIT ?1")?;
-        let rows = stmt.query_map(params![limit], |row| Ok(EventRow { ts: row.get(0)?, kind: row.get(1)?, message: row.get(2)? }))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, kind, message FROM events ORDER BY ts DESC, rowid DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit], |row| {
+            Ok(EventRow {
+                ts: row.get(0)?,
+                kind: row.get(1)?,
+                message: row.get(2)?,
+            })
+        })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
     /// 已聚合到哪一刻（不含）：聚合表最后一个分钟起点 + 1 分钟。聚合表为空时为 0。
     fn aggregated_until(&self) -> Result<i64, StoreError> {
-        let last: Option<i64> = self.conn.query_row("SELECT MAX(ts) FROM samples_1m", [], |row| row.get(0))?;
+        let last: Option<i64> =
+            self.conn
+                .query_row("SELECT MAX(ts) FROM samples_1m", [], |row| row.get(0))?;
         Ok(last.map_or(0, |ts| ts + plan::MINUTE_MS))
     }
 
@@ -169,12 +208,22 @@ impl Store {
                 params![plan::MINUTE_MS, from, to],
             )?;
         }
-        self.conn.execute("DELETE FROM samples WHERE ts < ?1", params![now_ms - plan::RAW_RETENTION_MS])?;
-        Ok(AggReport { minutes: minutes as i64 })
+        self.conn.execute(
+            "DELETE FROM samples WHERE ts < ?1",
+            params![now_ms - plan::RAW_RETENTION_MS],
+        )?;
+        Ok(AggReport {
+            minutes: minutes as i64,
+        })
     }
 
     /// 历史点：按路由规则读原始表、聚合表，或两表拼接。结果按时间升序。
-    pub fn history(&self, from_ms: i64, to_ms: i64, now_ms: i64) -> Result<Vec<HistoryPoint>, StoreError> {
+    pub fn history(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+        now_ms: i64,
+    ) -> Result<Vec<HistoryPoint>, StoreError> {
         let plan = plan::history_plan(from_ms, to_ms, now_ms, self.aggregated_until()?);
         let mut points = Vec::new();
         if let Some((from, to)) = plan.aggregated {
@@ -188,7 +237,11 @@ impl Store {
 
     /// 保留期清理：删掉超过 `retention_days` 的聚合点与事件，并把 events 压到行数上限以内（M2），
     /// 之后 `incremental_vacuum` 归还页面。
-    pub fn cleanup(&mut self, retention_days: u32, now_ms: i64) -> Result<CleanupReport, StoreError> {
+    pub fn cleanup(
+        &mut self,
+        retention_days: u32,
+        now_ms: i64,
+    ) -> Result<CleanupReport, StoreError> {
         let cutoff = now_ms - retention_days as i64 * 24 * 60 * plan::MINUTE_MS;
         let tx = self.conn.transaction()?;
         let samples_1m = tx.execute("DELETE FROM samples_1m WHERE ts < ?1", params![cutoff])?;
@@ -198,7 +251,10 @@ impl Store {
         )?;
         tx.commit()?;
         self.conn.execute_batch("PRAGMA incremental_vacuum")?;
-        Ok(CleanupReport { samples_1m: samples_1m as i64, events: events as i64 })
+        Ok(CleanupReport {
+            samples_1m: samples_1m as i64,
+            events: events as i64,
+        })
     }
 
     /// 七列固定顺序的查询：ts, cpu, cpu_min, cpu_max, mem, worker, holder。
@@ -206,7 +262,15 @@ impl Store {
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(params![from_ms, to_ms], |row| {
             let cpu: f32 = row.get(1)?;
-            Ok(HistoryPoint { ts: row.get(0)?, cpu_total: cpu, cpu_min: row.get(2)?, cpu_max: row.get(3)?, mem_used: row.get::<_, i64>(4)? as u64, load_worker: row.get(5)?, load_holder: row.get(6)? })
+            Ok(HistoryPoint {
+                ts: row.get(0)?,
+                cpu_total: cpu,
+                cpu_min: row.get(2)?,
+                cpu_max: row.get(3)?,
+                mem_used: row.get::<_, i64>(4)? as u64,
+                load_worker: row.get(5)?,
+                load_holder: row.get(6)?,
+            })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
@@ -214,23 +278,35 @@ impl Store {
     // —— 以下三个方法给测试与诊断用 ——
 
     pub fn count_samples(&self) -> i64 {
-        self.conn.query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0)).unwrap_or(-1)
+        self.conn
+            .query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0))
+            .unwrap_or(-1)
     }
 
     /// 测试用：samples_1m 里早于 cutoff 的聚合点数（保留期清理的作用对象）。
     #[cfg(test)]
     pub fn count_minutes_before(&self, cutoff_ms: i64) -> i64 {
-        self.conn.query_row("SELECT COUNT(*) FROM samples_1m WHERE ts < ?1", rusqlite::params![cutoff_ms], |row| row.get(0)).unwrap_or(-1)
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM samples_1m WHERE ts < ?1",
+                rusqlite::params![cutoff_ms],
+                |row| row.get(0),
+            )
+            .unwrap_or(-1)
     }
 
     /// 读一个整数 PRAGMA（如 `page_count`）。
     pub fn pragma_i64(&self, name: &str) -> i64 {
-        self.conn.pragma_query_value(None, name, |row| row.get(0)).unwrap_or(-1)
+        self.conn
+            .pragma_query_value(None, name, |row| row.get(0))
+            .unwrap_or(-1)
     }
 
     /// 给库设页数上限：到达上限后再写会报磁盘已满。测试用它模拟写失败。
     pub fn set_max_page_count(&self, pages: i64) {
-        self.conn.pragma_update(None, "max_page_count", pages).expect("设置 max_page_count");
+        self.conn
+            .pragma_update(None, "max_page_count", pages)
+            .expect("设置 max_page_count");
     }
 }
 
@@ -239,7 +315,10 @@ fn quarantine(path: &Path, stamp: i64) -> std::io::Result<()> {
     std::fs::rename(path, format!("{}.corrupt-{stamp}", path.display()))?;
     for suffix in ["-wal", "-shm"] {
         let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
-        match std::fs::rename(&sidecar, format!("{}.corrupt-{stamp}{suffix}", path.display())) {
+        match std::fs::rename(
+            &sidecar,
+            format!("{}.corrupt-{stamp}{suffix}", path.display()),
+        ) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -286,21 +365,38 @@ mod tests {
     #[test]
     fn opens_in_wal_mode_with_the_baseline_schema() {
         let (_dir, store, _path) = open();
-        let mode: String = store.conn.query_row("PRAGMA journal_mode", [], |row| row.get(0)).unwrap();
+        let mode: String = store
+            .conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(mode, "wal");
         for object in ["samples", "samples_1m", "events", "idx_events_ts"] {
-            assert_eq!(scalar(&store, &format!("SELECT COUNT(*) FROM sqlite_master WHERE name = '{object}'")), 1, "缺少 {object}");
+            assert_eq!(
+                scalar(
+                    &store,
+                    &format!("SELECT COUNT(*) FROM sqlite_master WHERE name = '{object}'")
+                ),
+                1,
+                "缺少 {object}"
+            );
         }
     }
 
     #[test]
     fn appends_a_batch_and_overwrites_duplicate_timestamps() {
         let (_dir, mut store, _path) = open();
-        store.append_batch(&[sample(1000, 10.0), sample(2000, 20.0)]).unwrap();
+        store
+            .append_batch(&[sample(1000, 10.0), sample(2000, 20.0)])
+            .unwrap();
         assert_eq!(store.count_samples(), 2);
         store.append_batch(&[sample(1000, 9.0)]).unwrap();
         assert_eq!(store.count_samples(), 2);
-        let cpu: f32 = store.conn.query_row("SELECT cpu_total FROM samples WHERE ts = 1000", [], |row| row.get(0)).unwrap();
+        let cpu: f32 = store
+            .conn
+            .query_row("SELECT cpu_total FROM samples WHERE ts = 1000", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(cpu, 9.0);
     }
 
@@ -308,7 +404,10 @@ mod tests {
     fn stores_the_per_core_vector_as_json() {
         let (_dir, mut store, _path) = open();
         store.append_batch(&[sample(1000, 10.0)]).unwrap();
-        let cores: String = store.conn.query_row("SELECT cpu_cores FROM samples", [], |row| row.get(0)).unwrap();
+        let cores: String = store
+            .conn
+            .query_row("SELECT cpu_cores FROM samples", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(cores, "[10.0,10.0]");
     }
 
@@ -319,8 +418,18 @@ mod tests {
             store.add_event(ts, "info", &format!("事件 {ts}")).unwrap();
         }
         let rows = store.recent_events(2).unwrap();
-        assert_eq!(rows.iter().map(|r| r.ts).collect::<Vec<_>>(), vec![3000, 2000]);
-        assert_eq!(rows[0], EventRow { ts: 3000, kind: "info".into(), message: "事件 3000".into() });
+        assert_eq!(
+            rows.iter().map(|r| r.ts).collect::<Vec<_>>(),
+            vec![3000, 2000]
+        );
+        assert_eq!(
+            rows[0],
+            EventRow {
+                ts: 3000,
+                kind: "info".into(),
+                message: "事件 3000".into()
+            }
+        );
     }
 
     #[test]
@@ -333,7 +442,11 @@ mod tests {
         let notice = notice.expect("应报告重建");
         assert!(notice.contains(".corrupt-"), "{notice}");
         store.append_batch(&[sample(1000, 1.0)]).unwrap();
-        let quarantined: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.contains(".corrupt-")).collect();
+        let quarantined: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".corrupt-"))
+            .collect();
         assert_eq!(quarantined.len(), 1, "{quarantined:?}");
     }
 
@@ -351,7 +464,9 @@ mod tests {
 
     /// 写入 `minutes` 个整分钟的采样：每秒一条，CPU = 秒数（0–59）。
     fn fill_minutes(store: &mut Store, minutes: i64) {
-        let samples: Vec<Snapshot> = (0..minutes * 60).map(|i| sample(i * 1000, (i % 60) as f32)).collect();
+        let samples: Vec<Snapshot> = (0..minutes * 60)
+            .map(|i| sample(i * 1000, (i % 60) as f32))
+            .collect();
         store.append_batch(&samples).unwrap();
     }
 
@@ -362,7 +477,14 @@ mod tests {
         // 当前时间在第 6 分钟的中途：前 5 个整分钟已经结束
         let report = store.aggregate(5 * 60_000 + 30_000).unwrap();
         assert_eq!(report.minutes, 5);
-        let (ts, min, avg, max): (i64, f32, f32, f32) = store.conn.query_row("SELECT ts, cpu_min, cpu_avg, cpu_max FROM samples_1m WHERE ts = 120000", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap();
+        let (ts, min, avg, max): (i64, f32, f32, f32) = store
+            .conn
+            .query_row(
+                "SELECT ts, cpu_min, cpu_avg, cpu_max FROM samples_1m WHERE ts = 120000",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
         assert_eq!((ts, min, avg, max), (120_000, 0.0, 29.5, 59.0));
         // 再跑一次不会重复聚合
         assert_eq!(store.aggregate(5 * 60_000 + 30_000).unwrap().minutes, 0);
@@ -390,7 +512,15 @@ mod tests {
         // 一小时之后再看同一段：读聚合点
         let aggregated = store.history(0, 5 * 60_000, 65 * 60_000).unwrap();
         assert_eq!(aggregated.len(), 5);
-        assert_eq!((aggregated[2].ts, aggregated[2].cpu_total, aggregated[2].cpu_min, aggregated[2].cpu_max), (120_000, 29.5, 0.0, 59.0));
+        assert_eq!(
+            (
+                aggregated[2].ts,
+                aggregated[2].cpu_total,
+                aggregated[2].cpu_min,
+                aggregated[2].cpu_max
+            ),
+            (120_000, 29.5, 0.0, 59.0)
+        );
     }
 
     #[test]
@@ -399,17 +529,42 @@ mod tests {
         let now = 10 * DAY_MS;
         let mut sql = String::from("BEGIN;");
         for i in 0..EVENTS_MAX_ROWS + 5 {
-            sql.push_str(&format!("INSERT INTO events (ts, kind, message) VALUES ({}, 'info', 'e{i}');", now - HOUR_MS + i));
+            sql.push_str(&format!(
+                "INSERT INTO events (ts, kind, message) VALUES ({}, 'info', 'e{i}');",
+                now - HOUR_MS + i
+            ));
         }
-        sql.push_str(&format!("INSERT INTO events (ts, kind, message) VALUES ({}, 'info', 'expired');", now - 8 * DAY_MS));
-        sql.push_str(&format!("INSERT INTO samples_1m (ts) VALUES ({});", now - 8 * DAY_MS));
-        sql.push_str(&format!("INSERT INTO samples_1m (ts) VALUES ({});", now - 6 * DAY_MS));
+        sql.push_str(&format!(
+            "INSERT INTO events (ts, kind, message) VALUES ({}, 'info', 'expired');",
+            now - 8 * DAY_MS
+        ));
+        sql.push_str(&format!(
+            "INSERT INTO samples_1m (ts) VALUES ({});",
+            now - 8 * DAY_MS
+        ));
+        sql.push_str(&format!(
+            "INSERT INTO samples_1m (ts) VALUES ({});",
+            now - 6 * DAY_MS
+        ));
         sql.push_str("COMMIT;");
         store.conn.execute_batch(&sql).unwrap();
         let report = store.cleanup(7, now).unwrap();
         // 超期的聚合点 1 条；事件：超期 1 条，加上超出 10,000 行上限的最旧 5 条
-        assert_eq!(report, CleanupReport { samples_1m: 1, events: 6 });
-        assert_eq!(scalar(&store, "SELECT COUNT(*) FROM events"), EVENTS_MAX_ROWS);
-        assert_eq!(store.recent_events(1).unwrap()[0].message, format!("e{}", EVENTS_MAX_ROWS + 4), "最新的事件必须留下");
+        assert_eq!(
+            report,
+            CleanupReport {
+                samples_1m: 1,
+                events: 6
+            }
+        );
+        assert_eq!(
+            scalar(&store, "SELECT COUNT(*) FROM events"),
+            EVENTS_MAX_ROWS
+        );
+        assert_eq!(
+            store.recent_events(1).unwrap()[0].message,
+            format!("e{}", EVENTS_MAX_ROWS + 4),
+            "最新的事件必须留下"
+        );
     }
 }

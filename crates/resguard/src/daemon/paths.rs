@@ -29,22 +29,36 @@ pub fn lock_path(runtime_dir: &Path) -> PathBuf {
 
 /// 客户端依次尝试的 socket：先用户运行时目录，再回退目录。
 pub fn client_candidates(xdg_runtime_dir: Option<&OsStr>) -> Vec<PathBuf> {
-    let user = xdg_runtime_dir.filter(|dir| !dir.is_empty()).map(|dir| PathBuf::from(dir).join(SOCKET_NAME));
-    user.into_iter().chain(Some(PathBuf::from(FALLBACK_RUNTIME_DIR).join(SOCKET_NAME))).collect()
+    let user = xdg_runtime_dir
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join(SOCKET_NAME));
+    user.into_iter()
+        .chain(Some(PathBuf::from(FALLBACK_RUNTIME_DIR).join(SOCKET_NAME)))
+        .collect()
 }
 
 /// 本实例之外可能出现的 socket：回退目录里的，以及各用户运行时目录里的。
 pub fn other_sockets(own_socket: &Path) -> Vec<PathBuf> {
     let mut candidates = vec![PathBuf::from(FALLBACK_RUNTIME_DIR).join(SOCKET_NAME)];
     if let Ok(entries) = std::fs::read_dir(USER_RUNTIME_PARENT) {
-        candidates.extend(entries.flatten().map(|entry| entry.path().join(SOCKET_NAME)));
+        candidates.extend(
+            entries
+                .flatten()
+                .map(|entry| entry.path().join(SOCKET_NAME)),
+        );
     }
-    candidates.into_iter().filter(|path| path != own_socket).collect()
+    candidates
+        .into_iter()
+        .filter(|path| path != own_socket)
+        .collect()
 }
 
 /// 这些 socket 里正在监听的那些。连得上就是在监听；残留的 socket 文件连不上，不算。
 pub fn listening(sockets: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
-    sockets.into_iter().filter(|path| std::os::unix::net::UnixStream::connect(path).is_ok()).collect()
+    sockets
+        .into_iter()
+        .filter(|path| std::os::unix::net::UnixStream::connect(path).is_ok())
+        .collect()
 }
 
 /// 别的运行时目录里正在运行的实例（定案 M3 第 3 点：只探测，不拒绝启动）。
@@ -58,23 +72,38 @@ mod tests {
 
     #[test]
     fn the_user_runtime_dir_wins_and_run_is_the_fallback() {
-        assert_eq!(runtime_dir(Some(OsStr::new("/run/user/1000"))), PathBuf::from("/run/user/1000"));
+        assert_eq!(
+            runtime_dir(Some(OsStr::new("/run/user/1000"))),
+            PathBuf::from("/run/user/1000")
+        );
         assert_eq!(runtime_dir(None), PathBuf::from("/run"));
-        assert_eq!(socket_path(Path::new("/run/user/1000")), PathBuf::from("/run/user/1000/resguard.sock"));
-        assert_eq!(lock_path(Path::new("/run")), PathBuf::from("/run/resguard.lock"));
+        assert_eq!(
+            socket_path(Path::new("/run/user/1000")),
+            PathBuf::from("/run/user/1000/resguard.sock")
+        );
+        assert_eq!(
+            lock_path(Path::new("/run")),
+            PathBuf::from("/run/resguard.lock")
+        );
     }
 
     #[test]
     fn an_empty_variable_counts_as_unset() {
         assert_eq!(runtime_dir(Some(OsStr::new(""))), PathBuf::from("/run"));
-        assert_eq!(client_candidates(Some(OsStr::new(""))), vec![PathBuf::from("/run/resguard.sock")]);
+        assert_eq!(
+            client_candidates(Some(OsStr::new(""))),
+            vec![PathBuf::from("/run/resguard.sock")]
+        );
     }
 
     #[test]
     fn clients_try_the_user_socket_before_the_system_one() {
         assert_eq!(
             client_candidates(Some(OsStr::new("/run/user/1000"))),
-            vec![PathBuf::from("/run/user/1000/resguard.sock"), PathBuf::from("/run/resguard.sock")]
+            vec![
+                PathBuf::from("/run/user/1000/resguard.sock"),
+                PathBuf::from("/run/resguard.sock")
+            ]
         );
     }
 
@@ -92,6 +121,9 @@ mod tests {
         std::fs::write(&dead, "残留的 socket 文件").unwrap();
         let live = dir.path().join("live.sock");
         let _listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
-        assert_eq!(listening([dead, live.clone(), dir.path().join("missing.sock")]), vec![live]);
+        assert_eq!(
+            listening([dead, live.clone(), dir.path().join("missing.sock")]),
+            vec![live]
+        );
     }
 }

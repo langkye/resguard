@@ -39,7 +39,9 @@ impl Notice {
 
     pub fn message(&self) -> &str {
         match self {
-            Notice::Degraded(message) | Notice::Recovered(message) | Notice::Rebuilt(message) => message,
+            Notice::Degraded(message) | Notice::Recovered(message) | Notice::Rebuilt(message) => {
+                message
+            }
         }
     }
 }
@@ -62,7 +64,12 @@ pub struct StoreHandle {
 impl StoreHandle {
     /// 打开（或新建）库。**这个函数不失败**：打不开就带着降级通知启动，之后每 60 秒重试。
     /// 数据库出问题不该让守护进程起不来——守护进程是一切的中心，存储只是附属。
-    pub fn open(path: &Path, retention_days: u32, auto_cleanup: bool, now_ms: i64) -> (StoreHandle, Vec<Notice>) {
+    pub fn open(
+        path: &Path,
+        retention_days: u32,
+        auto_cleanup: bool,
+        now_ms: i64,
+    ) -> (StoreHandle, Vec<Notice>) {
         let build = |store: Option<Store>, last_retry_ms: i64| StoreHandle {
             store,
             path: path.to_path_buf(),
@@ -76,8 +83,16 @@ impl StoreHandle {
             last_cleanup_ms: 0,
         };
         match Store::open_recovering(path) {
-            Ok((store, rebuilt)) => (build(Some(store), 0), rebuilt.map(Notice::Rebuilt).into_iter().collect()),
-            Err(error) => (build(None, now_ms), vec![Notice::Degraded(format!("无法打开数据库，先以内存缓冲运行：{error}"))]),
+            Ok((store, rebuilt)) => (
+                build(Some(store), 0),
+                rebuilt.map(Notice::Rebuilt).into_iter().collect(),
+            ),
+            Err(error) => (
+                build(None, now_ms),
+                vec![Notice::Degraded(format!(
+                    "无法打开数据库，先以内存缓冲运行：{error}"
+                ))],
+            ),
         }
     }
 
@@ -113,7 +128,9 @@ impl StoreHandle {
 
     /// 记一条事件。降级期间事件不缓冲：面板上的"存储降级"状态本身就是提示。
     pub fn add_event(&mut self, ts: i64, kind: &str, message: &str) -> Vec<Notice> {
-        self.attempt(|store| store.add_event(ts, kind, message), ts).err().map_or_else(Vec::new, |(_, notices)| notices)
+        self.attempt(|store| store.add_event(ts, kind, message), ts)
+            .err()
+            .map_or_else(Vec::new, |(_, notices)| notices)
     }
 
     /// 每个采样 tick 调用：每分钟做一次降采样；`auto_cleanup` 打开时每天做一次保留期清理。
@@ -128,20 +145,36 @@ impl StoreHandle {
                 return notices;
             }
         }
-        self.attempt(|store| store.aggregate(now_ms), now_ms).err().map_or_else(Vec::new, |(_, notices)| notices)
+        self.attempt(|store| store.aggregate(now_ms), now_ms)
+            .err()
+            .map_or_else(Vec::new, |(_, notices)| notices)
     }
 
     /// 手动或定时的保留期清理（规格 §5.2 `POST /api/cleanup`）。
     /// 失败时返回 `(错误, 降级通知)`；降级中返回 `StoreError::Degraded`。
-    pub fn cleanup(&mut self, retention_days: u32, now_ms: i64) -> Result<CleanupReport, (StoreError, Vec<Notice>)> {
+    pub fn cleanup(
+        &mut self,
+        retention_days: u32,
+        now_ms: i64,
+    ) -> Result<CleanupReport, (StoreError, Vec<Notice>)> {
         self.attempt(|store| store.cleanup(retention_days, now_ms), now_ms)
     }
 
     /// 历史查询。降级期间用环形缓冲里的原始点顶上。
-    pub fn history(&self, from_ms: i64, to_ms: i64, now_ms: i64) -> Result<Vec<HistoryPoint>, StoreError> {
+    pub fn history(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+        now_ms: i64,
+    ) -> Result<Vec<HistoryPoint>, StoreError> {
         match &self.store {
             Some(store) => store.history(from_ms, to_ms, now_ms),
-            None => Ok(self.ring.iter().filter(|s| s.ts >= from_ms && s.ts < to_ms).map(HistoryPoint::raw).collect()),
+            None => Ok(self
+                .ring
+                .iter()
+                .filter(|s| s.ts >= from_ms && s.ts < to_ms)
+                .map(HistoryPoint::raw)
+                .collect()),
         }
     }
 
@@ -153,7 +186,11 @@ impl StoreHandle {
     }
 
     /// 对库执行一次操作。失败时降级，把 `(错误, 降级通知)` 交给调用方。
-    fn attempt<T>(&mut self, action: impl FnOnce(&mut Store) -> Result<T, StoreError>, now_ms: i64) -> Result<T, (StoreError, Vec<Notice>)> {
+    fn attempt<T>(
+        &mut self,
+        action: impl FnOnce(&mut Store) -> Result<T, StoreError>,
+        now_ms: i64,
+    ) -> Result<T, (StoreError, Vec<Notice>)> {
         let Some(store) = self.store.as_mut() else {
             return Err((StoreError::Degraded, Vec::new()));
         };
@@ -213,7 +250,10 @@ impl StoreHandle {
             Ok(()) => {
                 self.store = Some(store);
                 let count = backlog.len();
-                vec![Notice::Recovered(format!("存储恢复，补写 {count} 条采样{}", rebuilt.map_or(String::new(), |text| format!("；{text}"))))]
+                vec![Notice::Recovered(format!(
+                    "存储恢复，补写 {count} 条采样{}",
+                    rebuilt.map_or(String::new(), |text| format!("；{text}"))
+                ))]
             }
             Err(error) => {
                 self.buffer(backlog);
@@ -263,7 +303,10 @@ mod tests {
     }
 
     fn rows(handle: &StoreHandle) -> i64 {
-        handle.store.as_ref().map_or(-1, |store| store.count_samples())
+        handle
+            .store
+            .as_ref()
+            .map_or(-1, |store| store.count_samples())
     }
 
     /// 把库限制成"不能再长"：下一次需要新页的写入会报磁盘已满。
@@ -304,7 +347,9 @@ mod tests {
         assert_eq!(rows(&handle), -1, "降级后没有可用的库");
         // 之后 10 秒：不重试，只进环形缓冲
         for i in 1..=2 {
-            assert!(handle.push(sample(broke_at + i * 5_000), broke_at + i * 5_000).is_empty());
+            assert!(handle
+                .push(sample(broke_at + i * 5_000), broke_at + i * 5_000)
+                .is_empty());
         }
         assert!(handle.degraded());
         // 60 秒后重试：新连接没有页数限制，缓冲补写成功
@@ -313,7 +358,11 @@ mod tests {
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(matches!(&notices[0], Notice::Recovered(_)));
         assert!(!handle.degraded());
-        assert_eq!(rows(&handle), written_before + 4, "降级前写入的 + 写失败的那一条 + 降级期间的 2 条 + 触发恢复的这一条");
+        assert_eq!(
+            rows(&handle),
+            written_before + 4,
+            "降级前写入的 + 写失败的那一条 + 降级期间的 2 条 + 触发恢复的这一条"
+        );
     }
 
     #[test]
@@ -324,7 +373,11 @@ mod tests {
             handle.ring_push(sample(1_000_000 + i));
         }
         assert_eq!(handle.ring.len(), RING_CAPACITY);
-        assert_eq!(handle.ring.front().unwrap().ts, 1_000_000 + 5, "最旧的被挤掉");
+        assert_eq!(
+            handle.ring.front().unwrap().ts,
+            1_000_000 + 5,
+            "最旧的被挤掉"
+        );
     }
 
     #[test]
@@ -333,8 +386,13 @@ mod tests {
         let broke_at = degrade(&mut handle);
         handle.push(sample(broke_at + 10_000), broke_at + 10_000);
         handle.push(sample(broke_at + 15_000), broke_at + 15_000);
-        let points = handle.history(broke_at + 10_000, broke_at + 20_000, broke_at + 20_000).unwrap();
-        assert_eq!(points.iter().map(|p| p.ts).collect::<Vec<_>>(), vec![broke_at + 10_000, broke_at + 15_000]);
+        let points = handle
+            .history(broke_at + 10_000, broke_at + 20_000, broke_at + 20_000)
+            .unwrap();
+        assert_eq!(
+            points.iter().map(|p| p.ts).collect::<Vec<_>>(),
+            vec![broke_at + 10_000, broke_at + 15_000]
+        );
     }
 
     #[test]
@@ -354,7 +412,10 @@ mod tests {
         assert!(handle.maintain(150_000).is_empty());
         let much_later = 150_000 + 16 * 60_000;
         let points = handle.history(0, 120_000, much_later).unwrap();
-        assert_eq!(points.iter().map(|p| p.ts).collect::<Vec<_>>(), vec![0, 60_000]);
+        assert_eq!(
+            points.iter().map(|p| p.ts).collect::<Vec<_>>(),
+            vec![0, 60_000]
+        );
     }
 
     #[test]
@@ -364,7 +425,10 @@ mod tests {
         std::fs::write(&path, vec![b'x'; 4096]).unwrap();
         let (handle, notices) = StoreHandle::open(&path, 7, true, 1_000);
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(matches!(&notices[0], Notice::Rebuilt(text) if text.contains(".corrupt-")), "{notices:?}");
+        assert!(
+            matches!(&notices[0], Notice::Rebuilt(text) if text.contains(".corrupt-")),
+            "{notices:?}"
+        );
         assert_eq!(notices[0].kind(), "error", "架构说明 §7：损坏重建记 error");
         assert!(!handle.degraded());
     }
@@ -377,15 +441,24 @@ mod tests {
         let path = blocker.join("history.db");
         let (mut handle, notices) = StoreHandle::open(&path, 7, true, 1_000);
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(matches!(&notices[0], Notice::Degraded(_)), "打不开库不能让守护进程起不来");
+        assert!(
+            matches!(&notices[0], Notice::Degraded(_)),
+            "打不开库不能让守护进程起不来"
+        );
         assert!(handle.degraded());
-        assert!(handle.push(sample(1_000), 1_000).is_empty(), "降级期间采样照收");
+        assert!(
+            handle.push(sample(1_000), 1_000).is_empty(),
+            "降级期间采样照收"
+        );
         // 障碍清除后，到了重试点自动恢复
         std::fs::remove_file(&blocker).unwrap();
         std::fs::create_dir(&blocker).unwrap();
         let now = 1_000 + RETRY_INTERVAL_MS;
         let notices = handle.push(sample(now), now);
-        assert!(matches!(&notices[..], [Notice::Recovered(_)]), "{notices:?}");
+        assert!(
+            matches!(&notices[..], [Notice::Recovered(_)]),
+            "{notices:?}"
+        );
         assert!(!handle.degraded());
         assert_eq!(rows(&handle), 2);
     }
@@ -404,7 +477,10 @@ mod tests {
     /// samples_1m 里已过保留期的聚合点数。清理只作用于聚合表（spec §3.4），
     /// 所以不断言总数——maintain 还会把新完成的分钟聚合成新点。
     fn expired_minutes(handle: &StoreHandle, cutoff_ms: i64) -> i64 {
-        handle.store.as_ref().map_or(-1, |store| store.count_minutes_before(cutoff_ms))
+        handle
+            .store
+            .as_ref()
+            .map_or(-1, |store| store.count_minutes_before(cutoff_ms))
     }
 
     #[test]
@@ -419,11 +495,25 @@ mod tests {
         // 配置重载后的新策略：保留 2 天，自动清理先关后开
         handle.set_retention_policy(2, false);
         assert!(handle.maintain(now + MAINTENANCE_INTERVAL_MS).is_empty());
-        assert_eq!(rows(&handle), 1, "spec §3.4：超过 15 分钟的原始行由聚合任务删除，与 auto_cleanup 无关");
-        assert_eq!(expired_minutes(&handle, cutoff), 1, "自动清理关闭：过期聚合点原样保留");
+        assert_eq!(
+            rows(&handle),
+            1,
+            "spec §3.4：超过 15 分钟的原始行由聚合任务删除，与 auto_cleanup 无关"
+        );
+        assert_eq!(
+            expired_minutes(&handle, cutoff),
+            1,
+            "自动清理关闭：过期聚合点原样保留"
+        );
         handle.set_retention_policy(2, true);
-        assert!(handle.maintain(now + 2 * MAINTENANCE_INTERVAL_MS).is_empty());
-        assert_eq!(expired_minutes(&handle, cutoff), 0, "自动清理打开：3 天前的聚合点超过了新的保留期");
+        assert!(handle
+            .maintain(now + 2 * MAINTENANCE_INTERVAL_MS)
+            .is_empty());
+        assert_eq!(
+            expired_minutes(&handle, cutoff),
+            0,
+            "自动清理打开：3 天前的聚合点超过了新的保留期"
+        );
         assert_eq!(rows(&handle), 1, "近期原始行不受影响");
     }
 }

@@ -18,7 +18,10 @@ impl CpuTimes {
     pub fn parse_line(line: &str) -> Option<CpuTimes> {
         let mut fields = line.split_ascii_whitespace();
         let label = fields.next()?;
-        let is_cpu = label == "cpu" || label.strip_prefix("cpu").is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()));
+        let is_cpu = label == "cpu"
+            || label
+                .strip_prefix("cpu")
+                .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()));
         if !is_cpu {
             return None;
         }
@@ -27,7 +30,16 @@ impl CpuTimes {
             *slot = fields.next()?.parse().ok()?;
         }
         let [user, nice, system, idle, iowait, irq, softirq, steal] = v;
-        Some(CpuTimes { user, nice, system, idle, iowait, irq, softirq, steal })
+        Some(CpuTimes {
+            user,
+            nice,
+            system,
+            idle,
+            iowait,
+            irq,
+            softirq,
+            steal,
+        })
     }
 
     /// 规格口径的"忙"：user + nice + system。iowait 不计入。
@@ -46,8 +58,13 @@ pub fn diff_percent(prev: &CpuTimes, cur: &CpuTimes) -> Option<(f32, f32)> {
     if total == 0 {
         return None;
     }
-    let share = |then: u64, now: u64| (now.saturating_sub(then) as f32 / total as f32 * 100.0).clamp(0.0, 100.0);
-    Some((share(prev.busy(), cur.busy()), share(prev.iowait, cur.iowait)))
+    let share = |then: u64, now: u64| {
+        (now.saturating_sub(then) as f32 / total as f32 * 100.0).clamp(0.0, 100.0)
+    };
+    Some((
+        share(prev.busy(), cur.busy()),
+        share(prev.iowait, cur.iowait),
+    ))
 }
 
 /// 解析 `/proc/stat`：第一行汇总 + 各核。
@@ -55,7 +72,9 @@ pub fn parse_stat(text: &str) -> Option<(CpuTimes, Vec<CpuTimes>)> {
     let mut aggregate = None;
     let mut cores = Vec::new();
     for line in text.lines() {
-        let Some(times) = CpuTimes::parse_line(line) else { continue };
+        let Some(times) = CpuTimes::parse_line(line) else {
+            continue;
+        };
         if line.starts_with("cpu ") {
             aggregate = Some(times);
         } else {
@@ -92,7 +111,9 @@ pub fn parse_meminfo(text: &str) -> Option<MemInfo> {
 
 /// 解析 `/proc/loadavg` 的前三个数。
 pub fn parse_loadavg(text: &str) -> Option<(f32, f32, f32)> {
-    let mut numbers = text.split_ascii_whitespace().map(|token| token.parse::<f32>().ok());
+    let mut numbers = text
+        .split_ascii_whitespace()
+        .map(|token| token.parse::<f32>().ok());
     let first = numbers.next()??;
     let second = numbers.next()??;
     let third = numbers.next()??;
@@ -116,7 +137,8 @@ mod tests {
     const STAT_T0: &str = "cpu  100 0 100 700 0 0 100 0 0 0\ncpu0 50 0 50 350 0 0 50 0 0 0\ncpu1 50 0 50 350 0 0 50 0 0 0\nintr 12345\nctxt 6789\n";
     const STAT_T1: &str = "cpu  250 0 250 900 0 0 100 0 0 0\ncpu0 125 0 125 450 0 0 50 0 0 0\ncpu1 125 0 125 450 0 0 50 0 0 0\n";
     const MEMINFO: &str = "MemTotal:        2048000 kB\nMemFree:          400000 kB\nMemAvailable:    1228800 kB\nBuffers:           20000 kB\nSwapCached:        10000 kB\nSwapTotal:       1048576 kB\nSwapFree:         524288 kB\n";
-    const PID_STAT: &str = "4242 (resguard wor) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 1 0 12 0\n";
+    const PID_STAT: &str =
+        "4242 (resguard wor) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 1 0 12 0\n";
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
@@ -150,7 +172,10 @@ mod tests {
         let (busy, iowait) = diff_percent(&prev, &cur).unwrap();
         assert!(close(busy, 60.0), "{busy}"); // 忙 +300，总量 +500
         assert!(close(iowait, 0.0));
-        assert!(close(diff_percent(&prev_cores[0], &cur_cores[0]).unwrap().0, 60.0));
+        assert!(close(
+            diff_percent(&prev_cores[0], &cur_cores[0]).unwrap().0,
+            60.0
+        ));
     }
 
     #[test]

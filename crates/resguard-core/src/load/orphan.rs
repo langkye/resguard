@@ -32,7 +32,7 @@ pub fn wait_for_exit(pid: u32) -> std::io::Result<()> {
     event.flags = libc::EV_ADD | libc::EV_ENABLE;
     event.fflags = libc::NOTE_EXIT;
     let mut triggered: libc::kevent = unsafe { std::mem::zeroed() }; // SAFETY: 全零是合法的初值
-    // SAFETY: queue 有效；event / triggered 的数量与调用参数一致；不设超时。
+                                                                     // SAFETY: queue 有效；event / triggered 的数量与调用参数一致；不设超时。
     let count = unsafe { libc::kevent(queue, &event, 1, &mut triggered, 1, std::ptr::null()) };
     // SAFETY: 关闭上面打开的 kqueue。
     unsafe { libc::close(queue) };
@@ -85,7 +85,10 @@ mod tests {
 
     #[test]
     fn the_watcher_returns_when_the_watched_process_exits() {
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
         let watched_pid = child.id();
         let watcher = std::thread::spawn(move || wait_for_exit(watched_pid));
         std::thread::sleep(std::time::Duration::from_millis(100));
