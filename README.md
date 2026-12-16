@@ -63,7 +63,7 @@ resguard worker --role cpu|mem       # 内部使用：负载子进程
 enabled = true
 target_cpu = 30.0          # 整机 CPU 利用率目标（%）
 deadband = 5.0             # 死区半宽（%），target ± deadband 内不动作
-max_workers = 0            # 0 = min(核数, 4)
+max_workers = 0            # 0 = 跟随可见核数
 max_cpu_share = 0.0        # Phase 2 起生效（可选 cgroup 硬上限）；Phase 1 忽略
 
 [memory]
