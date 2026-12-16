@@ -46,7 +46,7 @@ rustup component add rustfmt clippy
 - [ ] **Step 2：确认**（新开一个 shell，使 `~/.cargo/bin` 进入 `PATH`）
 
 ```bash
-rustc --version && cargo --version && cargo zigbuild --version && zig version
+rustc --version && cargo --version && cargo-zigbuild --version && zig version
 ```
 
 预期：四行版本号，`rustc` 为 stable。无提交。
@@ -59,6 +59,7 @@ rustc --version && cargo --version && cargo zigbuild --version && zig version
 - Create: `crates/resguard-api/Cargo.toml`、`crates/resguard-api/src/lib.rs`
 - Create: `crates/resguard/Cargo.toml`、`crates/resguard/src/lib.rs`、`crates/resguard/src/main.rs`
 - Create: `crates/resguard/tests/cli.rs`
+- Create: `Cargo.lock`（workspace 含二进制，锁文件入库以保证构建可复现；Task 2 提交时一并纳入）
 - Modify: `.gitignore`（追加 `/target`）
 
 - [ ] **Step 1：写失败测试**——`crates/resguard/tests/cli.rs`
@@ -137,7 +138,7 @@ toml = { workspace = true }
 notify = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-mach2 = "0.1"
+mach2 = "0.8"
 
 [dev-dependencies]
 tempfile = "3"
@@ -626,7 +627,7 @@ mod tests {
     fn second_reading_yields_percent_over_the_interval() {
         let mut delta = CpuDelta::new();
         delta.push(times(100, 900), vec![times(100, 900); 2], 0);
-        let sample = delta.push(times(200, 1700), vec![times(200, 1700); 2], 1000).unwrap();
+        let sample = delta.push(times(200, 1800), vec![times(200, 1800); 2], 1000).unwrap();
         assert!(close(sample.busy, 10.0), "{:?}", sample.busy); // 忙 +100，总量 +1000
         assert!(close(sample.iowait, 0.0));
         assert_eq!(sample.cores.len(), 2);
@@ -675,6 +676,8 @@ mod tests {
     }
 }
 ```
+
+> 勘误（2026-12-16）：本测试的第二次读数原写 `times(200, 1700)`。`times(user, idle)` 的总量 = user + idle，原值得忙增量 100 / 总量增量 900 ≈ 11.11%，与注释「忙 +100，总量 +1000」和断言 10.0 矛盾；已改为 `times(200, 1800)`，断言未动。
 
 - [ ] **Step 2：确认失败**
 
