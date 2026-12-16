@@ -20,7 +20,7 @@ fn run(runtime_dir: &Path, args: &[&str]) -> Output {
 
 /// `source` 里用双引号写着的站内路径：HTML 里是 `src="/…"`、`href="/…"`，模块里是 `from "./…"`。
 /// 都换成以 `/` 开头。API 的路径（`/api/…`）不是文件，跳过；不是普通路径字符的也不收——
-/// 模块里会有带双引号的正则（csv.mjs 的 CSV 转义），按引号劈开会劈出 `/g, '` 这样的碎片（勘误 E-81）。
+/// 模块里会有带双引号的正则（csv.mjs 的 CSV 转义），按引号劈开会劈出 `/g, '` 这样的碎片（勘误 E-91）。
 fn quoted_paths(source: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(source);
     let mut paths = Vec::new();

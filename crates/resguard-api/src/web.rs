@@ -12,7 +12,7 @@ use axum::routing::get;
 use axum::Router;
 use rust_embed::RustEmbed;
 
-// 计划写成 `crate::api_router`：`api_router` 定义在 `router` 模块里，未在 crate 根重导出（勘误 E-78）
+// 计划写成 `crate::api_router`：`api_router` 定义在 `router` 模块里，未在 crate 根重导出（勘误 E-88）
 use crate::proto::{ApiError, Backend};
 use crate::router::api_router;
 
@@ -40,7 +40,7 @@ async fn index() -> Response {
 
 /// `GET /<文件>`：页面引到的脚本、样式、图表库。路径不合格或文件不存在都是 404。
 async fn asset(Path(path): Path<String>) -> Response {
-    // axum 0.8 的 `{*path}` 捕获不带前导斜杠（计划假设带了，勘误 E-79）；`asset_path` 收的是带斜杠的 URL 路径
+    // axum 0.8 的 `{*path}` 捕获不带前导斜杠（计划假设带了，勘误 E-89）；`asset_path` 收的是带斜杠的 URL 路径
     match asset_path(&format!("/{path}")) {
         Some(name) => file(name, false),
         None => ApiError::NotFound.into_response(),
