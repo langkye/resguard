@@ -33,7 +33,7 @@ cargo zigbuild --workspace --tests --target x86_64-unknown-linux-musl
 
 ## 运行守护进程
 
-前台跑（常驻交给 systemd，单元文件还没写，见「当前边界」）：
+前台跑（常驻交给 systemd；单元文件在 `packaging/resguard.service`，安装步骤见 [README](../README.md)「快速开始」）：
 
 ```bash
 # macOS 没有 /run：先给一个运行时目录（守护进程不会替你创建）
@@ -96,21 +96,18 @@ cargo zigbuild --release --target aarch64-unknown-linux-musl
 cargo zigbuild --release --target x86_64-unknown-linux-musl
 ```
 
-- 容器端到端测试（容器 e2e）安排在子计划 5，目前没有。
+- 容器端到端测试（容器 e2e）已在 CI 运行（`#[ignore]` 标记，本地 `cargo test --workspace` 不会跑到它）。
 
-## 当前边界（Phase 1 实现到一半，如实标注）
+## 当前边界（2026-12-16 更新：Phase 1 已实现完毕，如实标注）
 
 已实现并可用：
 
 - `resguard daemon`（以及内部子命令 `resguard worker`）、Unix socket 与 HTTP 的六个 API 端点
+- 命令行 `resguard status`、`resguard http on|off`、`resguard cleanup`；TUI `resguard tui`；网页面板与 `GET /`
 - 配置热重载（SIGHUP 与文件监听）、SQLite 存储、自动清理
+- systemd 单元文件 `packaging/resguard.service`（已在真装 systemd 的容器里按真实安装路径逐项检查）
 
-尚未实现——README「快速开始」「命令」一节列出的这些还跑不了，不要照着用：
-
-- `resguard tui`（子计划 4）
-- `resguard status`、`resguard http on|off`、`resguard cleanup` 子命令（子计划 4）
-- 网页面板与 `GET /`（子计划 4；现在访问根路径是 404）
-- systemd 单元文件（`packaging/` 目录还不存在）；releases 下载链接同样还没有
+还没有的：releases 下载链接——阶段 8 发布时才有，在那之前请从源码构建（见上文）。
 
 ## 常见问题
 
