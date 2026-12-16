@@ -17,5 +17,6 @@ node --test web/test/model.test.mjs web/test/csv.test.mjs web/test/chart.test.mj
 bash scripts/build-static.test.sh
 bash scripts/build-static.sh
 cargo test --release -p resguard --test e2e -- --ignored --nocapture
+cargo llvm-cov --workspace --fail-under-lines 80
 PLAN
 echo "CI 工作流该有的步骤都在"
