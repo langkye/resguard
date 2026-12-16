@@ -288,6 +288,24 @@ mod tests {
         assert_eq!(s.mem_used, s.mem_total - s.mem_available);
     }
 
+    // 整机滴答（HOST_CPU_LOAD_INFO）在安静时段约 1 Hz 成批推进：本机实测读数可冻结
+    // 约 1 s，120 ms 固定间隔有约 2/3 概率落在同一批内得到零增量（勘误 E-92）。改为
+    // 轮询等待滴答相对基准真实变化后再采第二拍；上限兜底，超时仍按原断言判定。
+    const TICK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2);
+    const TICK_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// 轮询等待整机滴答相对 `baseline` 变化。滴答单调不减：轮询退出时第二拍的
+    /// 基准必不等于第一拍，差分必有数据。读数失败（None）时直接返回，交由原断言判定。
+    fn wait_for_host_tick_change(baseline: Option<[u32; 4]>) {
+        if baseline.is_none() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + TICK_WAIT_LIMIT;
+        while host_cpu_load() == baseline && std::time::Instant::now() < deadline {
+            std::thread::sleep(TICK_POLL_INTERVAL);
+        }
+    }
+
     #[test]
     fn a_missing_process_counts_as_zero() {
         let mut c = MacCollector::new();
@@ -296,8 +314,7 @@ mod tests {
             holder: None,
         };
         c.sample(&procs, 1_000);
-        // 两拍之间留出真实时间：cpu_ticks 若零增量，第二拍会因差分无数据而返回 Warmup。
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        wait_for_host_tick_change(host_cpu_load());
         assert!(matches!(c.sample(&procs, 2_100), SampleResult::Data(_)));
     }
 
