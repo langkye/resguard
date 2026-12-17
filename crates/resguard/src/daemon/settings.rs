@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use toml_edit::{value, DocumentMut};
 
-use resguard_api::proto::{ControlPatch, HttpPatch, Patch};
+use resguard_api::proto::{ControlPatch, HttpPatch, MemoryPatch, Patch};
 use resguard_core::config::{self, ApiSection, Config, ConfigError, ControlSection, StoreSection};
 use resguard_core::controller::{cpu::CpuConfig, memory::MemConfig};
 
@@ -27,6 +27,7 @@ pub struct Overrides {
     pub enabled: Option<Pending<bool>>,
     pub target_cpu: Option<Pending<f32>>,
     pub http_enabled: Option<Pending<bool>>,
+    pub memory_enabled: Option<Pending<bool>>,
 }
 
 impl Overrides {
@@ -41,6 +42,7 @@ impl Overrides {
             enabled: keeps(self.enabled, config.control.enabled),
             target_cpu: keeps(self.target_cpu, config.control.target_cpu),
             http_enabled: keeps(self.http_enabled, config.api.http_enabled),
+            memory_enabled: keeps(self.memory_enabled, config.memory.enabled),
         }
     }
 }
@@ -117,7 +119,10 @@ impl Settings {
     pub fn memory(&self) -> MemConfig {
         let memory = &self.config.memory;
         MemConfig {
-            enabled: memory.enabled,
+            enabled: self
+                .pending
+                .memory_enabled
+                .map_or(memory.enabled, |pending| pending.value),
             target_percent: memory.target_percent,
             deadband_percent: memory.deadband_percent,
             safety_floor_percent: memory.safety_floor_percent,
@@ -162,6 +167,16 @@ impl Settings {
             patch.enabled,
             self.pending.http_enabled,
             self.config.api.http_enabled,
+        );
+        self.persist()
+    }
+
+    /// `PUT /api/memory`。开关是个布尔值，没有范围可校验；与 `set_http` 同构。
+    pub fn set_memory(&mut self, patch: &MemoryPatch) -> WriteBack {
+        self.pending.memory_enabled = settle(
+            patch.enabled,
+            self.pending.memory_enabled,
+            self.config.memory.enabled,
         );
         self.persist()
     }
@@ -229,6 +244,9 @@ fn write_all(doc: &mut DocumentMut, pending: Overrides) {
     }
     if let Some(Pending { value: new, .. }) = pending.http_enabled {
         put(doc, "api", "http_enabled", value(new));
+    }
+    if let Some(Pending { value: new, .. }) = pending.memory_enabled {
+        put(doc, "memory", "enabled", value(new));
     }
 }
 
@@ -308,6 +326,70 @@ mod tests {
         };
         assert_eq!(settings.set_control(&patch).unwrap(), WriteBack::Unchanged);
         assert_eq!(read(&settings), CONFIG);
+    }
+
+    /// 在既有 `CONFIG` 的基础上加 `[memory]` 节。
+    const CONFIG_M: &str = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\n";
+
+    #[test]
+    fn a_memory_switch_is_written_to_the_file_keeping_comments_and_a_reload_picks_it_up() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        let written = settings.set_memory(&MemoryPatch {
+            enabled: Patch::Set(Some(false)),
+        });
+        let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = false\n";
+        assert_eq!(read(&settings), expected, "只换了值，注释与排版原样保留");
+        assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
+        assert!(settings
+            .reload(config::parse(&read(&settings)).unwrap())
+            .is_empty());
+        assert!(!settings.memory().enabled, "写回了文件：生效值与文件一致");
+    }
+
+    #[test]
+    fn a_memory_switch_equal_to_the_file_writes_nothing() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        assert_eq!(
+            settings.set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(true)),
+            }),
+            WriteBack::Unchanged
+        );
+        assert_eq!(read(&settings), CONFIG_M);
+    }
+
+    #[test]
+    fn a_failed_memory_write_stays_in_memory_until_cleared() {
+        let (dir, mut settings) = on_disk(CONFIG_M);
+        let _blocked = block_write(&settings);
+        let written = settings.set_memory(&MemoryPatch {
+            enabled: Patch::Set(Some(false)),
+        });
+        assert!(matches!(written, WriteBack::Failed(_)));
+        assert!(!settings.memory().enabled, "写不进文件：内存里先生效");
+        settings.set_memory(&MemoryPatch {
+            enabled: Patch::Set(None),
+        });
+        assert!(settings.memory().enabled, "显式放弃：回到文件值");
+        drop(dir);
+    }
+
+    #[test]
+    fn a_reload_that_touches_memory_enabled_yields_and_one_that_does_not_keeps_it() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        let _blocked = block_write(&settings);
+        settings.set_memory(&MemoryPatch {
+            enabled: Patch::Set(Some(false)),
+        });
+        let untouched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\n";
+        settings.reload(config::parse(untouched).unwrap());
+        assert!(!settings.memory().enabled, "文件没动 memory.enabled：保留");
+        let touched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = false\n";
+        settings.reload(config::parse(touched).unwrap());
+        assert!(
+            !settings.memory().enabled,
+            "文件改了 memory.enabled：让位，以文件的新值为准"
+        );
     }
 
     #[test]
