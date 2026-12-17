@@ -1,4 +1,4 @@
-//! 真正的 `resguard daemon`（规格 §8：daemon 用真实进程测）：启动、经 Unix socket 对话、单实例、退出。
+//! 真正的 `resguard daemon`（规格 §8：daemon 用真实进程测）：启动、经本地通道对话、单实例、退出。
 
 mod support;
 
@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 
 use resguard_api::proto::{ControlPatch, Patch};
 
-use support::{ensure_dead, spawn, Daemon, ONE_WORKER, QUIET};
+use support::{ensure_dead, spawn, Daemon, RuntimeEnv, ONE_WORKER, QUIET};
 
+// worker 的生命周期断言用的是 libc 信号（SIGTERM、信号 0 探活）：unix 机制专项（规格 §8 门控清单）
+#[cfg(unix)]
 #[test]
 fn the_daemon_serves_the_api_and_stops_within_two_seconds() {
     let mut daemon = Daemon::start(ONE_WORKER);
@@ -85,6 +87,8 @@ fn the_daemon_serves_the_api_and_stops_within_two_seconds() {
     );
 }
 
+// restart 的停止侧是 SIGTERM：unix 机制专项
+#[cfg(unix)]
 #[test]
 fn a_runtime_change_is_written_to_the_config_file_and_outlives_a_restart() {
     let mut daemon = Daemon::start(QUIET);
@@ -126,7 +130,11 @@ fn a_runtime_change_is_written_to_the_config_file_and_outlives_a_restart() {
 #[test]
 fn a_second_instance_in_the_same_runtime_dir_refuses_to_start() {
     let daemon = Daemon::start(QUIET);
-    let stderr = failed_start(&daemon.config_path, &daemon.root);
+    // 同一个运行时位置再起一个：unix 撞 socket 文件锁，Windows 撞命名互斥量（规格 §5）
+    let stderr = failed_start(
+        &daemon.config_path,
+        Isolation::SameAs(daemon.runtime_env.clone()),
+    );
     assert!(stderr.contains("已有 ResGuard 实例"), "{stderr}");
     // 先来的那个不受影响
     assert!(daemon.status().unwrap().snapshot.is_some());
@@ -166,7 +174,7 @@ fn a_bad_config_stops_startup_and_names_the_offending_field() {
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("config.toml");
     std::fs::write(&config_path, "[control]\ntarget_cpu = 150\n").unwrap();
-    let stderr = failed_start(&config_path, dir.path());
+    let stderr = failed_start(&config_path, Isolation::Fresh);
     assert!(
         stderr.contains("control.target_cpu") && stderr.contains("150"),
         "{stderr}"
@@ -181,7 +189,7 @@ fn a_bad_config_stops_startup_and_names_the_offending_field() {
 fn a_missing_config_path_is_an_error_not_a_silent_default() {
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("nope.toml");
-    let stderr = failed_start(&config_path, dir.path());
+    let stderr = failed_start(&config_path, Isolation::Fresh);
     assert!(stderr.contains("nope.toml"), "{stderr}");
 }
 
@@ -194,10 +202,37 @@ impl Drop for Doomed {
     }
 }
 
+/// 运行时隔离的给定方式：`Fresh` 独占一份（unix 的临时目录由本函数内部持有到子进程退出）；
+/// `SameAs` 撞指定实例的同一个运行时位置（测单实例锁拒启）。
+enum Isolation {
+    Fresh,
+    SameAs(support::RuntimeEnv),
+}
+
 /// 跑一次注定起不来的 `resguard daemon --config PATH`：等它退出，确认退出码是 1，返回它的 stderr。
 /// 它要是不退出（不该启动的却启动了），10 秒后失败。
-fn failed_start(config_path: &Path, runtime_dir: &Path) -> String {
-    let mut doomed = Doomed(spawn(config_path, runtime_dir, Stdio::piped()));
+fn failed_start(config_path: &Path, isolation: Isolation) -> String {
+    // unix 的 Fresh 用临时目录装运行时：活到本函数结束（那时子进程早已退出）
+    #[cfg(unix)]
+    let _dir_guard = if matches!(isolation, Isolation::Fresh) {
+        Some(tempfile::tempdir().unwrap())
+    } else {
+        None
+    };
+    let runtime_env = match isolation {
+        Isolation::Fresh => {
+            #[cfg(unix)]
+            {
+                RuntimeEnv::for_dir(_dir_guard.as_ref().expect("Fresh 应已建好临时目录").path())
+            }
+            #[cfg(windows)]
+            {
+                RuntimeEnv::unique()
+            }
+        }
+        Isolation::SameAs(env) => env,
+    };
+    let mut doomed = Doomed(spawn(config_path, runtime_env, Stdio::piped()));
     let child = &mut doomed.0;
     let deadline = Instant::now() + Duration::from_secs(10);
     let status = loop {

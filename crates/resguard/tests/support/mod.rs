@@ -1,5 +1,6 @@
-//! 集成测试共用的脚手架：拉起一个真的 `resguard daemon`，经 Unix socket 与它对话。
-//! 运行时目录、配置、库文件、stderr 日志都在一个临时目录里，不碰机器上真实的那些，也不占默认的 7788 端口。
+//! 集成测试共用的脚手架：拉起一个真的 `resguard daemon`，经本地通道与它对话。
+//! 运行时位置、配置、库文件、stderr 日志都在测试自己的隔离面里（unix：临时目录 + XDG_RUNTIME_DIR；
+//! windows：独占的对象基名 + RESGUARD_RUNTIME_BASE），不碰机器上真实的那些，也不占默认的 7788 端口。
 
 // 每个测试文件只用到这里的一部分。
 #![allow(dead_code)]
@@ -12,6 +13,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use resguard::client::{Client, ClientError};
+#[cfg(windows)]
+use resguard::daemon::paths::RUNTIME_BASE_ENV;
 use resguard_api::http1;
 use resguard_api::proto::{EventDto, StatusResponse};
 
@@ -27,9 +30,40 @@ pub struct Daemon {
     child: RefCell<Child>,
     pub root: PathBuf,
     pub config_path: PathBuf,
+    /// 本实例的本地通道地址：unix 是 socket 文件路径；windows 是它的命名管道。
     pub socket: PathBuf,
+    /// 拉起它时注入的运行时隔离（再起一个实例撞同一个位置时要原样复用）。
+    pub runtime_env: RuntimeEnv,
     stderr: PathBuf,
     _dir: tempfile::TempDir,
+}
+
+/// 运行时隔离注入：unix=`XDG_RUNTIME_DIR` 指向目录；windows=`RESGUARD_RUNTIME_BASE` 指向对象基名。
+#[derive(Clone)]
+pub struct RuntimeEnv {
+    pub key: &'static str,
+    pub value: String,
+}
+
+impl RuntimeEnv {
+    #[cfg(unix)]
+    pub fn for_dir(dir: &Path) -> Self {
+        Self {
+            key: "XDG_RUNTIME_DIR",
+            value: dir.display().to_string(),
+        }
+    }
+
+    /// windows：一个独占的对象基名（同一测试进程可能同时跑多个守护进程，序号区分）。
+    #[cfg(windows)]
+    pub fn unique() -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self {
+            key: RUNTIME_BASE_ENV,
+            value: format!("resguard-test-{}-{}", std::process::id(), sequence),
+        }
+    }
 }
 
 impl Daemon {
@@ -57,16 +91,27 @@ impl Daemon {
         );
         std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let stderr = dir.path().join("stderr.log");
+        // unix：每个实例一个独立运行时目录；windows：每个实例一个独占的对象基名（对齐 tempdir 的隔离意图）
+        #[cfg(unix)]
+        let runtime_env = RuntimeEnv::for_dir(dir.path());
+        #[cfg(windows)]
+        let runtime_env = RuntimeEnv::unique();
+        #[cfg(unix)]
+        let socket = dir.path().join("resguard.sock");
+        // 测试进程与被测守护进程同用户：SID 相同，直接按名字算出它的管道
+        #[cfg(windows)]
+        let socket = pipe_name(&runtime_env.value);
         let child = spawn(
             &dir.path().join("config.toml"),
-            dir.path(),
+            runtime_env.clone(),
             Stdio::from(std::fs::File::create(&stderr).unwrap()),
         );
         let daemon = Self {
             child: RefCell::new(child),
             root: dir.path().to_path_buf(),
             config_path: dir.path().join("config.toml"),
-            socket: dir.path().join("resguard.sock"),
+            socket,
+            runtime_env,
             stderr,
             _dir: dir,
         };
@@ -113,7 +158,19 @@ impl Daemon {
         }
     }
 
+    /// 让它退出并等退出完成。unix=SIGTERM；Windows=CTRL_BREAK_EVENT（进程组，规格 §8/D11）。
+    /// 返回 (退出码, 从发停止到退出的用时)。
+    pub fn stop(&mut self) -> (Option<i32>, Duration) {
+        let started = Instant::now();
+        #[cfg(unix)]
+        self.send(libc::SIGTERM);
+        #[cfg(windows)]
+        self.generate_ctrl_break();
+        (self.wait_exit(), started.elapsed())
+    }
+
     /// 发信号，等它退出，返回 (退出码, 从发信号到退出的用时)。
+    #[cfg(unix)]
     pub fn signal(&mut self, signal: libc::c_int) -> (Option<i32>, Duration) {
         let started = Instant::now();
         self.send(signal);
@@ -121,19 +178,25 @@ impl Daemon {
     }
 
     /// 发 SIGHUP，不等它退出。
+    #[cfg(unix)]
     pub fn hang_up(&self) {
         self.send(libc::SIGHUP);
     }
 
-    /// 让它退出（SIGTERM），再用同一份配置与运行时目录拉起一个新的，返回旧进程的退出码。
+    /// 让它退出（SIGTERM），再用同一份配置与运行时位置拉起一个新的，返回旧进程的退出码。
     /// 新进程的 stderr 接在同一个文件后面。
+    #[cfg(unix)]
     pub fn restart(&mut self) -> Option<i32> {
         let (code, _) = self.signal(libc::SIGTERM);
         let stderr = std::fs::OpenOptions::new()
             .append(true)
             .open(&self.stderr)
             .unwrap();
-        *self.child.borrow_mut() = spawn(&self.config_path, &self.root, Stdio::from(stderr));
+        *self.child.borrow_mut() = spawn(
+            &self.config_path,
+            self.runtime_env.clone(),
+            Stdio::from(stderr),
+        );
         code
     }
 
@@ -206,12 +269,27 @@ impl Daemon {
             .count()
     }
 
+    #[cfg(unix)]
     fn send(&self, signal: libc::c_int) {
         // SAFETY: pid 是本测试拉起的子进程；信号由调用方指定。
         assert_eq!(
             unsafe { libc::kill(self.child.borrow().id() as libc::pid_t, signal) },
             0,
             "发信号失败：{}",
+            std::io::Error::last_os_error()
+        );
+    }
+
+    /// Windows：向本测试拉起的进程组发 CTRL_BREAK（规格 §8/D11）。子进程以新进程组拉起，
+    /// 事件不会波及测试进程自己。
+    #[cfg(windows)]
+    fn generate_ctrl_break(&mut self) {
+        use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+        // SAFETY: 只向本测试拉起的进程组发事件；子进程与测试进程共用一个控制台。
+        assert_ne!(
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.child.borrow().id(),) },
+            0,
+            "发 CTRL_BREAK 失败：{}",
             std::io::Error::last_os_error()
         );
     }
@@ -250,16 +328,31 @@ pub fn ensure_dead(child: &mut Child) {
     }
 }
 
-/// `resguard daemon --config PATH`，运行时目录是 `runtime_dir`。
-pub fn spawn(config_path: &Path, runtime_dir: &Path, stderr: Stdio) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_resguard"))
+/// `resguard daemon --config PATH`。运行时隔离经环境变量注入：
+/// unix=`XDG_RUNTIME_DIR`；windows=`RESGUARD_RUNTIME_BASE` + 新进程组（CTRL_BREAK 停止的前提，规格 §8/D11）。
+pub fn spawn(config_path: &Path, runtime_env: RuntimeEnv, stderr: Stdio) -> Child {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_resguard"));
+    command
         .args(["daemon", "--config"])
         .arg(config_path)
-        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env(runtime_env.key, runtime_env.value)
         .stdout(Stdio::null())
-        .stderr(stderr)
-        .spawn()
-        .expect("拉起 resguard daemon")
+        .stderr(stderr);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    command.spawn().expect("拉起 resguard daemon")
+}
+
+/// windows：从运行时基名算出本实例的命名管道（测试进程与守护进程同用户：SID 相同）。
+#[cfg(windows)]
+pub fn pipe_name(base: &str) -> PathBuf {
+    use resguard::daemon::paths::windows_only;
+    let sid = windows_only::own_sid().expect("拿自己的 SID");
+    PathBuf::from(format!("\\\\.\\pipe\\{}-{sid}", base))
 }
 
 /// 一个现在空着的回环地址：让内核挑一个端口，再放开。
@@ -288,4 +381,80 @@ pub fn http_request(listen: &str, method: &str, path: &str) -> Option<http1::Mes
     http1::write_request(&mut stream, method, path, None).ok()?;
     let mut reader = BufReader::new(stream);
     http1::read_message(&mut reader).ok()
+}
+
+// —— Windows 通道测试（windows_channel.rs）用的独立配置与一次性进程 ——
+
+/// 一份独立配置，连同它的临时目录（目录随结构体存活）。
+#[cfg(windows)]
+pub struct StandaloneConfig {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+#[cfg(windows)]
+impl StandaloneConfig {
+    /// 维持全关的最小合法配置。
+    pub fn minimal() -> Self {
+        Self::with_sections("[control]\nenabled = false\n[memory]\nenabled = false\n")
+    }
+
+    /// control.enabled = true 的拒启配置（Windows 平台规则，规格 §7）。
+    pub fn with_control_enabled() -> Self {
+        Self::with_sections("[control]\nenabled = true\n[memory]\nenabled = false\n")
+    }
+
+    fn with_sections(sections: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            format!(
+                "[store]\npath = \"{}\"\n{sections}",
+                dir.path().join("history.db").display()
+            ),
+        )
+        .unwrap();
+        Self { _dir: dir, path }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// 起一次注定拒启的 daemon（独立隔离）：等它退出，确认没有成功，返回 stderr 全文。
+#[cfg(windows)]
+pub fn spawn_refused(config_path: &Path) -> String {
+    let child = spawn(config_path, RuntimeEnv::unique(), Stdio::piped());
+    let mut child = child;
+    let status = child.wait().expect("等守护进程退出");
+    let mut stderr = String::new();
+    use std::io::Read;
+    child
+        .stderr
+        .take()
+        .expect("stderr 已接通")
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "拒启的退出码是 1。stderr：\n{stderr}"
+    );
+    stderr
+}
+
+/// 跑一次 `resguard worker --role cpu`（Windows 拒启，规格 §10-2），等它退出。
+/// 返回 (退出码, stderr)。
+#[cfg(windows)]
+pub fn run_worker_to_exit() -> (Option<i32>, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_resguard"))
+        .args(["worker", "--role", "cpu"])
+        .output()
+        .expect("拉起 resguard worker");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }

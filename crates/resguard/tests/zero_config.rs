@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use resguard::client::Client;
 use resguard_api::proto::{ControlPatch, Patch};
-use support::{ensure_dead, spawn, QUIET};
+use support::{ensure_dead, spawn, RuntimeEnv, QUIET};
 
 /// 轮询 stderr 文件直到出现 `needle`；子进程退出即失败。返回整个 stderr 文本。
 /// 后续任务（Task 3–5）新增的集成用例复用这个助手。
@@ -64,6 +64,8 @@ fn write_quiet_config(dir: &std::path::Path) -> std::path::PathBuf {
     config
 }
 
+// 末级运行时目录自建与 0700 权限是 unix 语义（Windows 的 RESGUARD_RUNTIME_BASE 是对象基名，无目录）
+#[cfg(unix)]
 #[test]
 fn the_daemon_creates_the_last_level_of_the_runtime_dir_itself() {
     let dir = tempfile::tempdir().unwrap();
@@ -72,7 +74,7 @@ fn the_daemon_creates_the_last_level_of_the_runtime_dir_itself() {
     let stderr_path = dir.path().join("stderr.log");
     let mut child = spawn(
         &config,
-        &run,
+        RuntimeEnv::for_dir(&run),
         Stdio::from(std::fs::File::create(&stderr_path).unwrap()),
     );
     wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
@@ -96,10 +98,17 @@ fn zero_config_startup_picks_up_the_project_config_by_walking_up() {
     let deep = dir.path().join("deep/sub/dir");
     std::fs::create_dir_all(&deep).unwrap();
     let stderr_path = dir.path().join("stderr.log");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_resguard"))
-        .args(["daemon"])
-        .current_dir(&deep)
-        .env("XDG_RUNTIME_DIR", dir.path().join("run")) // 故意不存在：末级自建一并覆盖
+    let mut command = Command::new(env!("CARGO_BIN_EXE_resguard"));
+    command.args(["daemon"]).current_dir(&deep);
+    // 运行时隔离：unix 注入 XDG_RUNTIME_DIR（故意不存在，末级自建一并覆盖）；windows 注入独占对象基名
+    #[cfg(unix)]
+    command.env("XDG_RUNTIME_DIR", dir.path().join("run"));
+    #[cfg(windows)]
+    command.env(
+        resguard::daemon::paths::RUNTIME_BASE_ENV,
+        format!("resguard-test-{}-walkup", std::process::id()),
+    );
+    let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::from(std::fs::File::create(&stderr_path).unwrap()))
         .spawn()
@@ -132,10 +141,17 @@ fn the_project_template_gets_a_runtime_copy_and_write_back_lands_in_the_copy() {
     let deep = dir.path().join("deep/sub");
     std::fs::create_dir_all(&deep).unwrap();
     let stderr_path = dir.path().join("stderr.log");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_resguard"))
-        .args(["daemon"])
-        .current_dir(&deep)
-        .env("XDG_RUNTIME_DIR", dir.path().join("run"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_resguard"));
+    command.args(["daemon"]).current_dir(&deep);
+    // 运行时隔离：按平台注入（unix 目录；windows 独占对象基名）
+    #[cfg(unix)]
+    command.env("XDG_RUNTIME_DIR", dir.path().join("run"));
+    #[cfg(windows)]
+    command.env(
+        resguard::daemon::paths::RUNTIME_BASE_ENV,
+        format!("resguard-test-{}-copy", std::process::id()),
+    );
+    let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::from(std::fs::File::create(&stderr_path).unwrap()))
         .spawn()
@@ -151,11 +167,15 @@ fn the_project_template_gets_a_runtime_copy_and_write_back_lands_in_the_copy() {
         text.contains(copy.display().to_string().as_str()),
         "「使用配置文件」打印的应是副本：{text}"
     );
-    // 经 socket 改 CPU 目标：写回落在副本，受管的模板一个字节不动
-    let socket = dir.path().join("run/resguard.sock");
+    // 经通道改 CPU 目标：写回落在副本，受管的模板一个字节不动
+    // unix：socket 文件；windows：本 SID 的命名管道（基名 → pipe_name）
+    #[cfg(unix)]
+    let channel = dir.path().join("run/resguard.sock");
+    #[cfg(windows)]
+    let channel = support::pipe_name(&format!("resguard-test-{}-copy", std::process::id()));
     let deadline = Instant::now() + Duration::from_secs(10);
     let client = loop {
-        match Client::connect_any(std::slice::from_ref(&socket)) {
+        match Client::connect_any(std::slice::from_ref(&channel)) {
             Ok(client) => break client,
             Err(_) => {
                 assert!(Instant::now() < deadline, "10 秒内 socket 没就绪");
@@ -198,9 +218,13 @@ fn a_relative_store_path_lands_next_to_the_config_file() {
     )
     .unwrap();
     let stderr_path = dir.path().join("stderr.log");
+    #[cfg(unix)]
+    let runtime_env = RuntimeEnv::for_dir(&dir.path().join("run")); // Task 3 之后末级自建，无需手工建
+    #[cfg(windows)]
+    let runtime_env = RuntimeEnv::unique();
     let mut child = spawn(
         &config,
-        &dir.path().join("run"), // Task 3 之后末级自建，无需手工建
+        runtime_env,
         Stdio::from(std::fs::File::create(&stderr_path).unwrap()),
     );
     wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);

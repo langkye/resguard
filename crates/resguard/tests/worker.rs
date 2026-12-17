@@ -1,4 +1,7 @@
 //! 真正的 `resguard worker` 子进程（规格 §8：load 用真实 spawn 测）：按命令吃 CPU、报告驻留量、收不到心跳自退。
+//!
+//! 门控 unix：负载维持子系统本身（Windows 第一步 worker 拒启已在 daemon 单测与 windows_channel 覆盖）。
+#![cfg(unix)]
 
 use std::io::Write;
 use std::process::{Child, ChildStdin, Command, Stdio};

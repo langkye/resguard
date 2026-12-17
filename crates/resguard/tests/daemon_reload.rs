@@ -16,6 +16,8 @@ fn config_with_target(target: u32) -> String {
     format!("[control]\nenabled = false\ntarget_cpu = {target}\n[memory]\nenabled = false\n")
 }
 
+// SIGHUP 是 unix 机制（规格 §8 门控清单）：用到它的用例逐个门控，文件监听重载用例两平台都跑
+#[cfg(unix)]
 #[test]
 fn schedule_is_fully_hot_reloadable_and_invalid_changes_keep_the_old_plan() {
     let plan = "[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\n";
@@ -138,6 +140,7 @@ fn an_edited_file_is_reloaded_without_a_signal_and_unchanged_content_is_not() {
 
 /// 重载只应改动测试写的那一部分：脚手架统一给出的库文件路径、HTTP 开关与内存开关，
 /// 不因重载回到默认值（整份覆写会让 HTTP 以默认值重新打开、内存维持重新开启）。
+#[cfg(unix)]
 #[test]
 fn a_reload_only_changes_the_parts_the_test_wrote() {
     let daemon = Daemon::start(&config_with_target(30));
@@ -151,6 +154,7 @@ fn a_reload_only_changes_the_parts_the_test_wrote() {
     assert!(!status.memory.enabled, "{status:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_rejected_reload_keeps_the_old_config_and_says_why() {
     let mut daemon = Daemon::start(&config_with_target(30));
@@ -186,6 +190,8 @@ fn a_rejected_reload_keeps_the_old_config_and_says_why() {
 }
 
 /// 等待期间守护进程死了：wait_for 应当立即失败并说明子进程退出，而不是空等 10 秒超时。
+// SIGKILL 是 unix 机制（规格 §8 门控清单）
+#[cfg(unix)]
 #[test]
 fn a_daemon_that_dies_while_waiting_fails_immediately_with_reason() {
     let mut daemon = Daemon::start(&config_with_target(30));

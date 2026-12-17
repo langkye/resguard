@@ -1,5 +1,8 @@
 //! `packaging/resguard.service`：规格 §6 定下的生命周期，与本计划有意挑选的加固选项。
 //! 加固选项是挑过的——改它的人要同时改这里。
+//!
+//! 门控 unix：systemd 单元专项；Windows 的对应物在 daemon/service.rs 的单测与 Windows CI 作业（规格 §8 门控清单）。
+#![cfg(unix)]
 
 use std::path::PathBuf;
 
