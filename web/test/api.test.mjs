@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 
-import { ApiError, getEvents, getHistory, getStatus, setControl } from "../api.mjs";
+import { ApiError, getEvents, getHistory, getStatus, setControl, setHttp, setMemory } from "../api.mjs";
 
 /** 把 `fetch` 换成假的：记下每次调用，按 `reply` 应答。给回来的数组里是被调用的顺序。 */
 function stubFetch(reply) {
@@ -36,6 +36,24 @@ test("each call hits its own route with the right method", async () => {
   );
   assert.deepEqual(JSON.parse(calls[3].init.body), { target_cpu: 35 });
   assert.equal(calls[3].init.headers["Content-Type"], "application/json");
+});
+
+test("setMemory puts the patch to /api/memory", async () => {
+  const calls = stubFetch(() => jsonResponse(200, {}));
+  await setMemory({ enabled: false });
+  assert.equal(calls.at(-1).url, "/api/memory");
+  assert.equal(calls.at(-1).init.method, "PUT");
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { enabled: false });
+  assert.equal(calls.at(-1).init.headers["Content-Type"], "application/json");
+});
+
+test("setHttp puts the patch to /api/http", async () => {
+  const calls = stubFetch(() => jsonResponse(200, {}));
+  await setHttp({ enabled: true });
+  assert.equal(calls.at(-1).url, "/api/http");
+  assert.equal(calls.at(-1).init.method, "PUT");
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { enabled: true });
+  assert.equal(calls.at(-1).init.headers["Content-Type"], "application/json");
 });
 
 test("a rejection names the field the daemon named", async () => {

@@ -87,3 +87,17 @@ export const getEvents = (limit) => call(`/api/events?limit=${limit}`);
  */
 export const setControl = (patch) =>
   call("/api/control", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+
+/**
+ * 内存开关（`PUT /api/memory`）：成功时给回改后的内存状态。
+ * @param {{ enabled?: boolean }} patch
+ */
+export const setMemory = (patch) =>
+  call("/api/memory", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+
+/**
+ * HTTP 开关（`PUT /api/http`）：成功时给回改后的 HTTP 状态。关掉后本页面跟着失联，恢复走 `resguard http on`。
+ * @param {{ enabled?: boolean }} patch
+ */
+export const setHttp = (patch) =>
+  call("/api/http", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
