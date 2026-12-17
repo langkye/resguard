@@ -277,8 +277,9 @@ impl DaemonCore {
     }
 
     /// `PUT /api/memory`（规格增量 §2.3）：同 `set_http`。内存控制律在主线程 tick 里读生效值，下一拍生效。
+    /// 目标开放后（2026-12-17）与 `set_control` 同一条校验路：越界被拒（400），文件不动（400 的测试在 Task 6）。
     pub fn set_memory(&mut self, patch: &MemoryPatch, now_ms: i64) -> Result<MemoryView, ApiError> {
-        let written = self.settings.set_memory(patch);
+        let written = self.settings.set_memory(patch).map_err(config_error)?;
         self.after_write_back(written, now_ms);
         self.emit(
             now_ms,

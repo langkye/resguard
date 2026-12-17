@@ -1,6 +1,6 @@
 //! 生效配置：配置文件里的值，加上写回失败、暂时只在内存里的修改（总览 §4）。
 //!
-//! `PUT /api/control` 与 `PUT /api/http` 的修改先写回配置文件，再由调用方走一次配置重载
+//! `PUT /api/control`、`PUT /api/http` 与 `PUT /api/memory` 的修改先写回配置文件，再由调用方走一次配置重载
 //! （Task 31 的 `reload_config`）。写不进去时修改才留在内存里：`Pending` 记着新值与当时文件里的值，
 //! 下一次写回成功时一并落盘；请求里的 `null` 是放弃它。状态里的 `overridden` 表示「内存与配置文件不一致」。
 
@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use toml_edit::{value, DocumentMut};
 
 use resguard_api::proto::{ControlPatch, HttpPatch, MemoryPatch, Patch};
-use resguard_core::config::{self, ApiSection, Config, ConfigError, ControlSection, StoreSection};
+use resguard_core::config::{
+    self, ApiSection, Config, ConfigError, ControlSection, MemorySection, StoreSection,
+};
 use resguard_core::controller::{cpu::CpuConfig, memory::MemConfig};
 
 use super::config_write::{f64_for_toml, put, update, WriteError};
@@ -28,6 +30,7 @@ pub struct Overrides {
     pub target_cpu: Option<Pending<f32>>,
     pub http_enabled: Option<Pending<bool>>,
     pub memory_enabled: Option<Pending<bool>>,
+    pub memory_target_percent: Option<Pending<f32>>,
 }
 
 impl Overrides {
@@ -43,6 +46,7 @@ impl Overrides {
             target_cpu: keeps(self.target_cpu, config.control.target_cpu),
             http_enabled: keeps(self.http_enabled, config.api.http_enabled),
             memory_enabled: keeps(self.memory_enabled, config.memory.enabled),
+            memory_target_percent: keeps(self.memory_target_percent, config.memory.target_percent),
         }
     }
 }
@@ -123,7 +127,10 @@ impl Settings {
                 .pending
                 .memory_enabled
                 .map_or(memory.enabled, |pending| pending.value),
-            target_percent: memory.target_percent,
+            target_percent: self
+                .pending
+                .memory_target_percent
+                .map_or(memory.target_percent, |pending| pending.value),
             deadband_percent: memory.deadband_percent,
             safety_floor_percent: memory.safety_floor_percent,
         }
@@ -155,7 +162,11 @@ impl Settings {
         let file = &self.config.control;
         let enabled = settle(patch.enabled, self.pending.enabled, file.enabled);
         let target_cpu = settle(patch.target_cpu, self.pending.target_cpu, file.target_cpu);
-        config::validate(&self.candidate(enabled, target_cpu))?;
+        config::validate(&self.candidate(Overrides {
+            enabled,
+            target_cpu,
+            ..self.pending
+        }))?;
         self.pending.enabled = enabled;
         self.pending.target_cpu = target_cpu;
         Ok(self.persist())
@@ -171,14 +182,24 @@ impl Settings {
         self.persist()
     }
 
-    /// `PUT /api/memory`。开关是个布尔值，没有范围可校验；与 `set_http` 同构。
-    pub fn set_memory(&mut self, patch: &MemoryPatch) -> WriteBack {
-        self.pending.memory_enabled = settle(
-            patch.enabled,
-            self.pending.memory_enabled,
-            self.config.memory.enabled,
+    /// `PUT /api/memory`：与 `set_control` 同构——先按配置文件的规则校验（1–99，且
+    /// `target_percent + safety_floor_percent + 余量 ≤ 100`），过了才动内存与文件。越界的值被拒，什么都不改。
+    pub fn set_memory(&mut self, patch: &MemoryPatch) -> Result<WriteBack, ConfigError> {
+        let file = &self.config.memory;
+        let memory_enabled = settle(patch.enabled, self.pending.memory_enabled, file.enabled);
+        let memory_target_percent = settle(
+            patch.target_percent,
+            self.pending.memory_target_percent,
+            file.target_percent,
         );
-        self.persist()
+        config::validate(&self.candidate(Overrides {
+            memory_enabled,
+            memory_target_percent,
+            ..self.pending
+        }))?;
+        self.pending.memory_enabled = memory_enabled;
+        self.pending.memory_target_percent = memory_target_percent;
+        Ok(self.persist())
     }
 
     /// 把内存里没写回去的修改都写一遍。没有要写的就不碰文件。
@@ -198,17 +219,25 @@ impl Settings {
     }
 
     /// 生效值（含这次请求）叠到配置上，只用来跑校验。
-    fn candidate(
-        &self,
-        enabled: Option<Pending<bool>>,
-        target_cpu: Option<Pending<f32>>,
-    ) -> Config {
+    fn candidate(&self, pending: Overrides) -> Config {
         Config {
             control: ControlSection {
-                enabled: enabled.map_or(self.config.control.enabled, |pending| pending.value),
-                target_cpu: target_cpu
-                    .map_or(self.config.control.target_cpu, |pending| pending.value),
+                enabled: pending
+                    .enabled
+                    .map_or(self.config.control.enabled, |p| p.value),
+                target_cpu: pending
+                    .target_cpu
+                    .map_or(self.config.control.target_cpu, |p| p.value),
                 ..self.config.control.clone()
+            },
+            memory: MemorySection {
+                enabled: pending
+                    .memory_enabled
+                    .map_or(self.config.memory.enabled, |p| p.value),
+                target_percent: pending
+                    .memory_target_percent
+                    .map_or(self.config.memory.target_percent, |p| p.value),
+                ..self.config.memory.clone()
             },
             ..self.config.clone()
         }
@@ -247,6 +276,9 @@ fn write_all(doc: &mut DocumentMut, pending: Overrides) {
     }
     if let Some(Pending { value: new, .. }) = pending.memory_enabled {
         put(doc, "memory", "enabled", value(new));
+    }
+    if let Some(Pending { value: new, .. }) = pending.memory_target_percent {
+        put(doc, "memory", "target_percent", value(f64_for_toml(new)));
     }
 }
 
@@ -334,10 +366,12 @@ mod tests {
     #[test]
     fn a_memory_switch_is_written_to_the_file_keeping_comments_and_a_reload_picks_it_up() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
-        let written = settings.set_memory(&MemoryPatch {
-            enabled: Patch::Set(Some(false)),
-            target_percent: Patch::Keep,
-        });
+        let written = settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(false)),
+                target_percent: Patch::Keep,
+            })
+            .unwrap();
         let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = false\n";
         assert_eq!(read(&settings), expected, "只换了值，注释与排版原样保留");
         assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
@@ -351,10 +385,12 @@ mod tests {
     fn a_memory_switch_equal_to_the_file_writes_nothing() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
         assert_eq!(
-            settings.set_memory(&MemoryPatch {
-                enabled: Patch::Set(Some(true)),
-                target_percent: Patch::Keep,
-            }),
+            settings
+                .set_memory(&MemoryPatch {
+                    enabled: Patch::Set(Some(true)),
+                    target_percent: Patch::Keep,
+                })
+                .unwrap(),
             WriteBack::Unchanged
         );
         assert_eq!(read(&settings), CONFIG_M);
@@ -364,10 +400,12 @@ mod tests {
     fn a_failed_memory_write_stays_in_memory_until_cleared() {
         let (dir, mut settings) = on_disk(CONFIG_M);
         let _blocked = block_write(&settings);
-        let written = settings.set_memory(&MemoryPatch {
-            enabled: Patch::Set(Some(false)),
-            target_percent: Patch::Keep,
-        });
+        let written = settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(false)),
+                target_percent: Patch::Keep,
+            })
+            .unwrap();
         assert!(matches!(written, WriteBack::Failed(_)));
         assert!(!settings.memory().enabled, "写不进文件：内存里先生效");
         settings.set_memory(&MemoryPatch {
@@ -382,10 +420,12 @@ mod tests {
     fn a_reload_that_touches_memory_enabled_yields_and_one_that_does_not_keeps_it() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
         let _blocked = block_write(&settings);
-        settings.set_memory(&MemoryPatch {
-            enabled: Patch::Set(Some(false)),
-            target_percent: Patch::Keep,
-        });
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(false)),
+                target_percent: Patch::Keep,
+            })
+            .unwrap();
         let untouched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\n";
         settings.reload(config::parse(untouched).unwrap());
         assert!(!settings.memory().enabled, "文件没动 memory.enabled：保留");
@@ -394,6 +434,126 @@ mod tests {
         assert!(
             !settings.memory().enabled,
             "文件改了 memory.enabled：让位，以文件的新值为准"
+        );
+    }
+
+    #[test]
+    fn a_memory_target_is_written_to_the_file_keeping_comments_and_a_reload_picks_it_up() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        let written = settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Keep,
+                target_percent: Patch::Set(Some(45.0)),
+            })
+            .unwrap();
+        let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\ntarget_percent = 45.0\n";
+        assert_eq!(
+            read(&settings),
+            expected,
+            "缺的键接在 [memory] 表末尾，注释与排版原样"
+        );
+        assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
+        assert!(settings
+            .reload(config::parse(&read(&settings)).unwrap())
+            .is_empty());
+        assert_eq!(settings.memory().target_percent, 45.0);
+    }
+
+    #[test]
+    fn a_memory_target_equal_to_the_file_writes_nothing() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        assert_eq!(
+            settings
+                .set_memory(&MemoryPatch {
+                    enabled: Patch::Keep,
+                    target_percent: Patch::Set(Some(40.0)),
+                })
+                .unwrap(),
+            WriteBack::Unchanged
+        );
+        assert_eq!(read(&settings), CONFIG_M);
+    }
+
+    #[test]
+    fn an_out_of_range_memory_target_is_rejected_and_nothing_changes() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        // 85 + 12（floor）+ 8（headroom）> 100：跨字段规则拒绝
+        let error = settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Keep,
+                target_percent: Patch::Set(Some(85.0)),
+            })
+            .unwrap_err();
+        assert_eq!(error.field, "memory.target_percent");
+        assert_eq!(
+            error.message,
+            "target_percent + safety_floor_percent 须不超过 92"
+        );
+        // 范围规则的文案来自同一套 limits
+        let error = settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Keep,
+                target_percent: Patch::Set(Some(0.5)),
+            })
+            .unwrap_err();
+        assert_eq!(error.field, "memory.target_percent");
+        assert_eq!(settings.memory().target_percent, 40.0);
+        assert_eq!(settings.overrides(), Overrides::default());
+        assert_eq!(read(&settings), CONFIG_M, "被拒的请求不碰文件");
+    }
+
+    #[test]
+    fn a_failed_memory_target_write_stays_in_memory_until_cleared() {
+        let (dir, mut settings) = on_disk(CONFIG_M);
+        let _blocked = block_write(&settings);
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Keep,
+                target_percent: Patch::Set(Some(45.0)),
+            })
+            .unwrap();
+        assert_eq!(
+            settings.memory().target_percent,
+            45.0,
+            "写不进文件：内存里先生效"
+        );
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Keep,
+                target_percent: Patch::Set(None),
+            })
+            .unwrap();
+        assert_eq!(
+            settings.memory().target_percent,
+            40.0,
+            "显式放弃：回到文件值"
+        );
+        drop(dir);
+    }
+
+    #[test]
+    fn a_reload_that_touches_memory_target_yields_and_one_that_does_not_keeps_it() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        let _blocked = block_write(&settings);
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Keep,
+                target_percent: Patch::Set(Some(45.0)),
+            })
+            .unwrap();
+        let untouched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\ntarget_percent = 40.0\n";
+        settings.reload(config::parse(untouched).unwrap());
+        assert_eq!(
+            settings.memory().target_percent,
+            45.0,
+            "文件没动 target_percent：保留"
+        );
+        let touched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\ntarget_percent = 50.0\n";
+        settings.reload(config::parse(touched).unwrap());
+        assert_eq!(
+            settings.memory().target_percent,
+            50.0,
+            "文件改了 target_percent：让位，以文件的新值为准"
         );
     }
 
