@@ -114,14 +114,15 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 | GET | `/api/events?limit=` | 最近事件 |
 | PUT | `/api/control` | 启停、改目标 |
 | PUT | `/api/http` | 开关 HTTP |
+| PUT | `/api/memory` | 开关与内存目标 `{"enabled":true}`、`{"target_percent":45}` |
 | POST | `/api/cleanup` | 手动清理 |
 | GET | `/` | 内嵌网页 |
 
-`PUT /api/control` 与 `PUT /api/http` 的运行时修改**写回配置文件，再走一次配置重载**（与 `SIGHUP` 同一条路），所以重启之后仍然有效。写不进去时修改只在内存里生效，并记一条 error 事件（2026-12-16 计划评审定案，细则见 §6 与 §11）。
+`PUT /api/control`、`PUT /api/http` 与 `PUT /api/memory` 的运行时修改**写回配置文件，再走一次配置重载**（与 `SIGHUP` 同一条路），所以重启之后仍然有效。写不进去时修改只在内存里生效，并记一条 error 事件（2026-12-16 计划评审定案，细则见 §6 与 §11）。
 
 ### 5.3 TUI
 
-ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、内存目标与持有量）、CPU 趋势图（叠加 ResGuard 自身贡献与目标线/死区带）、内存趋势图、per-core 条形图、事件列表。快捷键：`s` 启停、`+/-` 调目标、`1`–`5` 切换时间窗、`q` 退出。
+ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、内存目标与持有量）、CPU 趋势图（叠加 ResGuard 自身贡献与目标线/死区带）、内存趋势图、per-core 条形图、事件列表。快捷键：`s` 启停、`+/-` 调目标、`←/→` 调内存目标、`1`–`5` 切换时间窗、`q` 退出。
 
 ### 5.4 网页
 
@@ -131,7 +132,7 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 
 配置文件查找（2026-12-17 增量；副本语义见「运行时副本与内存目标」规格增量）：`--config` → cwd 逐级向上找项目级配置：每一级先 `conf/resguard.runtime.toml`（运行时副本）后 `conf/resguard.toml`（仓库自带开发默认；还没有副本时先复制出副本再改用副本；root 实例跳过项目级查找）→ 用户级 `~/.config/resguard/config.toml`（或 `$XDG_CONFIG_HOME`）→ `/etc/resguard/config.toml` → 内置默认值；启动时 stderr 打印所用文件。完整示例见 README，`conf/resguard.example.toml` 为全字段注释模板。热重载通过 `SIGHUP` 或文件监听，非法配置保留旧值。
 
-运行时修改的写回（2026-12-16 计划评审定案）：`PUT /api/control`、`PUT /api/http` 改的是启动时读到的那个配置文件，按原文改值，注释与排版保留；写完走一次配置重载，立即生效，重启之后仍在。启动时没有配置文件的，系统实例（以 root 运行）写 `/etc/resguard/config.toml`，用户实例写 `~/.config/resguard/config.toml`。写回目标 = 启动时读到的那个文件。项目级配置是例外（2026-12-17 运行时副本规格增量）：受版本控制的 `conf/resguard.toml` 首次使用时被自动复制为同目录的 `conf/resguard.runtime.toml` 并改用副本，写回只落副本，受管文件永不被写。写不进去（没有权限、只读文件系统、文件已经损坏）时修改只在内存里生效并记 error，重启后回到文件里的值。
+运行时修改的写回（2026-12-16 计划评审定案）：`PUT /api/control`、`PUT /api/http`、`PUT /api/memory` 改的是启动时读到的那个配置文件，按原文改值，注释与排版保留；写完走一次配置重载，立即生效，重启之后仍在。启动时没有配置文件的，系统实例（以 root 运行）写 `/etc/resguard/config.toml`，用户实例写 `~/.config/resguard/config.toml`。写回目标 = 启动时读到的那个文件。项目级配置是例外（2026-12-17 运行时副本规格增量）：受版本控制的 `conf/resguard.toml` 首次使用时被自动复制为同目录的 `conf/resguard.runtime.toml` 并改用副本，写回只落副本，受管文件永不被写。写不进去（没有权限、只读文件系统、文件已经损坏）时修改只在内存里生效并记 error，重启后回到文件里的值。
 
 生命周期：
 
@@ -163,7 +164,7 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 | 阶段 | 内容 |
 |---|---|
 | **Phase 1（本期）** | collector（Linux/macOS）、controller（CPU + 内存）、load（worker/holder/孤儿保护；worker 仅 nice 10）、store（SQLite WAL + 降采样 + 清理 + 降级）、api（socket 常驻 + HTTP 可开关 + 内嵌网页）、TUI + 网页、配置热重载、CLI、systemd unit、文档 |
-| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm`；可选 cgroup `cpu.max` 硬上限（2026-12-15 定案 1b 自 Phase 1 推迟至此）；网页/TUI 目标步进按钮按有效边界置灰（2026-12-16 验证轮裁定记录，Phase 1 维持现状：按钮置灰边界 99/1、后端 400 拒绝边界 94/6——默认死区下 95/5 即被拒，勘误 E-101；若做，daemon 按同一条 deadband 校验规则下发有效边界，动 API 视图与网页、TUI 两端及测试）；内存目标运行时修改——网页与 TUI 步进、floor/headroom 联动语义、`MemoryView` overridden 徽标对齐（2026-12-17 裁定：随内存开关轮推迟至此，`MemoryView.overridden` 不单列、并入本条） |
+| Phase 2 | 磁盘 IO / 网络流量维度；Prometheus `/metrics`；`.deb`/`.rpm`；可选 cgroup `cpu.max` 硬上限（2026-12-15 定案 1b 自 Phase 1 推迟至此）；网页/TUI 目标步进按钮按有效边界置灰（2026-12-16 验证轮裁定记录，Phase 1 维持现状：按钮置灰边界 99/1、后端 400 拒绝边界 94/6——默认死区下 95/5 即被拒，勘误 E-101；若做，daemon 按同一条 deadband 校验规则下发有效边界，动 API 视图与网页、TUI 两端及测试）；内存目标运行时修改已于 2026-12-17 提前实现（API/CLI/TUI/网页四端，见「运行时副本与内存目标」规格增量）；本条余下部分——floor/headroom 联动置灰与 `MemoryView` overridden 徽标对齐——仍留 Phase 2 |
 | Phase 3 | 多机聚合面板；告警；Windows |
 
 ## 10. 环境前置

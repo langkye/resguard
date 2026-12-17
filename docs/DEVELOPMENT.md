@@ -92,6 +92,10 @@ curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/http \
 curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/memory \
   -H 'Content-Type: application/json' -d '{"enabled": false}'
 
+# 改内存目标（PUT；按配置校验，越界回 400 并带字段与原因）
+curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/memory \
+  -H 'Content-Type: application/json' -d '{"target_percent": 45}'
+
 # 手动清理：older_than_days 省略时用配置里的保留期（POST）
 curl --silent -X POST --unix-socket "$SOCK" http://localhost/api/cleanup \
   -H 'Content-Type: application/json' -d '{}'
