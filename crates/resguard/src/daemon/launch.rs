@@ -103,6 +103,8 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
                 bytes,
                 config,
             } => {
+                // 零配置直启时「到底用了哪份配置」要看启动信息才知道：明说
+                eprintln!("resguard: 使用配置文件 {}", path.display());
                 // 启动时读的这个文件：监听它所在的目录，运行时修改也写回它
                 let write_to = Some(path.clone());
                 (config, Some(path), Some(bytes), write_to)
