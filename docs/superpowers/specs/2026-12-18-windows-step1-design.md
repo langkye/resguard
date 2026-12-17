@@ -111,7 +111,7 @@
 
 - 启动：拒绝（与「存在但非法拒启」同一路径）；热重载：拒绝并保留当前生效配置（既有语义）。
 - API：`PUT /api/control` / `PUT /api/memory` 试图开启 → 400（字段 + 原因来自同一条 validate——与 CPU/内存目标越界同款）。**关闭类请求（false）合法照旧**。
-- CLI：`resguard control on` / `memory on` 照常请求，由 daemon 400 报错（CLI 不复制校验逻辑——现状一致）；TUI/网页：status 应答新增**只读平台能力字段**（如 `"platform": {"os": "windows", "maintenance": "unsupported"}`），TUI 与网页据此显示「Windows 第一步：负载维持不可用」并禁用开关控件；Linux/macOS 该字段表明可用，控件行为不变。
+- CLI：现状没有 CPU 开关的子命令（只有 `http` / `memory` / `cleanup` / `status` / `tui`），CPU 目标的运行时修改只能走 API 与面板；`resguard memory on` 照常请求，由 daemon 400 报错（CLI 不复制校验逻辑——现状一致）；TUI/网页：status 应答新增**只读平台能力字段**（如 `"platform": {"os": "windows", "maintenance": "unsupported"}`），TUI 与网页据此显示「Windows 第一步：负载维持不可用」并禁用开关控件；Linux/macOS 该字段表明可用，控件行为不变。
 - **理由**（既有保守风格）：静默降级（强制关闭 + 告警）使「配置写着 enabled=true」与实际行为不一致，违背诚实原则；拒启把矛盾留在启动时一眼可见。**后果**：内置默认 `control.enabled = true` → Windows 零配置直启（无配置文件时）会拒启，错误信息给出改法；仓库 `conf/` 两份模板均 off，不受影响。文档写明。
 - 磁盘/CPU 事件等既有功能不受影响；采样、存储、面板全正常。
 
