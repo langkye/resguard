@@ -408,10 +408,12 @@ mod tests {
             .unwrap();
         assert!(matches!(written, WriteBack::Failed(_)));
         assert!(!settings.memory().enabled, "写不进文件：内存里先生效");
-        settings.set_memory(&MemoryPatch {
-            enabled: Patch::Set(None),
-            target_percent: Patch::Keep,
-        });
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(None),
+                target_percent: Patch::Keep,
+            })
+            .unwrap();
         assert!(settings.memory().enabled, "显式放弃：回到文件值");
         drop(dir);
     }
