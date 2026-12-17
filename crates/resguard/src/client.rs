@@ -1,9 +1,13 @@
-//! API 客户端：CLI 与 TUI 都走它，经 Unix socket（架构说明 §1：HTTP 服务可以关，TUI 不依赖它）。
-//! 每个请求新建一条连接、读完即关——服务端没有需要续用的连接状态。
+//! API 客户端：CLI 与 TUI 都走它（架构说明 §1：HTTP 服务可以关，TUI 不依赖它）。
+//! Unix 经 Unix socket，Windows 经命名管道（规格 §4）。每个请求新建一条连接、读完即关——
+//! 服务端没有需要续用的连接状态。
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::io::{self, BufReader};
+use std::io;
+#[cfg(unix)]
+use std::io::BufReader;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,7 +23,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq)]
 pub enum ClientError {
-    /// 没有可连的 socket，或连不上。
+    /// 没有可连的 socket/管道，或连不上。
     Connect(String),
     /// 连上了，但读写失败或超时。
     Io(String),
@@ -54,12 +58,21 @@ pub struct Client {
 }
 
 impl Client {
-    /// 按 `paths::client_candidates` 的顺序找在监听的 socket。
+    /// Unix：按 `paths::client_candidates` 的顺序找在监听的 socket。
+    #[cfg(unix)]
     pub fn connect(xdg_runtime_dir: Option<&OsStr>) -> Result<Client, ClientError> {
         Self::connect_any(&paths::client_candidates(xdg_runtime_dir))
     }
 
-    /// 连上 `candidates` 里第一个在监听的 socket。
+    /// Windows：先用户实例管道，再系统实例管道（规格 §4）。`xdg_runtime_dir` 是 Unix 参数，忽略。
+    #[cfg(windows)]
+    pub fn connect(xdg_runtime_dir: Option<&OsStr>) -> Result<Client, ClientError> {
+        let _ = xdg_runtime_dir;
+        Self::connect_any(&paths::windows_only::client_candidates())
+    }
+
+    /// Unix：连上 `candidates` 里第一个在监听的 socket。探测用的连接是先连一下再断开。
+    #[cfg(unix)]
     pub fn connect_any(candidates: &[PathBuf]) -> Result<Client, ClientError> {
         candidates
             .iter()
@@ -77,6 +90,28 @@ impl Client {
             })
     }
 
+    /// Windows：管道能打开即认为在监听（打开一个等连接的实例，句柄立即丢弃）。
+    #[cfg(windows)]
+    pub fn connect_any(candidates: &[PathBuf]) -> Result<Client, ClientError> {
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        candidates
+            .iter()
+            .find(|path| ClientOptions::new().open(path).is_ok())
+            .map(|path| Client { path: path.clone() })
+            .ok_or_else(|| {
+                ClientError::Connect(format!(
+                    "连不上守护进程（尝试过 {}）。守护进程没在运行？",
+                    candidates
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                ))
+            })
+    }
+
+    #[cfg(unix)]
     pub fn request(
         &self,
         method: &str,
@@ -89,6 +124,58 @@ impl Client {
         stream.set_write_timeout(Some(TIMEOUT)).map_err(io_error)?;
         http1::write_request(&mut stream, method, path, body).map_err(io_error)?;
         http1::read_response(&mut BufReader::new(stream)).map_err(io_error)
+    }
+
+    /// Windows：管道上的一条同步请求（规格 §4）。短命单线程运行时 + 超时。
+    /// 应答解析走 `take_response`，与 Unix 同一套解析规则。
+    #[cfg(windows)]
+    pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<http1::Response, ClientError> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| ClientError::Io(format!("建不了 tokio 运行时：{e}")))?;
+        runtime.block_on(async {
+            let open = tokio::net::windows::named_pipe::ClientOptions::new().open(&self.path);
+            let mut stream = match open {
+                Ok(stream) => stream,
+                Err(error) => {
+                    return Err(ClientError::Connect(format!(
+                        "连不上 {}：{error}",
+                        self.path.display()
+                    )))
+                }
+            };
+            let mut request_bytes = Vec::new();
+            http1::write_request(&mut request_bytes, method, path, body).map_err(io_error)?;
+            let answer = tokio::time::timeout(TIMEOUT, async {
+                stream.write_all(&request_bytes).await.map_err(io_error)?;
+                stream.flush().await.map_err(io_error)?;
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    if let Some(response) = http1::take_response(&mut buffer).map_err(io_error)? {
+                        return Ok(response);
+                    }
+                    let n = stream.read(&mut chunk).await.map_err(io_error)?;
+                    if n == 0 {
+                        return Err(ClientError::Protocol("连接在应答完成前关闭".into()));
+                    }
+                    buffer.extend_from_slice(&chunk[..n]);
+                }
+            })
+            .await;
+            match answer {
+                Ok(result) => result,
+                Err(_) => Err(ClientError::Io("应答超时".into())),
+            }
+        })
     }
 
     pub fn status(&self) -> Result<StatusResponse, ClientError> {
@@ -188,7 +275,7 @@ fn io_error(e: io::Error) -> ClientError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{BufReader, ErrorKind, Write};

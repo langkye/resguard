@@ -96,6 +96,35 @@ pub fn read_response(reader: &mut impl BufRead) -> io::Result<Response> {
     })
 }
 
+/// 从缓冲里取一条完整应答，已消费的字节从 buffer 移除。`Ok(None)` = 还不完整，需要更多字节。
+/// 与 `read_response` 同一套解析规则（内部 read_head/read_body 直接复用，跑在 Cursor 上）。
+/// 起始行/响应头读到一半是 EOF 类错误，在这里视为不完整；残缺（语法坏）仍是错误。
+/// 带 Content-Length 的应答若正文字节数不足声明值同样视为不完整（read_body 对短正文不报错，
+/// 得靠声明值核账）——给 Windows 管道客户端的读循环用（规格 §4）。
+pub fn take_response(buffer: &mut Vec<u8>) -> io::Result<Option<Response>> {
+    let mut cursor = io::Cursor::new(&buffer[..]);
+    match read_message(&mut cursor) {
+        Ok(message) => {
+            let declared = message
+                .headers
+                .iter()
+                .find(|(name, _)| name == "content-length")
+                .and_then(|(_, value)| value.parse::<u64>().ok());
+            if declared.is_some_and(|length| (message.body.len() as u64) < length) {
+                return Ok(None);
+            }
+            let consumed = cursor.position() as usize;
+            buffer.drain(..consumed);
+            Ok(Some(Response {
+                status: message.status,
+                body: message.body,
+            }))
+        }
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// 测试里的假服务端用：写一个 JSON 应答。
 pub fn write_response(writer: &mut impl Write, status: u16, body: &[u8]) -> io::Result<()> {
     write!(writer, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())?;
@@ -291,6 +320,36 @@ mod tests {
                 status: 503,
                 body: br#"{"code":"store_unavailable"}"#.to_vec()
             }
+        );
+    }
+
+    #[test]
+    fn a_buffered_response_is_taken_when_complete() {
+        let mut buffer = message("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", "hi");
+        let taken = take_response(&mut buffer).unwrap().unwrap();
+        assert_eq!(taken.status, 200);
+        assert_eq!(taken.body, b"hi");
+        assert!(buffer.is_empty(), "已消费的字节要移除");
+    }
+
+    #[test]
+    fn an_incomplete_buffered_response_asks_for_more() {
+        let full = message("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", "hi");
+        let mut buffer = full[..full.len() - 1].to_vec();
+        assert!(
+            take_response(&mut buffer).unwrap().is_none(),
+            "差一个字节：不完整"
+        );
+        buffer.extend_from_slice(&full[full.len() - 1..]);
+        assert!(take_response(&mut buffer).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_garbage_buffered_response_is_an_error_not_a_wait() {
+        let mut buffer = b"not http at all\r\n\r\n".to_vec();
+        assert!(
+            take_response(&mut buffer).is_err(),
+            "语法坏是错误，不是等待"
         );
     }
 }
