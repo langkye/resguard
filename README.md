@@ -76,7 +76,7 @@ resguard worker --role cpu|mem       # 内部使用：负载子进程
 
 ## 配置
 
-`~/.config/resguard/config.toml`（或 `/etc/resguard/config.toml`，`--config` 覆盖）：
+查找顺序：`--config PATH` → cwd 逐级向上找 `conf/resguard.toml`（仓库自带的开发默认配置，clone 即跑；`conf/resguard.example.toml` 是全字段中文注释模板，正式部署复制一份再改）→ `~/.config/resguard/config.toml`（或 `/etc/resguard/config.toml`，`--config` 覆盖）→ 内置默认值。`[store] path` 的相对路径相对「提供它的配置文件所在目录」解释。用户级配置的默认值：
 
 ```toml
 [control]

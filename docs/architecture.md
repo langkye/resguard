@@ -190,6 +190,7 @@ systemd ──▶ resguard daemon (父)
 - 守护进程以前台模式运行，由 systemd 管理（`Type=simple`，`Restart=always`）。系统单元以 root 运行，见 `packaging/resguard.service`；没有 systemd 的环境用 `nohup`、`tmux` 一类工具把前台进程挂着。不设 `--daemon` 开关（2026-12-15 审查 L5）。
 - **孤儿保护**：worker 启动即 `prctl(PR_SET_PDEATHSIG, SIGKILL)`，父死子亡；另有心跳兜底，10 秒收不到父进程心跳自退。macOS 用 kqueue 监听父进程。
 - **单实例保护**（2026-12-15 定案 M3）：启动时先在运行时目录（socket 所在目录）的锁文件上加 `flock`，拿到锁之后才创建或清理 socket 文件。拿不到锁说明该目录已有实例在运行：放弃启动并报错，不碰 socket 文件。系统实例与用户实例可能各在自己的运行时目录并行运行，Phase 1 对此只探测并告警，不拒绝启动。
+- **零配置直启与目录自建**（2026-12-17 增量）：配置按 `--config` → cwd 逐级向上的 `conf/resguard.toml`（root 实例跳过）→ 用户级 → 系统级 → 默认值发现，启动时 stderr 打印所用文件；`$XDG_RUNTIME_DIR` 已设置时 daemon 自动创建运行时目录末级（0700，失败拒绝启动；回退 `/run` 永不创建）。
 - `SIGTERM`/`SIGINT`：kill 全部 worker → flush SQLite → 退出，目标 < 2 秒。
 - `SIGHUP`：热重载配置；非法配置保留旧值并记事件。
 

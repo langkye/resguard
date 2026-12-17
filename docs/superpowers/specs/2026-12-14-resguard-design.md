@@ -101,7 +101,7 @@ ResGuard（资源守望）是一个轻量守护进程，把服务器的 CPU 和�
 ### 5.1 传输
 
 - Unix socket 常驻：`$XDG_RUNTIME_DIR/resguard.sock`，回退 `/run/resguard.sock`。TUI 与 CLI 走此通道。
-- 单实例保护：启动时先在 socket 所在的运行时目录加 `flock`，拿到锁之后才创建或清理 socket；拿不到锁说明该目录已有实例在运行，放弃启动并报错。系统实例与用户实例可能各在自己的运行时目录并行运行，Phase 1 只探测并告警，不拒绝启动（2026-12-15 定案 M3）。
+- 单实例保护：启动时先在 socket 所在的运行时目录加 `flock`，拿到锁之后才创建或清理 socket；拿不到锁说明该目录已有实例在运行，放弃启动并报错。系统实例与用户实例可能各在自己的运行时目录并行运行，Phase 1 只探测并告警，不拒绝启动（2026-12-15 定案 M3）。`$XDG_RUNTIME_DIR` 已设置时，daemon 自动创建运行时目录的末级（权限 0700，失败拒绝启动）；回退 `/run` 永不创建（2026-12-17 增量）。
 - HTTP 可开关，仅绑 `127.0.0.1`，仅服务浏览器。配置 `0.0.0.0` 直接拒绝启动。
 - 两者共用同一套路由与 JSON 逻辑。
 
@@ -129,9 +129,9 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 
 ## 6. 配置与生命周期
 
-配置文件 `~/.config/resguard/config.toml`（或 `/etc/resguard/`，`--config` 覆盖），完整示例见 README。热重载通过 `SIGHUP` 或文件监听，非法配置保留旧值。
+配置文件查找（2026-12-17 增量）：`--config` → cwd 逐级向上找 `conf/resguard.toml`（仓库自带开发默认；root 实例跳过项目级查找）→ 用户级 `~/.config/resguard/config.toml`（或 `$XDG_CONFIG_HOME`）→ `/etc/resguard/config.toml` → 内置默认值；启动时 stderr 打印所用文件。完整示例见 README，`conf/resguard.example.toml` 为全字段注释模板。热重载通过 `SIGHUP` 或文件监听，非法配置保留旧值。
 
-运行时修改的写回（2026-12-16 计划评审定案）：`PUT /api/control`、`PUT /api/http` 改的是启动时读到的那个配置文件，按原文改值，注释与排版保留；写完走一次配置重载，立即生效，重启之后仍在。启动时没有配置文件的，系统实例（以 root 运行）写 `/etc/resguard/config.toml`，用户实例写 `~/.config/resguard/config.toml`。写不进去（没有权限、只读文件系统、文件已经损坏）时修改只在内存里生效并记 error，重启后回到文件里的值。
+运行时修改的写回（2026-12-16 计划评审定案）：`PUT /api/control`、`PUT /api/http` 改的是启动时读到的那个配置文件，按原文改值，注释与排版保留；写完走一次配置重载，立即生效，重启之后仍在。启动时没有配置文件的，系统实例（以 root 运行）写 `/etc/resguard/config.toml`，用户实例写 `~/.config/resguard/config.toml`。写回目标 = 启动时读到的那个文件（含项目级 `conf/resguard.toml`；开发期受版本控制的这份会被运行时修改写脏，属预期）。写不进去（没有权限、只读文件系统、文件已经损坏）时修改只在内存里生效并记 error，重启后回到文件里的值。
 
 生命周期：
 
