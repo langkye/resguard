@@ -186,7 +186,7 @@ fn a_memory_switch_update_is_written_back_and_announced() {
     // 文件里的 memory.enabled 翻成了 false；事件流多出 kind="memory" 的一条
     assert!(disk_text.contains("enabled = false"), "写回了配置文件");
     let events = core.events(None).unwrap();
-    assert!(events.iter().any(|e| e.kind == "memory" && e.message.contains("内存开关：关")));
+    assert!(events.iter().any(|e| e.kind == "control" && e.message.contains("内存开关：关")));
 }
 
 #[test]

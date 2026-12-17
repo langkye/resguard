@@ -43,7 +43,7 @@
 ### 2.3 守护进程核心（`daemon/core.rs`、`daemon/shared.rs`）
 
 - `DaemonCore::set_memory(patch)`：`settings.set_memory` → `after_write_back`（`Saved` 走与 SIGHUP 同一条 `reload_config`；`Failed` 记 error 事件，文案与 CPU / HTTP 相同）→ emit 事件 → 返回 `status().memory`。
-- 事件：kind `"memory"`，文本 **「内存开关：开」/「内存开关：关」**（对齐 HTTP 开关事件的中文风格；它是纯开关，不像 CPU 那样带目标值）。
+- 事件：kind `"control"`（实现期核对：core 的事件种类只有 info/error/control/warn，CPU 更新与 HTTP 开关都用 `"control"`），文本 **「内存开关：开」/「内存开关：关」**（对齐 HTTP 开关事件的中文风格；它是纯开关，不像 CPU 那样带目标值）。
 - `Backend` trait 加 `set_memory`；`DaemonShared` 实现（取锁调 `DaemonCore`，**之后不需要** `sync_http`——内存开关不触碰监听器）；router 测试与 daemon 测试夹具里的所有 `FakeBackend` 同步实现。
 - 内存控制律在主线程 tick 里读 `settings.memory()`，下一拍生效——不需要 watch 通道，与热重载同一条路。
 
