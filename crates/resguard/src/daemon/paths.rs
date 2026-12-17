@@ -35,14 +35,14 @@ pub fn ensure_runtime_dir(runtime_dir: &Path, create: bool) -> Result<(), String
         return Ok(());
     }
     #[cfg(unix)]
-    let mut builder = {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
         let mut builder = std::fs::DirBuilder::new();
         builder.mode(0o700);
         builder
     };
     #[cfg(not(unix))]
-    let mut builder = std::fs::DirBuilder::new();
+    let builder = std::fs::DirBuilder::new();
     match builder.create(runtime_dir) {
         Ok(()) => Ok(()),
         // 并发下别人刚好建了：等同已存在
