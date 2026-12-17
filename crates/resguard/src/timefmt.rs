@@ -14,6 +14,7 @@ pub fn utc(ms: i64) -> String {
 }
 
 /// Unix 毫秒 → 本地时间的 `YYYY-MM-DD HH:MM:SS`。时区取系统的；系统给不出时退回 UTC。
+#[cfg(unix)]
 pub fn local(ms: i64) -> String {
     // 不写类型名：musl 目标上 `libc::time_t` 带 deprecated 标记，`-D warnings` 下是错误。类型由 `localtime_r` 的签名推出来
     let secs = ms.div_euclid(1_000) as _;
@@ -30,6 +31,43 @@ pub fn local(ms: i64) -> String {
         tm.tm_hour,
         tm.tm_min,
         tm.tm_sec
+    )
+}
+
+/// Windows：unix 毫秒 → FILETIME（UTC，100ns，自 1601-01-01）→ `FileTimeToSystemTime`
+/// → `SystemTimeToTzSpecificLocalTime`（规格 §6「实现时核实」：windows-sys 0.101 无
+/// `SystemTimeToLocalTime`，按 WDK 的两步路径走）。任一步失败退回 UTC。
+#[cfg(windows)]
+pub fn local(ms: i64) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+
+    /// 1601-01-01 与 1970-01-01 之间相差的 100ns 单位数（11 644 473 600 秒 × 10⁷）。
+    const FILETIME_UNIX_EPOCH_OFFSET: i64 = 116_444_736_000_000_000;
+    let ticks = ms * 10_000 + FILETIME_UNIX_EPOCH_OFFSET;
+    let filetime = FILETIME {
+        dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc_time: SYSTEMTIME = unsafe { std::mem::zeroed() }; // SAFETY: 全零是合法初值
+                                                                  // SAFETY: 两个指针都指向本函数栈上的有效结构。
+    if unsafe { FileTimeToSystemTime(&filetime, &mut utc_time) } == 0 {
+        return utc(ms);
+    }
+    let mut local_time: SYSTEMTIME = unsafe { std::mem::zeroed() }; // SAFETY: 全零是合法初值
+                                                                    // SAFETY: 首参 NULL 表示用系统当前时区；另两个指针指向栈上的有效结构。
+    if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_time, &mut local_time) } == 0
+    {
+        return utc(ms);
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        local_time.wYear,
+        local_time.wMonth,
+        local_time.wDay,
+        local_time.wHour,
+        local_time.wMinute,
+        local_time.wSecond
     )
 }
 
