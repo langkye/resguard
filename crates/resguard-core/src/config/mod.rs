@@ -211,11 +211,10 @@ pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
             ),
         });
     }
-    if s.path.is_empty() || !(s.path.starts_with('/') || s.path.starts_with("~/") || s.path == "~")
-    {
+    if s.path.is_empty() {
         return Err(ConfigError {
             field: "store.path".into(),
-            message: "必须是绝对路径，或以 ~ 开头".into(),
+            message: "不能为空；绝对路径、~ 开头或相对路径（相对本配置文件所在目录）都行".into(),
         });
     }
 
@@ -401,10 +400,13 @@ http_listen = "127.0.0.1:7788"
     }
 
     #[test]
-    fn store_path_must_be_absolute_or_start_with_a_tilde() {
-        assert_eq!(err("[store]\npath = \"history.db\"\n").field, "store.path");
-        assert_eq!(err("[store]\npath = \"\"\n").field, "store.path");
+    fn store_path_may_be_absolute_tilde_or_relative_but_not_empty() {
+        // 相对路径放行（2026-12-17 零配置直启）：基准 = 提供它的配置文件所在目录（launch 展开）
+        parse("[store]\npath = \"../var/data/history.db\"\n").unwrap();
+        parse("[store]\npath = \"var/data/history.db\"\n").unwrap();
         parse("[store]\npath = \"/var/lib/resguard/history.db\"\n").unwrap();
+        // 空串仍然拒绝
+        assert_eq!(err("[store]\npath = \"\"\n").field, "store.path");
     }
 
     #[test]

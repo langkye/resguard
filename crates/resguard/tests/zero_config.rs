@@ -113,3 +113,31 @@ fn zero_config_startup_picks_up_the_project_config_by_walking_up() {
     );
     ensure_dead(&mut child);
 }
+
+#[test]
+fn a_relative_store_path_lands_next_to_the_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf_dir = dir.path().join("conf");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    let config = conf_dir.join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[store]\npath = \"../data/history.db\"\n[api]\nhttp_enabled = false\n{}",
+            QUIET
+        ),
+    )
+    .unwrap();
+    let stderr_path = dir.path().join("stderr.log");
+    let mut child = spawn(
+        &config,
+        &dir.path().join("run"), // Task 3 之后末级自建，无需手工建
+        Stdio::from(std::fs::File::create(&stderr_path).unwrap()),
+    );
+    wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
+    assert!(
+        dir.path().join("data/history.db").exists(),
+        "相对 store.path 应相对配置文件所在目录：conf/../data/history.db"
+    );
+    ensure_dead(&mut child);
+}

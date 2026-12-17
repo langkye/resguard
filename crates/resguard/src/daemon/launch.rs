@@ -2,6 +2,7 @@
 //!
 //! 这里只做接线。规则都在各自的模块里：控制与存储在 `DaemonCore`，监听在 `serve`，单实例在 `lock`，配置文件在 `config_file`。
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -134,8 +135,11 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
     )
     .map_err(StartError::Io)?;
     let instance = lock::acquire(&runtime_dir).map_err(StartError::Lock)?;
-    let store_path =
-        config::expand_path(&config.store.path, env.home.as_deref()).ok_or(StartError::NoHome)?;
+    let store_path = resolve_store_path(
+        &config.store.path,
+        config_file.as_deref(),
+        env.home.as_deref(),
+    )?;
     let program = std::env::current_exe()
         .map_err(|error| StartError::Io(format!("找不到自己的可执行文件路径：{error}")))?;
     let listen = config.api.http_listen.clone();
@@ -170,6 +174,24 @@ fn is_root() -> bool {
     euid == 0
 }
 
+/// `store.path` 的三种形态落成实际路径（规格 §5.1）：绝对原样；`~` 开头展开到 HOME；
+/// 相对路径相对「提供这份配置的文件所在目录」——仓库自带的 conf/resguard.toml 写
+/// `../var/data/history.db`，从任何 cwd 启动都落在仓库根的 var/data 下。
+fn resolve_store_path(
+    raw: &str,
+    config_file: Option<&Path>,
+    home: Option<&OsStr>,
+) -> Result<PathBuf, StartError> {
+    let expanded = config::expand_path(raw, home).ok_or(StartError::NoHome)?;
+    if expanded.is_absolute() {
+        return Ok(expanded);
+    }
+    let base = config_file.and_then(Path::parent).ok_or_else(|| {
+        StartError::Io("store.path 是相对路径，但启动时没有配置文件可作基准".to_owned())
+    })?;
+    Ok(base.join(expanded))
+}
+
 /// 别的运行时目录里还有实例在运行（定案 M3）：只告警，不拒绝启动。
 /// 两个实例各按各的目标调同一台机器的 CPU，会互相拉扯。
 fn warn_foreign_instances(own_socket: &Path) {
@@ -181,6 +203,37 @@ fn warn_foreign_instances(own_socket: &Path) {
             .collect::<Vec<_>>()
             .join("、");
         eprintln!("resguard: 另外的运行时目录里还有 ResGuard 实例在运行（{listed}）。它们会各自调同一台机器的 CPU，建议只留一个。");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_store_paths_resolve_against_the_config_files_directory() {
+        assert_eq!(
+            resolve_store_path("/tmp/a.db", None, None).unwrap(),
+            PathBuf::from("/tmp/a.db")
+        );
+        assert_eq!(
+            resolve_store_path("~/x.db", None, Some(std::ffi::OsStr::new("/home/u"))).unwrap(),
+            PathBuf::from("/home/u/x.db")
+        );
+        // join 保留 `..`，由文件系统解释（不做 canonicalize：库文件可能尚不存在）
+        assert_eq!(
+            resolve_store_path(
+                "../var/data/history.db",
+                Some(Path::new("/repo/conf/resguard.toml")),
+                None
+            )
+            .unwrap(),
+            PathBuf::from("/repo/conf/../var/data/history.db")
+        );
+        assert!(
+            resolve_store_path("x.db", None, None).is_err(),
+            "相对路径而没有配置文件可作基准：报错，不猜 cwd"
+        );
     }
 }
 
