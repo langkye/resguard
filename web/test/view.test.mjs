@@ -2,7 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { formatTime } from "../model.mjs";
-import { chips, cpuBand, cpuLegend, cpuTable, eventTable, memoryBand, memoryTable, sampledLine, tiles } from "../view.mjs";
+import {
+  chips,
+  cpuBand,
+  cpuLegend,
+  cpuTable,
+  eventTable,
+  httpControlText,
+  memoryBand,
+  memoryControlText,
+  memoryTable,
+  sampledLine,
+  tiles,
+} from "../view.mjs";
 
 const GIB = 2 ** 30;
 
@@ -143,6 +155,15 @@ test("events stay newest first with their kind in words", () => {
       ["2026-12-15 10:04:00", "weird", "认不得的级别原样写"],
     ],
   });
+});
+
+test("memory and http control lines describe the reported state", () => {
+  assert.match(memoryControlText({ enabled: true, target_percent: 40.0 }), /开启/);
+  assert.match(memoryControlText({ enabled: true, target_percent: 40.0 }), /40/);
+  assert.match(memoryControlText({ enabled: false, target_percent: 40.0 }), /关闭/);
+  assert.match(httpControlText({ enabled: true, listen: "127.0.0.1:7788" }), /开启/);
+  assert.match(httpControlText({ enabled: true, listen: "127.0.0.1:7788" }), /127\.0\.0\.1:7788/);
+  assert.match(httpControlText({ enabled: false, listen: "127.0.0.1:7788" }), /关闭/);
 });
 
 test("the page head says when the status was taken and how long the daemon has run", () => {

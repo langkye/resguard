@@ -73,6 +73,19 @@ function httpChip(http) {
     : { tone: "critical", icon: "✕", text: "HTTP 开，但没在监听" };
 }
 
+/** 设置视图内存组的一句话：开关与只读目标。与 TUI 设置视图同一口径。 */
+export function memoryControlText(memory) {
+  return memory.enabled
+    ? `内存控制已开启，目标 ${memory.target_percent.toFixed(1)}%（只读，改目标请编辑配置文件）`
+    : "内存控制已关闭";
+}
+
+/** 设置视图 HTTP 组的一句话：开关与监听地址。警示行在页面里常驻（规格 §4.1）。 */
+export function httpControlText(http) {
+  const state = http.enabled ? "开启" : "关闭";
+  return `HTTP 服务${state}，监听 ${http.listen}`;
+}
+
 /** 页首的一行：最近一次状态是什么时候生成的，守护进程跑了多久。 */
 export function sampledLine(status) {
   if (!status) return NO_STATUS;

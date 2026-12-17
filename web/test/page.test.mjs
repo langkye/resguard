@@ -36,3 +36,40 @@ test("the page asks only for files that exist, with uplot ahead of the module", 
   assert.deepEqual(urls, ["/vendor/uplot.min.css", "/style.css", "/vendor/uplot.iife.min.js", "/app.mjs"]);
   for (const url of urls) assert.ok(existsSync(new URL(`..${url}`, import.meta.url)), `${url} 不存在`);
 });
+
+test("dashboard order: tiles, cores, cpu, memory, events", () => {
+  const markers = ["tiles", "cores-title", "cpu-plot", "memory-plot", "events"];
+  const at = markers.map((marker) => page.indexOf(`id="${marker}"`));
+  assert.ok(at.every((position) => position >= 0), "五个面板都在页面里");
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "顺序：磁贴→各核→CPU→内存→事件");
+});
+
+test("filters sit between cores and the cpu chart", () => {
+  const presets = page.indexOf('id="presets"');
+  assert.ok(
+    presets > page.indexOf('id="cores-title"') && presets < page.indexOf('id="cpu-plot"'),
+    "筛选行独立成行，在两图上方",
+  );
+});
+
+test("settings view holds cpu, memory, http groups; notice stays outside both views", () => {
+  for (const id of [
+    "view-dash",
+    "view-settings",
+    "show-dash",
+    "show-settings",
+    "memory-toggle",
+    "memory-state",
+    "http-toggle",
+    "http-state",
+  ]) {
+    assert.equal(pageIds().filter((x) => x === id).length, 1, `id=${id} 恰好一个`);
+  }
+  assert.ok(page.indexOf('id="notice"') < page.indexOf('id="view-dash"'), "notice 在视图外");
+});
+
+test("the app switches views with hidden and aria-pressed", () => {
+  for (const needle of ['view-dash", ', "aria-pressed", "switchView"]) {
+    assert.ok(app.includes(needle), `app.mjs 应包含 ${needle}`);
+  }
+});

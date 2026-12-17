@@ -68,6 +68,13 @@ h2 {
   margin-bottom: 12px;
 }
 
+/* 展示 / 设置切换（规格 §4.1）：推到页首右端 */
+.view-switch {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .sampled {
   margin: 0;
   color: var(--ink-secondary);
@@ -121,7 +128,7 @@ h2 {
 }
 
 .panel {
-  margin-bottom: 12px;
+  margin-bottom: 20px;
   padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -187,6 +194,24 @@ input:focus-visible {
   margin-bottom: 8px;
 }
 
+/* 筛选行独立成行（规格 §3）：在两图上方，自己的间隔 */
+.filters {
+  margin-bottom: 20px;
+}
+
+/* HTTP 组的常驻警示（规格 §4.1）：警示用线段带出来，文字保持正文色 */
+.warning {
+  margin: 8px 0 0;
+  padding-left: 8px;
+  border-left: 3px solid var(--warning);
+}
+
+/* 内存组的只读说明 */
+.note {
+  margin: 8px 0 0;
+  color: var(--ink-secondary);
+}
+
 .stepper-value {
   min-width: 7em;
   text-align: center;
@@ -206,7 +231,7 @@ input:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 20px;
 }
 
 .tile {

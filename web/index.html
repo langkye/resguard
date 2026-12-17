@@ -19,69 +19,100 @@
     <h1>ResGuard</h1>
     <p id="sampled" class="sampled">还没拿到守护进程的状态</p>
     <ul id="chips" class="chips" aria-label="服务状态"></ul>
+    <!-- 展示 / 设置两个视图的切换（规格 §4.1）：默认展示，aria-pressed 标当前视图 -->
+    <div class="view-switch" role="group" aria-label="视图切换">
+      <button id="show-dash" type="button" aria-pressed="true">展示</button>
+      <button id="show-settings" type="button" aria-pressed="false">设置</button>
+    </div>
   </header>
 
-  <!-- 出错与操作结果都写在这一行；读屏软件会念出来 -->
+  <!-- 出错与操作结果都写在这一行；读屏软件会念出来。两个视图共用，所以留在视图之外 -->
   <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
 
-  <section class="panel" aria-labelledby="control-title">
-    <h2 id="control-title">控制</h2>
-    <div class="controls">
-      <button id="toggle" type="button" disabled>开启维持</button>
-      <span class="stepper" role="group" aria-label="目标 CPU">
-        <button id="target-down" type="button" aria-label="目标调低一个百分点" disabled>−</button>
-        <span id="target" class="stepper-value">目标 —</span>
-        <button id="target-up" type="button" aria-label="目标调高一个百分点" disabled>+</button>
-      </span>
-    </div>
-    <!-- 图上方的一行筛选：时间窗预设，或自己填区间 -->
-    <div class="filters">
-      <div id="presets" class="presets" role="group" aria-label="时间窗"></div>
-      <div class="custom-range">
-        <label>起始 <input id="range-from" type="datetime-local" step="60"></label>
-        <label>结束 <input id="range-to" type="datetime-local" step="60"></label>
-        <button id="range-apply" type="button">应用区间</button>
-        <button id="export" type="button">导出 CSV</button>
+  <main>
+    <div id="view-dash">
+      <section id="tiles" class="tiles" aria-label="当前读数"></section>
+
+      <section class="panel" aria-labelledby="cores-title">
+        <h2 id="cores-title">各核 CPU</h2>
+        <ul id="cores" class="meters"></ul>
+      </section>
+
+      <!-- 图上方的一行筛选：时间窗预设，或自己填区间。时间窗同时驱动两张趋势图，独立成行放在两图上方 -->
+      <div class="filters">
+        <div id="presets" class="presets" role="group" aria-label="时间窗"></div>
+        <div class="custom-range">
+          <label>起始 <input id="range-from" type="datetime-local" step="60"></label>
+          <label>结束 <input id="range-to" type="datetime-local" step="60"></label>
+          <button id="range-apply" type="button">应用区间</button>
+          <button id="export" type="button">导出 CSV</button>
+        </div>
       </div>
-    </div>
-  </section>
 
-  <section id="tiles" class="tiles" aria-label="当前读数"></section>
+      <section class="panel" aria-labelledby="cpu-title">
+        <div class="panel-head">
+          <h2 id="cpu-title">CPU 趋势（%）</h2>
+          <ul id="cpu-legend" class="legend"></ul>
+          <button id="cpu-table-toggle" type="button" aria-expanded="false" aria-controls="cpu-table">表格</button>
+        </div>
+        <div class="plot">
+          <div id="cpu-plot"></div>
+          <div id="cpu-tooltip" class="tooltip" hidden></div>
+        </div>
+        <div id="cpu-table" class="table-view" hidden></div>
+      </section>
 
-  <section class="panel" aria-labelledby="cpu-title">
-    <div class="panel-head">
-      <h2 id="cpu-title">CPU 趋势（%）</h2>
-      <ul id="cpu-legend" class="legend"></ul>
-      <button id="cpu-table-toggle" type="button" aria-expanded="false" aria-controls="cpu-table">表格</button>
-    </div>
-    <div class="plot">
-      <div id="cpu-plot"></div>
-      <div id="cpu-tooltip" class="tooltip" hidden></div>
-    </div>
-    <div id="cpu-table" class="table-view" hidden></div>
-  </section>
+      <section class="panel" aria-labelledby="memory-title">
+        <div class="panel-head">
+          <h2 id="memory-title">内存趋势（已用 %）</h2>
+          <button id="memory-table-toggle" type="button" aria-expanded="false" aria-controls="memory-table">表格</button>
+        </div>
+        <div class="plot">
+          <div id="memory-plot"></div>
+          <div id="memory-tooltip" class="tooltip" hidden></div>
+        </div>
+        <div id="memory-table" class="table-view" hidden></div>
+      </section>
 
-  <section class="panel" aria-labelledby="memory-title">
-    <div class="panel-head">
-      <h2 id="memory-title">内存趋势（已用 %）</h2>
-      <button id="memory-table-toggle" type="button" aria-expanded="false" aria-controls="memory-table">表格</button>
+      <section class="panel" aria-labelledby="events-title">
+        <h2 id="events-title">事件（新的在前）</h2>
+        <div id="events" class="table-view"></div>
+      </section>
     </div>
-    <div class="plot">
-      <div id="memory-plot"></div>
-      <div id="memory-tooltip" class="tooltip" hidden></div>
+
+    <!-- 配置视图：CPU、内存、HTTP 三组，各自成块（规格 §4.1） -->
+    <div id="view-settings" hidden>
+      <section class="panel" aria-labelledby="cpu-group-title">
+        <h2 id="cpu-group-title">CPU 控制</h2>
+        <div class="controls">
+          <button id="toggle" type="button" disabled>开启维持</button>
+          <span class="stepper" role="group" aria-label="目标 CPU">
+            <button id="target-down" type="button" aria-label="目标调低一个百分点" disabled>−</button>
+            <span id="target" class="stepper-value">目标 —</span>
+            <button id="target-up" type="button" aria-label="目标调高一个百分点" disabled>+</button>
+          </span>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="memory-group-title">
+        <h2 id="memory-group-title">内存控制</h2>
+        <div class="controls">
+          <button id="memory-toggle" type="button" disabled>开启内存维持</button>
+          <span id="memory-state" class="control-state">—</span>
+        </div>
+        <p class="note">内存目标只读：改目标请编辑配置文件后热重载。</p>
+      </section>
+
+      <section class="panel" aria-labelledby="http-group-title">
+        <h2 id="http-group-title">HTTP 服务</h2>
+        <div class="controls">
+          <button id="http-toggle" type="button" disabled>开启 HTTP</button>
+          <span id="http-state" class="control-state">—</span>
+        </div>
+        <p class="warning">关闭后本页面与 API 都不可达，恢复需在机器上执行 resguard http on</p>
+      </section>
     </div>
-    <div id="memory-table" class="table-view" hidden></div>
-  </section>
-
-  <section class="panel" aria-labelledby="cores-title">
-    <h2 id="cores-title">各核 CPU</h2>
-    <ul id="cores" class="meters"></ul>
-  </section>
-
-  <section class="panel" aria-labelledby="events-title">
-    <h2 id="events-title">事件（新的在前）</h2>
-    <div id="events" class="table-view"></div>
-  </section>
+  </main>
 
   <noscript><p class="notice">这个页面需要 JavaScript。</p></noscript>
 </body>
