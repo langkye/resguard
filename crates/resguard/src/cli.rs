@@ -28,7 +28,7 @@ pub enum Switch {
 pub enum Command {
     /// 守护进程，前台运行（常驻交给 systemd）
     Daemon {
-        /// 配置文件路径。不给则从 cwd 逐级向上找 conf/resguard.toml，再找 ~/.config/resguard/config.toml、/etc/resguard/config.toml，都没有就用默认值
+        /// 配置文件路径。不给则从 cwd 逐级向上找项目级配置：有 conf/resguard.runtime.toml（运行时副本）就用它，否则遇 conf/resguard.toml 先复制出副本再改用副本；再找 ~/.config/resguard/config.toml、/etc/resguard/config.toml，都没有就用默认值
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
     },

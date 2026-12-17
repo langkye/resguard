@@ -24,3 +24,6 @@ config.local.toml
 # 开发期运行产物（零配置直启；目录里只有这份说明文件入版本控制）
 /var/*
 !/var/README.md
+
+# 项目配置的运行时副本（daemon 首次使用项目配置时自动生成）
+/conf/resguard.runtime.toml
