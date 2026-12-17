@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use resguard_api::proto::{
     ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto,
-    HttpPatch, HttpView, MemoryView, StatusResponse,
+    HttpPatch, HttpView, MemoryPatch, MemoryView, StatusResponse,
 };
 use resguard_core::collector::{Collector, ProcIds, SampleResult};
 use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
@@ -274,6 +274,22 @@ impl DaemonCore {
             },
         );
         Ok(self.status().http)
+    }
+
+    /// `PUT /api/memory`（规格增量 §2.3）：同 `set_http`。内存控制律在主线程 tick 里读生效值，下一拍生效。
+    pub fn set_memory(&mut self, patch: &MemoryPatch, now_ms: i64) -> Result<MemoryView, ApiError> {
+        let written = self.settings.set_memory(patch);
+        self.after_write_back(written, now_ms);
+        self.emit(
+            now_ms,
+            "control",
+            if self.settings.memory().enabled {
+                "内存开关：开"
+            } else {
+                "内存开关：关"
+            },
+        );
+        Ok(self.status().memory)
     }
 
     /// 运行时修改写回之后（总览 §4）。写成了：把写进去的字节当一次配置重载——与 SIGHUP 同一条路，
@@ -1089,6 +1105,60 @@ mod tests {
         assert_eq!(kinds(&rig.tick()), ["info", "control"]);
         rig.core.report_listening(false, rig.now_ms);
         assert_eq!(kinds(&rig.tick()), ["info"]);
+    }
+
+    #[test]
+    fn the_memory_switch_is_written_back_and_announced() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        assert!(rig.core.status().memory.enabled, "夹具配置里内存控制默认开着");
+        let view = rig
+            .core
+            .set_memory(
+                &MemoryPatch {
+                    enabled: Patch::Set(Some(false)),
+                },
+                rig.now_ms,
+            )
+            .unwrap();
+        assert!(!view.enabled);
+        let text = std::fs::read_to_string(&rig.config_path).unwrap();
+        let parsed = config::parse(&text).unwrap();
+        assert!(!parsed.memory.enabled, "写回了配置文件：{text}");
+        // 写回之后的重载记一条 info；开关本身记一条 kind="control" 的「内存开关：关」
+        let events = rig.tick();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "control" && e.message.contains("内存开关：关")),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_memory_write_back_is_announced_as_an_error() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let obstacle = block_write_back(&rig.config_path);
+        let view = rig
+            .core
+            .set_memory(
+                &MemoryPatch {
+                    enabled: Patch::Set(Some(false)),
+                },
+                rig.now_ms,
+            )
+            .unwrap();
+        assert!(!view.enabled, "写不进去：内存里先生效");
+        assert!(!rig.core.status().memory.enabled);
+        std::fs::remove_dir(obstacle).unwrap();
+        let events = rig.tick();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "error" && e.message.contains("运行时修改写回配置文件失败")),
+            "{events:?}"
+        );
     }
 
     #[test]
