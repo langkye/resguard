@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use resguard_core::config::{self, Config, ConfigError};
 
 /// 系统级配置文件（README：`/etc/resguard/config.toml`）。
+#[cfg(unix)]
 pub const SYSTEM_CONFIG: &str = "/etc/resguard/config.toml";
 /// 用户配置目录下的相对位置。
 const USER_CONFIG: &str = "resguard/config.toml";
@@ -34,12 +35,31 @@ pub struct Env {
 
 impl Env {
     pub fn from_env() -> Self {
-        Self {
-            // 设了但是空的，按没设处理
-            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()),
-            home: std::env::var_os("HOME"),
-            system_config: PathBuf::from(SYSTEM_CONFIG),
-            cwd: std::env::current_dir().ok(),
+        #[cfg(unix)]
+        {
+            Self {
+                // 设了但是空的，按没设处理
+                xdg_config_home: std::env::var_os("XDG_CONFIG_HOME")
+                    .filter(|value| !value.is_empty()),
+                home: std::env::var_os("HOME"),
+                system_config: PathBuf::from(SYSTEM_CONFIG),
+                cwd: std::env::current_dir().ok(),
+            }
+        }
+        #[cfg(windows)]
+        {
+            // 用户级查找/写回目标用 %APPDATA%；`~` 展开（store.path）用 %LOCALAPPDATA%，
+            // 服务（系统实例）下 LOCALAPPDATA 缺失时退 %ProgramData%（规格 D9）。
+            let home = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("ProgramData"));
+            Self {
+                xdg_config_home: std::env::var_os("APPDATA").filter(|value| !value.is_empty()),
+                home,
+                // %ProgramData% 没设时是空路径：候选构造处会跳过它，不猜路径（规格 §6）
+                system_config: std::env::var_os("ProgramData")
+                    .map(|dir| PathBuf::from(dir).join("resguard").join("config.toml"))
+                    .unwrap_or_default(),
+                cwd: std::env::current_dir().ok(),
+            }
         }
     }
 }
@@ -85,12 +105,19 @@ pub enum Located {
     Defaults,
 }
 
-/// 是否以 root 运行（总览 D-19 的系统实例）。daemon 用它跳过项目级查找；`resguard config`
-/// 的本机解析沿用同一套保守——root 的 cwd 可能落在任意目录，不报来路不明的项目配置。
+/// 是否以系统身份运行（总览 D-19 的系统实例）。daemon 用它跳过项目级查找；`resguard config`
+/// 的本机解析沿用同一套保守——系统身份的 cwd 可能落在任意目录，不报来路不明的项目配置。
+/// unix=root；Windows=LocalSystem 服务账户（规格 §5）。
+#[cfg(unix)]
 pub fn is_root() -> bool {
     // SAFETY: geteuid 只读进程自己的有效用户号，不碰内存，哪儿都能调。
     let euid = unsafe { libc::geteuid() };
     euid == 0
+}
+
+#[cfg(windows)]
+pub fn is_root() -> bool {
+    super::paths::windows_only::is_system_instance()
 }
 
 /// 依次找：`--config` → cwd 逐级向上的项目级配置（每一级先 `conf/resguard.runtime.toml` 运行时副本、
@@ -160,7 +187,7 @@ fn candidate_paths(
             .map(ProjectHit::into_path)
             .into_iter()
             .chain(user_config(env))
-            .chain(std::iter::once(env.system_config.clone()))
+            .chain(system_candidates(env))
             .collect(),
     }
 }
@@ -277,16 +304,37 @@ fn make_runtime_copy(template: &Path, copy: &Path) -> Result<PathBuf, Unusable> 
     Ok(copy.to_path_buf())
 }
 
+/// 系统级候选。unix：固定路径，总是候选。
+/// Windows：`%ProgramData%` 没设时 system_config 是空的相对路径——跳过它，比猜路径诚实（规格 §6）。
+#[cfg(unix)]
+fn system_candidates(env: &Env) -> Option<PathBuf> {
+    Some(env.system_config.clone())
+}
+
+#[cfg(windows)]
+fn system_candidates(env: &Env) -> Option<PathBuf> {
+    env.system_config
+        .is_absolute()
+        .then(|| env.system_config.clone())
+}
+
 /// 用户配置的位置：`$XDG_CONFIG_HOME/resguard/config.toml`；没设就是 `~/.config/resguard/config.toml`。
 /// 两个环境变量都没有时没有用户级的位置，只剩系统级的那一个。
+///
+/// Windows：`%APPDATA%/resguard/config.toml`（规格 §6）；`%APPDATA%` 没设就没有用户级的位置。
 fn user_config(env: &Env) -> Option<PathBuf> {
     // 设了但是空的，按没设处理。判断放在这里而不只放在 `Env::from_env`：手工构造的 `Env` 也要守这条
     let dir = match env.xdg_config_home.as_deref().filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
+        // unix：`$XDG_CONFIG_HOME` 没设退 `~/.config`
+        #[cfg(unix)]
         None => env
             .home
             .as_ref()
             .map(|home| PathBuf::from(home).join(".config"))?,
+        // Windows：没有用户级的位置
+        #[cfg(windows)]
+        None => return None,
     };
     Some(dir.join(USER_CONFIG))
 }
@@ -294,12 +342,20 @@ fn user_config(env: &Env) -> Option<PathBuf> {
 /// 运行时修改写回到哪个文件（总览 §4）。启动时读到了配置文件的，写回的就是那个文件，不用到这里来；
 /// 这里定的是启动时哪里都没有配置文件时、第一次写回新建在哪：
 ///
-/// - 系统实例（以 root 运行，总览 D-19）：系统级位置。
-/// - 用户实例：自己配置目录里的位置，不去动 `/etc`。既没有 `$XDG_CONFIG_HOME` 也没有 `HOME` 时没有地方可写，
-///   返回 `None`：运行时修改只在内存里生效（Task 24 的 `WriteError::Nowhere`）。
+/// - 系统实例（unix=root，Windows=LocalSystem，总览 D-19）：系统级位置（Windows 上
+///   `%ProgramData%` 没设时没有地方可写，返回 `None`）。
+/// - 用户实例：自己配置目录里的位置，不去动系统级的那份。unix 既没有 `$XDG_CONFIG_HOME` 也没有 `HOME`
+///   （Windows 没有 `%APPDATA%`）时没有地方可写，返回 `None`：运行时修改只在内存里生效
+///   （Task 24 的 `WriteError::Nowhere`）。
 pub fn write_target(env: &Env, system: bool) -> Option<PathBuf> {
     if system {
+        #[cfg(unix)]
         return Some(PathBuf::from(SYSTEM_CONFIG));
+        #[cfg(windows)]
+        return env
+            .system_config
+            .is_absolute()
+            .then(|| env.system_config.clone());
     }
     user_config(env)
 }
@@ -421,6 +477,8 @@ mod tests {
         );
     }
 
+    // Windows 没有 `~/.config` 回退（用户级只认 %APPDATA%）：回退语义相关用例只跑 unix
+    #[cfg(unix)]
     #[test]
     fn xdg_config_home_beats_home_and_home_beats_the_system_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -480,6 +538,7 @@ mod tests {
         assert_eq!(resolve(None, &env), Ok(Source::Defaults));
     }
 
+    #[cfg(unix)]
     #[test]
     fn without_a_cwd_the_project_lookup_is_skipped_entirely() {
         let dir = tempfile::tempdir().unwrap();
@@ -509,6 +568,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_broken_file_stops_the_search_instead_of_falling_through() {
         let dir = tempfile::tempdir().unwrap();
@@ -524,6 +584,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_system_instance_writes_to_the_system_file_and_a_user_instance_to_their_own_directory() {
         let dir = tempfile::tempdir().unwrap();

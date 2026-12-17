@@ -216,6 +216,14 @@ pub mod windows_only {
             })
             .unwrap_or_default()
     }
+
+    /// 管道此刻可不可连（与客户端连接同一条探测路径：`ClientOptions::open`）。
+    /// 名单里有、但连不上的管道（实例已退出）不算「在运行」。
+    pub fn pipe_is_listening(path: &std::path::Path) -> bool {
+        tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(path)
+            .is_ok()
+    }
 }
 
 #[cfg(all(test, unix))]

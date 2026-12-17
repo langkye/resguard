@@ -1,4 +1,5 @@
-//! `resguard daemon` 的装配（架构说明 §5）：读配置 → 拿单实例锁 → 每秒一拍，直到 SIGTERM / SIGINT。
+//! `resguard daemon` 的装配（架构说明 §5）：读配置 → 拿单实例锁 → 每秒一拍，直到退出触发
+//! （unix：SIGTERM/SIGINT；Windows：Ctrl+C / Ctrl+Break / 服务停止请求，规格 §5）。
 //!
 //! 这里只做接线。规则都在各自的模块里：控制与存储在 `DaemonCore`，监听在 `serve`，单实例在 `lock`，配置文件在 `config_file`。
 
@@ -10,7 +11,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(unix)]
 use tokio::signal::unix::{signal, Signal, SignalKind};
+#[cfg(windows)]
+use tokio::signal::windows::{ctrl_break, ctrl_c, CtrlBreak, CtrlC};
 use tokio::sync::mpsc;
 
 use resguard_api::{proto::Backend, router::api_router, web};
@@ -63,7 +67,7 @@ fn failed(error: impl fmt::Display) -> ExitCode {
 /// 服务开始之前准备好的一切。
 struct Ready {
     shared: Arc<DaemonShared>,
-    /// socket 路径。绑定放在 `serve_unix` 里：tokio 的监听器只能在运行时里建。
+    /// socket 路径。绑定放在 `serve_local` 里：tokio 的监听器只能在运行时里建。
     socket: PathBuf,
     /// HTTP 的监听地址。配置重载不会改它（`api.http_listen` 要重启才生效）。
     listen: String,
@@ -80,7 +84,7 @@ struct Ready {
 enum StartError {
     /// 找到了配置文件，但它读不了或不合法。
     Config(Unusable),
-    /// `store.path` 以 `~` 开头，但环境里没有 `HOME`。
+    /// `store.path` 以 `~` 开头，但环境里没有可展开它的目录。
     NoHome,
     Lock(LockError),
     Io(String),
@@ -123,19 +127,25 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
                 )
             }
         };
-    // 先拿锁，再做别的（定案 M3）：同一目录已有实例时不留下任何痕迹
-    let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
-    let runtime_dir = paths::runtime_dir(xdg_runtime_dir.as_deref());
-    // 已裁定：daemon 自动创建运行时目录的末级（0700）；$XDG_RUNTIME_DIR 没设（回退 /run）时不建——/run 由系统提供
-    paths::ensure_runtime_dir(
-        &runtime_dir,
-        xdg_runtime_dir
-            .as_deref()
-            .filter(|dir| !dir.is_empty())
-            .is_some(),
-    )
-    .map_err(StartError::Io)?;
-    let instance = lock::acquire(&runtime_dir).map_err(StartError::Lock)?;
+    // 先拿锁，再做别的（定案 M3）：同一实例已在运行时不留下任何痕迹
+    #[cfg(unix)]
+    let instance = {
+        let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        let runtime_dir = paths::runtime_dir(xdg_runtime_dir.as_deref());
+        // 已裁定：daemon 自动创建运行时目录的末级（0700）；$XDG_RUNTIME_DIR 没设（回退 /run）时不建——/run 由系统提供
+        paths::ensure_runtime_dir(
+            &runtime_dir,
+            xdg_runtime_dir
+                .as_deref()
+                .filter(|dir| !dir.is_empty())
+                .is_some(),
+        )
+        .map_err(StartError::Io)?;
+        lock::acquire(&runtime_dir).map_err(StartError::Lock)?
+    };
+    // Windows 没有运行时目录：命名互斥量即运行时位置（规格 §5）
+    #[cfg(windows)]
+    let instance = lock::acquire_windows().map_err(StartError::Lock)?;
     let store_path = resolve_store_path(
         &config.store.path,
         config_file.as_deref(),
@@ -224,40 +234,122 @@ fn normalize_lexically(path: &Path) -> PathBuf {
     reduced
 }
 
-/// 别的运行时目录里还有实例在运行（定案 M3）：只告警，不拒绝启动。
+/// 别的实例还在运行（定案 M3）：只告警，不拒绝启动。
 /// 两个实例各按各的目标调同一台机器的 CPU，会互相拉扯。
 fn warn_foreign_instances(own_socket: &Path) {
-    let others = paths::foreign_instances(own_socket);
+    let others = foreign_instances(own_socket);
     if !others.is_empty() {
         let listed = others
             .iter()
             .map(|path| path.display().to_string())
             .collect::<Vec<_>>()
             .join("、");
-        eprintln!("resguard: 另外的运行时目录里还有 ResGuard 实例在运行（{listed}）。它们会各自调同一台机器的 CPU，建议只留一个。");
+        eprintln!("resguard: 另外还有 ResGuard 实例在运行（{listed}）。它们会各自调同一台机器的 CPU，建议只留一个。");
     }
 }
 
-/// 要处理的三个信号。`Signal` 的 `recv` 要 `&mut`，放进结构体免得在主循环里到处借用。
+/// unix：扫别的运行时目录里的 socket 文件。
+#[cfg(unix)]
+fn foreign_instances(own_socket: &Path) -> Vec<PathBuf> {
+    paths::foreign_instances(own_socket)
+}
+
+/// Windows：扫 `\\.\pipe\` 里同基名的其他管道，再用与客户端同一条路径试连——
+/// 连不上的（实例已退出）不算在运行。
+#[cfg(windows)]
+fn foreign_instances(own_socket: &Path) -> Vec<PathBuf> {
+    paths::windows_only::other_pipes(own_socket)
+        .into_iter()
+        .filter(|pipe| paths::windows_only::pipe_is_listening(pipe))
+        .collect()
+}
+
+/// 平台提供的信号面（规格 §5「关停源由平台提供」）。各平台的流要 `&mut` 才能收，放进结构体。
 struct Signals {
+    #[cfg(unix)]
     hangup: Signal,
+    #[cfg(unix)]
     terminate: Signal,
+    #[cfg(unix)]
     interrupt: Signal,
+    #[cfg(windows)]
+    ctrl_c: CtrlC,
+    #[cfg(windows)]
+    ctrl_break: CtrlBreak,
+    #[cfg(windows)]
+    service_stop: mpsc::UnboundedReceiver<()>,
 }
 
 impl Signals {
     /// 只能在运行时里调用。
     fn install() -> io::Result<Self> {
-        Ok(Self {
-            hangup: signal(SignalKind::hangup())?,
-            terminate: signal(SignalKind::terminate())?,
-            interrupt: signal(SignalKind::interrupt())?,
-        })
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                hangup: signal(SignalKind::hangup())?,
+                terminate: signal(SignalKind::terminate())?,
+                interrupt: signal(SignalKind::interrupt())?,
+            })
+        }
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::unbounded_channel();
+            // set 失败说明已经装过一次（测试场景）：新的 rx 没登记 sender，服务停止信号发不进来，
+            // 但 Ctrl+C / Ctrl+Break 仍然有效
+            let _ = SERVICE_STOP.set(tx);
+            Ok(Self {
+                ctrl_c: ctrl_c()?,
+                ctrl_break: ctrl_break()?,
+                service_stop: rx,
+            })
+        }
     }
 }
 
-/// 主循环：每秒一拍；HTTP 按应有状态启停；Unix socket 常驻；SIGHUP 与文件监听重载配置。
-/// SIGTERM / SIGINT 到了就走退出流程。
+/// 主循环要响应的信号事件。重载与退出分开，主循环才好在同一次 select 里各走各路。
+#[derive(Debug)]
+enum SignalEvent {
+    Reload,
+    Stop,
+}
+
+/// 等下一个信号事件（一个 `&mut` 借用收齐本平台全部信号源）。
+/// Windows 没有 SIGHUP：重载只靠文件监听，这里只出 `Stop`（规格 D8）。
+async fn next_signal(signals: &mut Signals) -> SignalEvent {
+    #[cfg(unix)]
+    {
+        tokio::select! {
+            _ = signals.hangup.recv() => SignalEvent::Reload,
+            _ = signals.terminate.recv() => SignalEvent::Stop,
+            _ = signals.interrupt.recv() => SignalEvent::Stop,
+        }
+    }
+    #[cfg(windows)]
+    {
+        tokio::select! {
+            _ = signals.ctrl_c.recv() => SignalEvent::Stop,
+            _ = signals.ctrl_break.recv() => SignalEvent::Stop,
+            // 服务停止（SCM 处理器经 service_stop_sender 发来，Task 10）
+            Some(()) = signals.service_stop.recv() => SignalEvent::Stop,
+        }
+    }
+}
+
+/// SCM 停止处理器（Task 10）往这里发「请退出」，`next_signal` 消费它。
+#[cfg(windows)]
+static SERVICE_STOP: std::sync::OnceLock<mpsc::UnboundedSender<()>> = std::sync::OnceLock::new();
+
+/// 服务代码里的停止处理器要用它发信号；`Signals::install` 之前就要 sender（理论上不会）时，
+/// 兜底建一个没人收的通道。
+#[cfg(windows)]
+pub fn service_stop_sender() -> mpsc::UnboundedSender<()> {
+    SERVICE_STOP
+        .get_or_init(|| mpsc::unbounded_channel().0)
+        .clone()
+}
+
+/// 主循环：每秒一拍；HTTP 按应有状态启停；本地通道常驻；SIGHUP 与文件监听重载配置（Windows 只有后者）。
+/// 退出触发到了就走退出流程。
 async fn serve_until_signal(ready: Ready) -> ExitCode {
     // 只借不拆：`ready` 要整体活到函数结束，单实例锁才不会在服务中途被放开
     let Ready {
@@ -278,11 +370,11 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
     let _watcher = watch_config(config_file.as_deref(), move || {
         let _ = reload_tx.send(());
     });
-    // 两个路由（架构说明 §6）：Unix socket 上只有 API；网页连 API 一起走 HTTP
-    // 这里 `Arc::clone(shared)` 不行：泛型推断处不做 unsize 强转，还是得经 `shared.clone()`
+    // 两个路由（架构说明 §6）：本地通道上只有 API；网页连 API 一起走 HTTP
+    // 计划写成 `Arc::clone(shared)`：泛型推断处不做 unsize 强转，还是得经 `shared.clone()`
     let backend: Arc<dyn Backend> = shared.clone();
-    let unix = serve::serve_unix(socket, api_router(Arc::clone(&backend)));
-    tokio::pin!(unix);
+    let local = serve::serve_local(socket.clone(), api_router(Arc::clone(&backend)));
+    tokio::pin!(local);
     let http = serve::supervise_http(
         shared.http_wanted(),
         listen,
@@ -302,19 +394,20 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
                 DaemonShared::print(&events);
             }
             // 两条路都落到 reload：内容没变不重载，非法配置保留旧配置（都在 reload_config 里）
-            _ = signals.hangup.recv() => reload(shared, config_file.as_deref()),
+            event = next_signal(&mut signals) => match event {
+                SignalEvent::Reload => reload(shared, config_file.as_deref()),
+                SignalEvent::Stop => break None,
+            },
             Some(()) = reload_rx.recv() => reload(shared, config_file.as_deref()),
-            _ = signals.terminate.recv() => break None,
-            _ = signals.interrupt.recv() => break None,
             // 两个服务自己返回都是意外的（一般的 accept 错误 axum 自己重试）。
-            // 没有它们守护进程就失控了：退出，交给 systemd 重启
-            served = &mut unix => break Some(format!("Unix socket 服务意外停止：{}", stopped(served))),
+            // 没有它们守护进程就失控了：退出，交给 systemd/服务管理器重启
+            served = &mut local => break Some(format!("本地通道服务意外停止：{}", stopped(served))),
             _ = &mut http => break Some("HTTP 启停循环意外结束".to_owned()),
         }
     };
 
     // 退出流程（架构说明 §5）：结束全部子进程 → 落盘，目标 2 秒内。
-    // 函数返回时两个服务的 Future 被丢弃，socket 文件随之删除；最后才放开单实例锁。
+    // 函数返回时两个服务的 Future 被丢弃，socket/管道随之关闭（unix 的 socket 文件一并删除）；最后才放开单实例锁。
     let events = shared.shutdown(now_ms());
     DaemonShared::print(&events);
     match failure {
@@ -343,8 +436,13 @@ fn watch_config(
     match config::watch::spawn(path.to_path_buf(), WATCH_QUIET, on_change) {
         Ok(watcher) => Some(watcher),
         Err(error) => {
+            // Windows 没有 SIGHUP：监听起不来就只能重启进程重载（规格 D8）
+            #[cfg(unix)]
+            let hint = "改完配置后用 SIGHUP 重载";
+            #[cfg(windows)]
+            let hint = "改完配置后重启进程重载";
             eprintln!(
-                "resguard: 监听不了配置文件所在的目录（{}）：{error}。改完配置后用 SIGHUP 重载",
+                "resguard: 监听不了配置文件所在的目录（{}）：{error}。{hint}",
                 path.display()
             );
             None
@@ -468,5 +566,29 @@ mod tests {
             normalize_lexically(Path::new("/repo/var/data/history.db")),
             PathBuf::from("/repo/var/data/history.db")
         );
+    }
+}
+
+#[cfg(windows)]
+mod windows_tests {
+    use super::*;
+
+    /// 服务停止通道发一次「请退出」，`next_signal` 在超时内给出 Stop。
+    #[test]
+    fn service_stop_wakes_the_signal_source_up() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut signals = Signals::install().unwrap();
+                let sender = service_stop_sender();
+                sender.send(()).unwrap();
+                let event =
+                    tokio::time::timeout(Duration::from_millis(100), next_signal(&mut signals))
+                        .await
+                        .expect("服务停止应触发信号源");
+                assert!(matches!(event, SignalEvent::Stop), "{event:?}");
+            });
     }
 }

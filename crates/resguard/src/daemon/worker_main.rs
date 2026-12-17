@@ -1,21 +1,28 @@
 //! `resguard worker` 子命令的入口：守护进程把自己再拉起来一次，扮演 CPU worker 或内存 holder。
 //! 这里是子进程一侧的最后一道安全闸（规格 §7）：设不了 nice / oom_score_adj 就不干活。
+//! Windows 第一步不支持负载维持（规格 §10-2）：worker 在本平台拒绝启动。
 
+#[cfg(not(windows))]
 use std::io;
+#[cfg(not(windows))]
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 use resguard_core::load;
+#[cfg(not(windows))]
 use resguard_core::load::{clock::SystemClock, cpu_worker, lines, mem_holder, region::HoldRegion};
 
 /// 正常退出。
+#[cfg(not(windows))]
 pub const EXIT_OK: i32 = 0;
 /// 申请或持有内存失败。守护进程按定案 M1 处理。
+#[cfg(not(windows))]
 pub const EXIT_HOLD_FAILED: i32 = 1;
 /// 准备工作失败（设不了 nice / oom_score_adj、建不了持有区）：没干活就退出。
 pub const EXIT_SETUP_FAILED: i32 = 2;
 
 /// holder 每个 tick 读一次 RSS、回报一行，与守护进程的采样同节拍。
+#[cfg(not(windows))]
 const HOLDER_TICK: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -26,17 +33,28 @@ pub enum WorkerRole {
 
 /// 子进程的 main：返回退出码。
 pub fn run(role: WorkerRole, block_size: Option<usize>, parent: Option<u32>) -> i32 {
-    watch_parent(parent);
-    match (role, block_size) {
-        (WorkerRole::Cpu, _) => run_cpu(),
-        (WorkerRole::Mem, Some(block_size)) => run_mem(block_size),
-        (WorkerRole::Mem, None) => {
-            eprintln!("resguard worker: --role mem 需要 --block-size");
-            EXIT_SETUP_FAILED
+    // Windows 第一步不支持负载维持（规格 §10-2）：worker 拒绝启动，任何人都不能在本平台拉起 worker
+    #[cfg(windows)]
+    {
+        let _ = (role, block_size, parent);
+        eprintln!("resguard worker: Windows 第一步不支持负载维持（worker 不能在本平台运行）");
+        return EXIT_SETUP_FAILED;
+    }
+    #[cfg(not(windows))]
+    {
+        watch_parent(parent);
+        match (role, block_size) {
+            (WorkerRole::Cpu, _) => run_cpu(),
+            (WorkerRole::Mem, Some(block_size)) => run_mem(block_size),
+            (WorkerRole::Mem, None) => {
+                eprintln!("resguard worker: --role mem 需要 --block-size");
+                EXIT_SETUP_FAILED
+            }
         }
     }
 }
 
+#[cfg(not(windows))]
 fn run_cpu() -> i32 {
     if let Err(e) = cpu_worker::apply_nice(cpu_worker::WORKER_NICE) {
         eprintln!(
@@ -52,6 +70,7 @@ fn run_cpu() -> i32 {
     }
 }
 
+#[cfg(not(windows))]
 fn run_mem(block_size: usize) -> i32 {
     if let Err(e) = mem_holder::apply_oom_score_adj() {
         eprintln!("resguard worker: 设不了 oom_score_adj，不持有内存：{e}");
@@ -86,5 +105,5 @@ fn watch_parent(parent: Option<u32>) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 fn watch_parent(_parent: Option<u32>) {}

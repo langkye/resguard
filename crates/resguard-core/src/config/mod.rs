@@ -115,7 +115,12 @@ pub struct StoreSection {
 impl Default for StoreSection {
     fn default() -> Self {
         Self {
+            // unix：`~` 按 HOME 展开到 ~/.local/share/resguard/；
+            // Windows：按 %LOCALAPPDATA%（服务下退 %ProgramData%）展开（规格 D9）
+            #[cfg(not(windows))]
             path: "~/.local/share/resguard/history.db".into(),
+            #[cfg(windows)]
+            path: "~/resguard/history.db".into(),
             retention_days: 7,
             auto_cleanup: true,
         }
@@ -505,7 +510,8 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
-    /// 与仓库首页「配置」一节的示例逐项一致（去掉注释）。
+    /// 与仓库首页「配置」一节的示例逐项一致（去掉注释）。store.path 的默认值按平台分叉（规格 D9）。
+    #[cfg(not(windows))]
     const README: &str = r#"
 [control]
 enabled = true
@@ -522,6 +528,31 @@ safety_floor_percent = 12.0
 
 [store]
 path = "~/.local/share/resguard/history.db"
+retention_days = 7
+auto_cleanup = true
+
+[api]
+http_enabled = true
+http_listen = "127.0.0.1:7788"
+"#;
+
+    #[cfg(windows)]
+    const README: &str = r#"
+[control]
+enabled = true
+target_cpu = 30.0
+deadband = 5.0
+max_workers = 0
+max_cpu_share = 0.0
+
+[memory]
+enabled = true
+target_percent = 40.0
+deadband_percent = 3.0
+safety_floor_percent = 12.0
+
+[store]
+path = "~/resguard/history.db"
 retention_days = 7
 auto_cleanup = true
 
