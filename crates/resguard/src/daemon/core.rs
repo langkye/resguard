@@ -276,19 +276,20 @@ impl DaemonCore {
         Ok(self.status().http)
     }
 
-    /// `PUT /api/memory`（规格增量 §2.3）：同 `set_http`。内存控制律在主线程 tick 里读生效值，下一拍生效。
-    /// 目标开放后（2026-12-17）与 `set_control` 同一条校验路：越界被拒（400），文件不动（400 的测试在 Task 6）。
+    /// `PUT /api/memory`（规格增量 §2.3）：与 `control` 同一条路——先写回配置文件再走一次重载；
+    /// 写不进去就只在内存里生效。目标与开关共用 `config::validate` 的一套规则（与 CPU 目标同款），
+    /// 越界的值被拒（400），文件不动，也不记事件。
     pub fn set_memory(&mut self, patch: &MemoryPatch, now_ms: i64) -> Result<MemoryView, ApiError> {
         let written = self.settings.set_memory(patch).map_err(config_error)?;
         self.after_write_back(written, now_ms);
+        let memory = self.settings.memory();
         self.emit(
             now_ms,
             "control",
-            if self.settings.memory().enabled {
-                "内存开关：开"
-            } else {
-                "内存开关：关"
-            },
+            format!(
+                "内存控制更新：enabled = {}，target_percent = {:.1}",
+                memory.enabled, memory.target_percent
+            ),
         );
         Ok(self.status().memory)
     }
@@ -1130,13 +1131,77 @@ mod tests {
         let text = std::fs::read_to_string(&rig.config_path).unwrap();
         let parsed = config::parse(&text).unwrap();
         assert!(!parsed.memory.enabled, "写回了配置文件：{text}");
-        // 写回之后的重载记一条 info；开关本身记一条 kind="control" 的「内存开关：关」
+        // 写回之后的重载记一条 info；开关本身记一条 kind="control" 的对称文案（2026-12-17 起带 target_percent）
         let events = rig.tick();
         assert!(
             events
                 .iter()
-                .any(|e| e.kind == "control" && e.message.contains("内存开关：关")),
+                .any(|e| e.kind == "control" && e.message.contains("内存控制更新：enabled = false")),
             "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_new_memory_target_is_written_back_and_announced() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let view = rig
+            .core
+            .set_memory(
+                &MemoryPatch {
+                    enabled: Patch::Keep,
+                    target_percent: Patch::Set(Some(50.0)),
+                },
+                rig.now_ms,
+            )
+            .unwrap();
+        assert_eq!(view.target_percent, 50.0);
+        let text = std::fs::read_to_string(&rig.config_path).unwrap();
+        assert!(text.contains("target_percent = 50.0"), "{text}");
+        // 写回之后的重载记一条 info；命令本身记一条新文案的 control
+        let events = rig.tick();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "info" && e.message.contains("配置已重载")),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|e| e.kind == "control"
+                && e.message
+                    .contains("内存控制更新：enabled = true，target_percent = 50.0")),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_memory_target_is_rejected_and_leaves_no_trace() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        let error = rig
+            .core
+            .set_memory(
+                &MemoryPatch {
+                    enabled: Patch::Keep,
+                    target_percent: Patch::Set(Some(85.0)),
+                },
+                rig.now_ms,
+            )
+            .unwrap_err();
+        // 文案来自 `config::validate`：API 与配置文件报的是同一套错
+        assert_eq!(
+            error,
+            ApiError::bad_request(
+                "memory.target_percent",
+                "target_percent + safety_floor_percent 须不超过 92"
+            )
+        );
+        assert!(rig.tick().is_empty(), "被拒的命令不记事件");
+        assert_eq!(rig.core.status().memory.target_percent, 40.0);
+        assert_eq!(
+            std::fs::read_to_string(&rig.config_path).unwrap(),
+            CONFIG,
+            "被拒的请求不碰文件"
         );
     }
 
