@@ -15,7 +15,7 @@ use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigErro
 use resguard_core::controller::{
     cpu, memory, ControlDecision, Controller, MAX_CONSECUTIVE_FAILURES,
 };
-use resguard_core::load::manager::{LoadCommand, LoadEvent, LoadManager};
+use resguard_core::load::{LoadCommand, LoadEvent, LoadManager};
 use resguard_core::model::Snapshot;
 use resguard_core::store::resilient::{Notice, StoreHandle};
 use resguard_core::store::StoreError;
