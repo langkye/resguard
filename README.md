@@ -69,6 +69,7 @@ resguard daemon [--config PATH]     # 守护进程，前台运行，交给 syste
 resguard tui                         # 终端面板
 resguard status [--json]             # 一次性查询，适合脚本
 resguard http on|off                 # 开关 HTTP 服务
+resguard memory on|off               # 开关内存维持
 resguard cleanup [--older-than DAYS] # 手动清理历史数据
 resguard worker --role cpu|mem       # 内部使用：负载子进程
 ```

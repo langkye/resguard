@@ -204,6 +204,7 @@ Unix socket 和 HTTP 共用同一套路由。
 | GET | `/api/events?limit=` | 最近事件 |
 | PUT | `/api/control` | 启停维持 `{"enabled":true}`；改目标 `{"target_cpu":30}` |
 | PUT | `/api/http` | 开关 HTTP `{"enabled":false}` |
+| PUT | `/api/memory` | 开关内存维持 `{"enabled":true}` |
 | POST | `/api/cleanup` | 手动触发保留期清理 |
 | GET | `/` | 内嵌网页（仅 HTTP） |
 
