@@ -81,6 +81,7 @@ pub fn other_sockets(own_socket: &Path) -> Vec<PathBuf> {
 }
 
 /// 这些 socket 里正在监听的那些。连得上就是在监听；残留的 socket 文件连不上，不算。
+#[cfg(unix)]
 pub fn listening(sockets: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     sockets
         .into_iter()
@@ -89,6 +90,7 @@ pub fn listening(sockets: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 /// 别的运行时目录里正在运行的实例（定案 M3 第 3 点：只探测，不拒绝启动）。
+#[cfg(unix)]
 pub fn foreign_instances(own_socket: &Path) -> Vec<PathBuf> {
     listening(other_sockets(own_socket))
 }
@@ -216,7 +218,7 @@ pub mod windows_only {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

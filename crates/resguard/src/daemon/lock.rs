@@ -1,18 +1,23 @@
-//! 单实例保护（定案 M3）：先在运行时目录的锁文件上 flock，拿到锁之后才创建或清理 socket 文件。
-//! 拿不到锁说明这个目录已有实例在运行：放弃启动，不碰 socket 文件。
+//! 单实例保护（定案 M3）：Unix 在运行时目录的锁文件上 flock；Windows 用命名互斥量（规格 §5）。
+//! 拿不到锁说明已有实例在运行：放弃启动，不碰 socket 文件（Unix）或管道（Windows）。
 
 use std::fmt;
-use std::fs::{File, OpenOptions};
-use std::io;
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
+use std::os::unix::io::AsRawFd;
 
 use super::paths;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LockError {
-    /// 这个目录里已有实例在运行。附它的 socket 路径。
+    /// 已有实例在运行。附它的 socket 路径；Windows 上附管道名。
     AlreadyRunning(PathBuf),
     Io(String),
 }
@@ -22,7 +27,7 @@ impl fmt::Display for LockError {
         match self {
             LockError::AlreadyRunning(path) => write!(
                 f,
-                "运行时目录里已有 ResGuard 实例在运行（{}），不重复启动",
+                "已有 ResGuard 实例在运行（{}），不重复启动",
                 path.display()
             ),
             LockError::Io(message) => write!(f, "{message}"),
@@ -30,11 +35,14 @@ impl fmt::Display for LockError {
     }
 }
 
-/// 持有锁的句柄。丢弃即释放锁；`socket_path()` 是之后应当绑定的路径。
+/// 持有锁的句柄。丢弃即释放锁；`socket_path()` 是之后应当绑定的路径（Unix=socket 文件、Windows=管道名）。
 #[derive(Debug)]
 pub struct InstanceLock {
     /// 只为持锁而活着：句柄不关，flock 就在，丢弃即释放。没有读它的地方，所以带下划线。
+    #[cfg(unix)]
     _file: File,
+    #[cfg(windows)]
+    _handle: HandleBox,
     socket_path: PathBuf,
 }
 
@@ -44,7 +52,20 @@ impl InstanceLock {
     }
 }
 
+/// 裸句柄的 RAII 收口：丢弃即 CloseHandle。
+#[cfg(windows)]
+struct HandleBox(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for HandleBox {
+    fn drop(&mut self) {
+        // SAFETY: 每个句柄只在这里关一次。
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
 /// 拿锁并清场。失败时不碰 socket 文件。
+#[cfg(unix)]
 pub fn acquire(runtime_dir: &Path) -> Result<InstanceLock, LockError> {
     let lock_path = paths::lock_path(runtime_dir);
     let file = OpenOptions::new()
@@ -100,7 +121,54 @@ pub fn acquire(runtime_dir: &Path) -> Result<InstanceLock, LockError> {
     })
 }
 
-#[cfg(test)]
+/// Windows：命名互斥量做单实例保护（规格 §5）。`Global\` 前缀统一会话命名空间——
+/// 服务（会话 0，默认全局命名空间）与用户会话（默认会话内）不加前缀会互不可见、双实例并存。
+/// 已核实：内核对象的 Global 前缀只需特权的是文件映射与符号链接，互斥量不需要。
+#[cfg(windows)]
+pub fn acquire_windows() -> Result<InstanceLock, LockError> {
+    use windows_sys::Win32::Foundation::{GetLastError, WAIT_ABANDONED};
+    use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+
+    let base = paths::windows_only::runtime_base();
+    let system = paths::windows_only::is_system_instance();
+    let sid_part = if system {
+        "system".to_owned()
+    } else {
+        paths::windows_only::own_sid().map_err(LockError::Io)?
+    };
+    let pipe = if system {
+        std::path::PathBuf::from(paths::windows_only::system_pipe_name())
+    } else {
+        std::path::PathBuf::from(paths::windows_only::user_pipe_name().map_err(LockError::Io)?)
+    };
+    let mutex_name = wide(&format!("Global\\{base}-instance-{sid_part}"));
+    // SAFETY: mutex_name 是本函数构造的以 NUL 结尾的宽字符串；句柄由 HandleBox 收口。
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
+    if handle.is_null() {
+        return Err(LockError::Io(format!("CreateMutexW 失败：{}", unsafe {
+            GetLastError()
+        })));
+    }
+    // SAFETY: handle 是刚创建的互斥量句柄；0 超时 = 立即返回。
+    let wait = unsafe { WaitForSingleObject(handle, 0) };
+    if wait != 0 && wait != WAIT_ABANDONED {
+        drop(HandleBox(handle));
+        return Err(LockError::AlreadyRunning(pipe));
+    }
+    // WAIT_ABANDONED：持有者崩溃，内核已把所有权交给我们，视为获得（规格 §5）。
+    Ok(InstanceLock {
+        _handle: HandleBox(handle),
+        socket_path: pipe,
+    })
+}
+
+/// str → 以 NUL 结尾的宽字符串（CreateMutexW 的入参要 NUL 结尾）。
+#[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -177,5 +245,46 @@ mod tests {
             matches!(error, LockError::Io(_)),
             "不替用户新建目录：运行时目录应当由系统提供，实际 {error:?}"
         );
+    }
+}
+
+#[cfg(windows)]
+mod windows_tests {
+    use super::*;
+    use crate::daemon::paths::{windows_only, RUNTIME_BASE_ENV};
+
+    #[test]
+    fn the_mutex_is_exclusive_within_the_base_and_freed_on_drop() {
+        std::env::set_var(
+            RUNTIME_BASE_ENV,
+            format!("resguard-test-{}", std::process::id()),
+        );
+        let first = acquire_windows().unwrap();
+        let again = acquire_windows().unwrap_err();
+        assert!(matches!(again, LockError::AlreadyRunning(_)), "{again:?}");
+        drop(first);
+        assert!(acquire_windows().is_ok(), "句柄关闭后可以再拿");
+        std::env::remove_var(RUNTIME_BASE_ENV);
+    }
+
+    #[test]
+    fn the_error_carries_the_pipe_name() {
+        std::env::set_var(
+            RUNTIME_BASE_ENV,
+            format!("resguard-test-{}", std::process::id()),
+        );
+        let lock = acquire_windows().unwrap();
+        let error = acquire_windows().unwrap_err();
+        if let LockError::AlreadyRunning(path) = error {
+            assert_eq!(
+                path,
+                lock.socket_path().to_path_buf(),
+                "报告的是既有实例的管道名"
+            );
+        } else {
+            panic!("应为 AlreadyRunning");
+        }
+        drop(lock);
+        std::env::remove_var(RUNTIME_BASE_ENV);
     }
 }
