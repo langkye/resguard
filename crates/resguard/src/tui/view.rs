@@ -10,7 +10,7 @@ use ratatui::widgets::{Axis, Block, Chart, Dataset, GraphType, Paragraph};
 use ratatui::Frame;
 use resguard_api::proto::{HistoryPointDto, HttpView, StatusResponse};
 
-use super::model::{Model, Window};
+use super::model::{Model, View, Window};
 use super::theme;
 use crate::fmt::{bytes, pct, ratio, zone_label};
 use crate::timefmt;
@@ -20,8 +20,16 @@ const METER_WIDTH: u16 = 17;
 /// 各核条形图最多占几行：核很多的机器只画排得下的前几个，把高度留给图表。
 const MAX_METER_ROWS: usize = 4;
 
-/// 画一帧。`now_ms` 是「现在」，也就是历史图的右端。
+/// 画一帧：展示视图沿用既有布局；设置视图是三组开关与提示。
 pub fn draw(frame: &mut Frame, model: &Model, now_ms: i64) {
+    match model.view {
+        View::Dash => draw_dash(frame, model, now_ms),
+        View::Settings => draw_settings(frame, model),
+    }
+}
+
+/// 展示视图：标题行、状态两行、CPU 趋势图、内存趋势图、各核条形图、事件列表、快捷键行。
+fn draw_dash(frame: &mut Frame, model: &Model, now_ms: i64) {
     let cores = core_percents(model);
     let [header, state, cpu, memory, meters, events_title, events, keys] = Layout::vertical([
         Constraint::Length(1),
@@ -45,6 +53,94 @@ pub fn draw(frame: &mut Frame, model: &Model, now_ms: i64) {
     frame.render_widget(Paragraph::new("事件（新的在前）"), events_title);
     frame.render_widget(event_lines(model), events);
     frame.render_widget(keys_line(), keys);
+}
+
+/// 设置视图：标题、CPU／内存／HTTP 三组开关与提示、全局快捷键行（规格 §4.2）。
+fn draw_settings(frame: &mut Frame, model: &Model) {
+    let [header, cpu, memory, http, _hint, keys] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(2),
+        Constraint::Length(2),
+        Constraint::Length(3),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+    frame.render_widget(settings_header(model), header);
+    frame.render_widget(cpu_group(model), cpu);
+    frame.render_widget(memory_group(model), memory);
+    frame.render_widget(http_group(model), http);
+    frame.render_widget(keys_line(), keys);
+}
+
+/// 设置视图的标题行；状态未到时第二行说明在等什么。
+fn settings_header(model: &Model) -> Paragraph<'static> {
+    let mut lines = vec![Line::from(Span::styled(
+        "ResGuard 设置",
+        Style::new().add_modifier(Modifier::BOLD),
+    ))];
+    if model.status.is_none() {
+        lines.push(Line::from("还没有拿到守护进程的状态"));
+    }
+    Paragraph::new(lines)
+}
+
+/// 设置视图里的一组：名字、当前状态、当前值，第二行是这一组的键位提示。
+fn settings_group(name: &str, state: &str, detail: &str, keys: &str) -> Paragraph<'static> {
+    Paragraph::new(vec![
+        Line::from(format!("{name}    {state}    {detail}")),
+        Line::from(format!("  {keys}")),
+    ])
+}
+
+fn cpu_group(model: &Model) -> Paragraph<'static> {
+    let (state, detail) = match model.status.as_ref().map(|status| &status.control) {
+        Some(control) => (
+            if control.enabled {
+                "运行中"
+            } else {
+                "已暂停"
+            },
+            format!(
+                "目标 {}%（死区 {}%）",
+                pct(control.target_cpu),
+                pct(control.deadband)
+            ),
+        ),
+        None => ("—", "目标 —".to_owned()),
+    };
+    settings_group("CPU 控制", state, &detail, "s 启停    +/- 目标")
+}
+
+fn memory_group(model: &Model) -> Paragraph<'static> {
+    let (state, detail) = match model.status.as_ref().map(|status| &status.memory) {
+        Some(memory) => (
+            if memory.enabled { "开启" } else { "关闭" },
+            format!(
+                "目标 {}%（只读，改目标请编辑配置文件）",
+                pct(memory.target_percent)
+            ),
+        ),
+        None => ("—", "目标 —".to_owned()),
+    };
+    settings_group("内存控制", state, &detail, "m 启停")
+}
+
+/// HTTP 组自带第二行警示：这是开关的自锁语义——关掉后本界面也失联（规格 §4.2）。
+fn http_group(model: &Model) -> Paragraph<'static> {
+    let (state, detail) = match model.status.as_ref().map(|status| &status.http) {
+        Some(http) => (
+            if http.enabled { "开启" } else { "关闭" },
+            format!("监听 {}", http.listen),
+        ),
+        None => ("—", "监听 —".to_owned()),
+    };
+    settings_group(
+        "HTTP 服务",
+        state,
+        &detail,
+        "h 启停    关闭后本界面与网页都会失联，恢复：resguard http on",
+    )
 }
 
 /// 一条虚线拆成几段：作图区大约每 4 格一段。边框、纵轴与刻度占去几列。
@@ -430,14 +526,20 @@ fn clock(ms: i64) -> String {
     timefmt::local(ms)[11..19].to_owned()
 }
 
-/// 快捷键行：`s 启停   +/- 目标   1–5 时间窗   q 退出`。键名加粗。
+/// 快捷键行（两视图共用）：`Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   1–5 时间窗   q 退出`。键名加粗。
 fn keys_line() -> Line<'static> {
     let key = Style::new().add_modifier(Modifier::BOLD);
     Line::from(vec![
+        Span::styled("Tab", key),
+        Span::raw(" 设置   "),
         Span::styled("s", key),
         Span::raw(" 启停   "),
         Span::styled("+/-", key),
         Span::raw(" 目标   "),
+        Span::styled("m", key),
+        Span::raw(" 内存   "),
+        Span::styled("h", key),
+        Span::raw(" HTTP   "),
         Span::styled("1–5", key),
         Span::raw(" 时间窗   "),
         Span::styled("q", key),
@@ -458,7 +560,7 @@ mod tests {
     use resguard_core::model::Snapshot;
     use unicode_width::UnicodeWidthStr;
 
-    use super::super::model::NOTICE_MS;
+    use super::super::model::{Key, NOTICE_MS};
 
     const NOW_MS: i64 = 1_700_000_000_000;
     const WIDTH: u16 = 100;
@@ -746,11 +848,45 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_view_shows_the_three_groups_and_the_global_key_row() {
+        let (model, _) = model().on_key(Key::SwitchView, NOW_MS);
+        let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
+        for fragment in [
+            "ResGuard 设置",
+            "CPU 控制",
+            "内存控制",
+            "HTTP 服务",
+            "恢复：resguard http on",
+        ] {
+            assert!(text.contains(fragment), "设置视图缺「{fragment}」：{text}");
+        }
+    }
+
+    #[test]
+    fn the_settings_view_shows_live_values_and_the_dash_view_is_unchanged() {
+        let (model, _) = model().on_key(Key::SwitchView, NOW_MS);
+        let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
+        for fragment in [
+            "运行中",
+            "目标 30.0%（死区 5.0%）",
+            "目标 40.0%（只读，改目标请编辑配置文件）",
+        ] {
+            assert!(text.contains(fragment), "设置视图缺「{fragment}」：{text}");
+        }
+        // 设置视图里没有趋势图与事件列表
+        assert!(!text.contains("CPU 趋势"), "设置视图不该有趋势图：{text}");
+        // Tab 回到展示视图：事件标题还在，布局没被改坏
+        let (model, _) = model.on_key(Key::SwitchView, NOW_MS);
+        let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
+        assert!(text.contains("事件（新的在前）"), "{text}");
+    }
+
+    #[test]
     fn the_keys_line_is_exact() {
         let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
         assert_eq!(
             lines[usize::from(HEIGHT) - 1],
-            "s 启停   +/- 目标   1–5 时间窗   q 退出"
+            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   1–5 时间窗   q 退出"
         );
     }
 
@@ -759,6 +895,9 @@ mod tests {
         let lines = render_lines(&render(&model(), 80, 24));
         assert!(lines[0].starts_with("ResGuard"), "{lines:?}");
         assert!(lines[1].contains("死区内"), "{lines:?}");
-        assert_eq!(lines[23], "s 启停   +/- 目标   1–5 时间窗   q 退出");
+        assert_eq!(
+            lines[23],
+            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   1–5 时间窗   q 退出"
+        );
     }
 }

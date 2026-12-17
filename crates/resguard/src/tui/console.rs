@@ -79,6 +79,9 @@ pub fn key_of(event: Event) -> Option<Key> {
         KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Up => Some(Key::Up),
         KeyCode::Char('-') | KeyCode::Char('_') | KeyCode::Down => Some(Key::Down),
         KeyCode::Char(digit @ '1'..='5') => Some(Key::Digit(digit as u8 - b'0')),
+        KeyCode::Tab => Some(Key::SwitchView),
+        KeyCode::Char('m') => Some(Key::Memory),
+        KeyCode::Char('h') => Some(Key::Http),
         _ => None,
     }
 }
@@ -122,6 +125,18 @@ mod tests {
         assert_eq!(
             key_of(press(KeyCode::Char('5'), KeyModifiers::NONE)),
             Some(Key::Digit(5))
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(Key::SwitchView)
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Char('m'), KeyModifiers::NONE)),
+            Some(Key::Memory)
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Char('h'), KeyModifiers::NONE)),
+            Some(Key::Http)
         );
         assert_eq!(
             key_of(press(KeyCode::Char('q'), KeyModifiers::NONE)),
