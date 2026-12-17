@@ -1,5 +1,6 @@
-//! 配置文件在哪（README「配置」一节）：`--config` 指定的文件最优先；否则从 cwd 逐级向上找仓库自带的
-//! `conf/resguard.toml`，再找用户目录与系统目录，都没有就用默认值。
+//! 配置文件在哪（README「配置」一节）：`--config` 指定的文件最优先；否则从 cwd 逐级向上找项目级配置
+//! （每一级先 `conf/resguard.runtime.toml` 运行时副本、再 `conf/resguard.toml` 模板：还没有副本时
+//! 复制一份再改用副本），再找用户目录与系统目录，都没有就用默认值。
 
 use std::ffi::OsString;
 use std::fmt;
@@ -11,8 +12,11 @@ use resguard_core::config::{self, Config, ConfigError};
 pub const SYSTEM_CONFIG: &str = "/etc/resguard/config.toml";
 /// 用户配置目录下的相对位置。
 const USER_CONFIG: &str = "resguard/config.toml";
-/// 项目级配置在每个待查目录下的相对位置（规格「开发环境零配置直启」）。
+/// 项目级配置在每个待查目录下的两个相对位置：受管的模板与运行时副本
+/// （规格「开发环境零配置直启」与「运行时副本」）。副本与模板同目录，
+/// `store.path` 相对路径的基准（配置文件所在目录）不因副本而变。
 const PROJECT_CONFIG: &str = "conf/resguard.toml";
+const PROJECT_RUNTIME: &str = "conf/resguard.runtime.toml";
 
 /// 找配置文件要看的几个环境变量。测试里指进临时目录，不碰机器上真实的 `~/.config` 与 `/etc`。
 pub struct Env {
@@ -61,15 +65,17 @@ pub enum Source {
     Defaults,
 }
 
-/// 依次找：`--config` → cwd 逐级向上的 `conf/resguard.toml` → `$XDG_CONFIG_HOME/resguard/config.toml`
+/// 依次找：`--config` → cwd 逐级向上的项目级配置（每一级先 `conf/resguard.runtime.toml` 运行时副本、
+/// 再 `conf/resguard.toml` 模板：还没有副本时复制一份再改用副本）→ `$XDG_CONFIG_HOME/resguard/config.toml`
 /// → `~/.config/resguard/config.toml` → `/etc/resguard/config.toml`。
 ///
-/// 项目级取 cwd 链上最近的 `conf/resguard.toml`：仓库自带开发默认配置，IDE 与终端从任何子目录启动都能命中。
-/// 排在前面的文件存在但读不了或不合法时直接报错，不往后找：悄悄换成别的配置比启动失败更糟。
+/// 项目级取 cwd 链上最近的一份：仓库自带开发默认配置，IDE 与终端从任何子目录启动都能命中；
+/// 运行时修改只写副本，受管的模板永不被写。排在前面的文件存在但读不了或不合法时直接报错，不往后找：
+/// 悄悄换成别的配置比启动失败更糟。
 pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
     let candidates: Vec<PathBuf> = match explicit {
         Some(path) => vec![path.to_path_buf()],
-        None => project_config(env)
+        None => project_config(env)?
             .into_iter()
             .chain(user_config(env))
             .chain(std::iter::once(env.system_config.clone()))
@@ -112,20 +118,63 @@ pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
     }
 }
 
-/// cwd 逐级向上找最近的 `conf/resguard.toml`（git 风格）。`cwd` 没有就没有项目级候选。
-/// 到文件系统根为止，没有 `.git` 之类的提前边界；第一个命中的即用，不再向上。
-fn project_config(env: &Env) -> Option<PathBuf> {
-    let mut dir = env.cwd.clone()?;
+/// cwd 逐级向上（git 风格），每一级先看运行时副本、再看模板：副本在就直接用（写回目标就是它）；
+/// 只有模板就复制一份再改用副本——受管的模板永远只被读。到文件系统根为止，第一个命中的即用，不再向上。
+/// `cwd` 没有就没有项目级候选。
+fn project_config(env: &Env) -> Result<Option<PathBuf>, Unusable> {
+    let Some(mut dir) = env.cwd.clone() else {
+        return Ok(None);
+    };
     loop {
-        let candidate = dir.join(PROJECT_CONFIG);
-        if candidate.is_file() {
-            return Some(candidate);
+        let runtime = dir.join(PROJECT_RUNTIME);
+        if runtime.is_file() {
+            return Ok(Some(runtime));
+        }
+        let template = dir.join(PROJECT_CONFIG);
+        if template.is_file() {
+            let copy = dir.join(PROJECT_RUNTIME);
+            return make_runtime_copy(&template, &copy).map(Some);
         }
         // 到根了：根的 parent 还是自己，pop 返回 false
         if !dir.pop() {
-            return None;
+            return Ok(None);
         }
     }
+}
+
+/// 把模板复制成同目录的运行时副本（条目 10）。模板先过一遍解析与校验：不合法的模板直接报错，
+/// 不留下坏副本。副本是模板的字节级复制（注释与排版原样），经 config_write 的原子写落盘；
+/// 建不出来（目录只读一类）就拒启——与「配置存在但不合法拒启」同一种保守。
+fn make_runtime_copy(template: &Path, copy: &Path) -> Result<PathBuf, Unusable> {
+    let bytes = std::fs::read(template).map_err(|error| Unusable {
+        path: template.to_path_buf(),
+        error: ConfigError {
+            field: String::new(),
+            message: format!("读取配置失败：{error}"),
+        },
+    })?;
+    if let Err(error) = config::parse(&String::from_utf8_lossy(&bytes)) {
+        return Err(Unusable {
+            path: template.to_path_buf(),
+            error,
+        });
+    }
+    super::config_write::write_atomically(copy, &bytes).map_err(|error| Unusable {
+        path: copy.to_path_buf(),
+        error: ConfigError {
+            field: String::new(),
+            message: format!(
+                "无法创建运行时副本 {}：{error}（目录只读？用 --config 指一份可写的配置，或把检出设为可写）",
+                copy.display()
+            ),
+        },
+    })?;
+    eprintln!(
+        "resguard: 已从 {} 复制出运行时副本 {}（运行时修改只写副本；想用仓库默认值就删掉它）",
+        template.display(),
+        copy.display()
+    );
+    Ok(copy.to_path_buf())
 }
 
 /// 用户配置的位置：`$XDG_CONFIG_HOME/resguard/config.toml`；没设就是 `~/.config/resguard/config.toml`。
@@ -245,26 +294,27 @@ mod tests {
     fn the_walk_up_finds_the_nearest_project_config() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("workspace");
-        // 仓库根与中间目录各放一份：最近的一份赢
+        // 仓库根与中间目录各放一份模板：最近的一份赢；命中的那份先复制出同目录的运行时副本再改用副本
         let outer = workspace.join(PROJECT_CONFIG);
         let inner = workspace.join("crates/x").join(PROJECT_CONFIG);
         write(&outer, "[control]\ntarget_cpu = 10\n");
         write(&inner, "[control]\ntarget_cpu = 20\n");
 
-        // cwd 在 crates/x/src：先命中 crates/x 的那份
+        // cwd 在 crates/x/src：先命中 crates/x 的那份，用的是它的副本
         let env = Env {
             cwd: Some(workspace.join("crates/x/src")),
             ..env_in(dir.path())
         };
-        assert_eq!(path_of(&resolve(None, &env)), inner);
+        assert_eq!(path_of(&resolve(None, &env)), runtime_copy(&inner));
 
-        // 中间那份拿走之后，向上找到仓库根那份
+        // 中间那份（连同它的副本）都拿走之后，向上找到仓库根那份并复制出它的副本
         std::fs::remove_file(&inner).unwrap();
+        std::fs::remove_file(runtime_copy(&inner)).unwrap();
         let env = Env {
             cwd: Some(workspace.join("crates/x/src")),
             ..env_in(dir.path())
         };
-        assert_eq!(path_of(&resolve(None, &env)), outer);
+        assert_eq!(path_of(&resolve(None, &env)), runtime_copy(&outer));
 
         // cwd 在仓库外的另一个子树：什么都不命中，落到默认值
         let env = Env {
@@ -341,5 +391,119 @@ mod tests {
             ..env
         };
         assert_eq!(write_target(&env, false), None);
+    }
+
+    /// 条目 10：副本与模板同目录、文件名固定。测试写字面量（常量随实现引入）。
+    fn runtime_copy(template: &Path) -> PathBuf {
+        template.parent().unwrap().join("resguard.runtime.toml")
+    }
+
+    fn env_with_cwd(root: &Path, cwd: PathBuf) -> Env {
+        Env {
+            cwd: Some(cwd),
+            ..env_in(root)
+        }
+    }
+
+    #[test]
+    fn the_project_template_is_copied_and_the_copy_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let template = dir.path().join(PROJECT_CONFIG);
+        write(&template, VALID);
+        let env = env_with_cwd(dir.path(), dir.path().join("src"));
+        let copy = runtime_copy(&template);
+        assert_eq!(path_of(&resolve(None, &env)), copy, "应改用刚生成的副本");
+        assert_eq!(
+            std::fs::read_to_string(&copy).unwrap(),
+            VALID,
+            "副本是模板的字节级复制"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&template).unwrap(),
+            VALID,
+            "模板原样保留"
+        );
+    }
+
+    #[test]
+    fn an_existing_runtime_copy_wins_over_the_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let template = dir.path().join(PROJECT_CONFIG);
+        write(&template, "[control]\ntarget_cpu = 30\n");
+        let copy = runtime_copy(&template);
+        write(&copy, "[control]\ntarget_cpu = 45\n");
+        let env = env_with_cwd(dir.path(), dir.path().join("src"));
+        assert_eq!(path_of(&resolve(None, &env)), copy);
+        assert_eq!(
+            std::fs::read_to_string(&template).unwrap(),
+            "[control]\ntarget_cpu = 30\n",
+            "模板不被碰"
+        );
+    }
+
+    #[test]
+    fn an_invalid_template_is_refused_and_leaves_no_copy() {
+        // 实现前后这条都成立（今天就不合法即拒）；守的是「不留下坏副本」这个新约束
+        let dir = tempfile::tempdir().unwrap();
+        let template = dir.path().join(PROJECT_CONFIG);
+        write(&template, "[control]\ntarget_cpu = 150\n");
+        let env = env_with_cwd(dir.path(), dir.path().join("src"));
+        let error = resolve(None, &env).unwrap_err();
+        assert_eq!(error.path, template);
+        assert_eq!(error.error.field, "control.target_cpu");
+        assert!(!runtime_copy(&template).exists(), "不合法的模板不产生副本");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_created_stops_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf_dir = dir.path().join("conf");
+        let template = conf_dir.join("resguard.toml");
+        write(&template, VALID);
+        let env = env_with_cwd(dir.path(), dir.path().join("src"));
+        // conf 目录只读：副本建不出来。测完恢复权限，tempdir 才能清掉自己
+        use std::os::unix::fs::PermissionsExt;
+        let readonly = {
+            let mut perms = std::fs::metadata(&conf_dir).unwrap().permissions();
+            perms.set_mode(0o555);
+            perms
+        };
+        std::fs::set_permissions(&conf_dir, readonly).unwrap();
+        let error = resolve(None, &env).unwrap_err();
+        assert_eq!(error.path, runtime_copy(&template), "报的是副本的路径");
+        assert!(
+            error.error.message.contains("运行时副本"),
+            "{}",
+            error.error.message
+        );
+        let writable = {
+            let mut perms = std::fs::metadata(&conf_dir).unwrap().permissions();
+            perms.set_mode(0o755);
+            perms
+        };
+        std::fs::set_permissions(&conf_dir, writable).unwrap();
+    }
+
+    #[test]
+    fn a_copy_is_not_borrowed_from_another_level() {
+        // 外层已有副本（内容 90）、内层只有模板（内容 20）：命中内层模板，副本建在内层，不跨级借用
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        let outer_template = workspace.join(PROJECT_CONFIG);
+        write(&outer_template, "[control]\ntarget_cpu = 10\n");
+        write(
+            &runtime_copy(&outer_template),
+            "[control]\ntarget_cpu = 90\n",
+        );
+        let inner_template = workspace.join("crates/x").join(PROJECT_CONFIG);
+        write(&inner_template, "[control]\ntarget_cpu = 20\n");
+        let env = env_with_cwd(dir.path(), workspace.join("crates/x/src"));
+        let inner_copy = runtime_copy(&inner_template);
+        assert_eq!(path_of(&resolve(None, &env)), inner_copy);
+        assert_eq!(
+            std::fs::read_to_string(&inner_copy).unwrap(),
+            "[control]\ntarget_cpu = 20\n",
+            "副本从同目录模板派生"
+        );
     }
 }

@@ -1,11 +1,13 @@
-//! 零配置直启（规格「开发环境零配置直启」）的集成用例：不传 `--config`、不手工建目录也能起，
-//! 且启动信息说得出用了哪份配置。现有用例都显式传 `--config`，互不影响。
+//! 零配置直启（规格「开发环境零配置直启」与「运行时副本」）的集成用例：不传 `--config`、
+//! 不手工建目录也能起，且启动信息说得出用了哪份配置。显式 `--config` 的用例与走项目级查找的用例互不影响。
 
 mod support;
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use resguard::client::Client;
+use resguard_api::proto::{ControlPatch, Patch};
 use support::{ensure_dead, spawn, QUIET};
 
 /// 轮询 stderr 文件直到出现 `needle`；子进程退出即失败。返回整个 stderr 文本。
@@ -103,13 +105,80 @@ fn zero_config_startup_picks_up_the_project_config_by_walking_up() {
         .spawn()
         .expect("拉起 resguard daemon");
     let text = wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
+    // 条目 10：命中的模板被复制成运行时副本，启动信息说用的是副本
+    let copy = dir.path().join("conf/resguard.runtime.toml");
+    assert!(copy.exists(), "首次启动应生成运行时副本");
     assert!(
-        text.contains(conf.display().to_string().as_str()),
-        "应命中项目级配置。stderr：\n{text}"
+        text.contains(copy.display().to_string().as_str()),
+        "应改用运行时副本。stderr：\n{text}"
     );
     assert!(
         !text.contains("没有找到配置文件"),
         "不该落回默认值。stderr：\n{text}"
+    );
+    ensure_dead(&mut child);
+}
+
+/// 条目 10：不传 `--config` 启动 → 模板被复制为副本、启动信息用副本；
+/// 经 socket 改目标 → 写回落在副本，受管的模板一个字节不动。
+#[test]
+fn the_project_template_gets_a_runtime_copy_and_write_back_lands_in_the_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf_dir = dir.path().join("conf");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    let template = conf_dir.join("resguard.toml");
+    let template_text = write_quiet_config_text(dir.path());
+    std::fs::write(&template, &template_text).unwrap();
+    let deep = dir.path().join("deep/sub");
+    std::fs::create_dir_all(&deep).unwrap();
+    let stderr_path = dir.path().join("stderr.log");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_resguard"))
+        .args(["daemon"])
+        .current_dir(&deep)
+        .env("XDG_RUNTIME_DIR", dir.path().join("run"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(std::fs::File::create(&stderr_path).unwrap()))
+        .spawn()
+        .expect("拉起 resguard daemon");
+    let text = wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
+    let copy = conf_dir.join("resguard.runtime.toml");
+    assert!(copy.exists(), "首次启动应生成运行时副本");
+    assert!(
+        text.contains("复制出运行时副本"),
+        "启动信息应说明副本的来历：{text}"
+    );
+    assert!(
+        text.contains(copy.display().to_string().as_str()),
+        "「使用配置文件」打印的应是副本：{text}"
+    );
+    // 经 socket 改 CPU 目标：写回落在副本，受管的模板一个字节不动
+    let socket = dir.path().join("run/resguard.sock");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let client = loop {
+        match Client::connect_any(std::slice::from_ref(&socket)) {
+            Ok(client) => break client,
+            Err(_) => {
+                assert!(Instant::now() < deadline, "10 秒内 socket 没就绪");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    let view = client
+        .control(&ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(45.0)),
+        })
+        .unwrap();
+    assert_eq!(view.target_cpu, 45.0);
+    let copy_text = std::fs::read_to_string(&copy).unwrap();
+    assert!(
+        copy_text.contains("target_cpu = 45"),
+        "写回落在副本：{copy_text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&template).unwrap(),
+        template_text,
+        "受管的模板一个字节都没动"
     );
     ensure_dead(&mut child);
 }
