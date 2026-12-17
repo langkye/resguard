@@ -112,7 +112,7 @@ mod tests {
     use crate::http1::Message;
     use crate::proto::{
         CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch,
-        HttpView, StatusResponse,
+        HttpView, MemoryPatch, MemoryView, StatusResponse,
     };
     use crate::testsupport;
 
@@ -141,6 +141,10 @@ mod tests {
         }
 
         fn set_http(&self, _patch: &HttpPatch) -> Result<HttpView, ApiError> {
+            unreachable!("网页的请求不该问到后端")
+        }
+
+        fn set_memory(&self, _patch: &MemoryPatch) -> Result<MemoryView, ApiError> {
             unreachable!("网页的请求不该问到后端")
         }
 

@@ -20,7 +20,7 @@ struct Ctx {
     backend: Arc<dyn Backend>,
 }
 
-/// 六个 API 端点，其余路径一律 404。
+/// 七个 API 端点，其余路径一律 404。
 pub fn api_router(backend: Arc<dyn Backend>) -> Router {
     Router::new()
         .route("/api/status", any(status))
@@ -28,6 +28,7 @@ pub fn api_router(backend: Arc<dyn Backend>) -> Router {
         .route("/api/events", any(events))
         .route("/api/control", any(control))
         .route("/api/http", any(set_http))
+        .route("/api/memory", any(set_memory))
         .route("/api/cleanup", any(cleanup))
         .fallback(not_found)
         .with_state(Ctx { backend })
@@ -145,6 +146,20 @@ async fn set_http(
     }
 }
 
+async fn set_memory(
+    State(ctx): State<Ctx>,
+    method: Method,
+    patch: Result<Json<MemoryPatch>, JsonRejection>,
+) -> Response {
+    if let Err(response) = allow(Method::PUT, method) {
+        return response;
+    }
+    match json_body(patch) {
+        Ok(patch) => finish(ctx.backend.set_memory(&patch)),
+        Err(response) => response,
+    }
+}
+
 async fn cleanup(
     State(ctx): State<Ctx>,
     method: Method,
@@ -234,6 +249,14 @@ mod tests {
                 listen: "127.0.0.1:7788".into(),
                 listening: true,
                 overridden: false,
+            })
+        }
+
+        fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ApiError> {
+            self.note(format!("set_memory {patch:?}"));
+            Ok(MemoryView {
+                enabled: patch.enabled.applied(Some(true)).unwrap(),
+                ..Default::default()
             })
         }
 
@@ -469,6 +492,37 @@ mod tests {
             backend.calls().as_slice()[1..],
             ["cleanup None", "cleanup Some(3)"]
         );
+    }
+
+    #[test]
+    fn the_memory_switch_round_trips() {
+        let backend = FakeBackend::shared();
+        let (status, json) = call(
+            backend.clone(),
+            "PUT",
+            "/api/memory",
+            Some(r#"{"enabled":false}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(json["enabled"], serde_json::json!(false));
+        // 缺体、坏体、未知字段：都是 400（field: body）
+        for body in [None, Some("{"), Some(r#"{"enabled":false,"extra":1}"#)] {
+            let (status, json) = call(backend.clone(), "PUT", "/api/memory", body);
+            assert_eq!(status, 400, "{body:?}");
+            assert_eq!(json["field"].as_str().unwrap(), "body", "{body:?}");
+        }
+        // 方法不符：405
+        for method in ["GET", "POST", "DELETE"] {
+            let (status, json) = call(backend.clone(), method, "/api/memory", None);
+            assert_eq!(
+                (status, json["code"].as_str().unwrap()),
+                (405, "method_not_allowed"),
+                "{method}"
+            );
+        }
+        // 空补丁 = 什么都不改，也是 200
+        let (status, _) = call(backend.clone(), "PUT", "/api/memory", Some("{}"));
+        assert_eq!(status, 200);
     }
 
     #[test]

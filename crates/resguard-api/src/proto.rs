@@ -340,6 +340,7 @@ pub trait Backend: Send + Sync + 'static {
     fn events(&self, limit: Option<u32>) -> Result<Vec<EventDto>, ApiError>;
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ApiError>;
     fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ApiError>;
+    fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ApiError>;
     fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError>;
 }
 
@@ -434,7 +435,10 @@ mod tests {
 
     #[test]
     fn a_memory_patch_serializes_only_the_fields_it_sets() {
-        let json = serde_json::to_value(MemoryPatch { enabled: Patch::Set(Some(true)) }).unwrap();
+        let json = serde_json::to_value(MemoryPatch {
+            enabled: Patch::Set(Some(true)),
+        })
+        .unwrap();
         assert_eq!(json, serde_json::json!({ "enabled": true }));
         assert_eq!(
             serde_json::to_value(MemoryPatch::default()).unwrap(),

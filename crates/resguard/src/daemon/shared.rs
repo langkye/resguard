@@ -9,7 +9,7 @@ use tokio::sync::watch;
 
 use resguard_api::proto::{
     ApiError, Backend, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto,
-    HistoryPointDto, HttpPatch, HttpView, StatusResponse,
+    HistoryPointDto, HttpPatch, HttpView, MemoryPatch, MemoryView, StatusResponse,
 };
 use resguard_api::router::EVENTS_DEFAULT;
 use resguard_core::time::now_ms;
@@ -115,6 +115,11 @@ impl Backend for DaemonShared {
         let result = self.lock().set_http(patch, now_ms());
         self.sync_http();
         result
+    }
+
+    fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ApiError> {
+        // 内存开关不触碰监听器，不需要 sync_http
+        self.lock().set_memory(patch, now_ms())
     }
 
     fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError> {

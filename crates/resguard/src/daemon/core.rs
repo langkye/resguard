@@ -1111,7 +1111,10 @@ mod tests {
     fn the_memory_switch_is_written_back_and_announced() {
         let mut rig = Rig::new(FakeCollector::steady(low_memory()));
         rig.tick();
-        assert!(rig.core.status().memory.enabled, "夹具配置里内存控制默认开着");
+        assert!(
+            rig.core.status().memory.enabled,
+            "夹具配置里内存控制默认开着"
+        );
         let view = rig
             .core
             .set_memory(
