@@ -3,6 +3,7 @@
 
 pub mod budget;
 pub mod clock;
+pub mod command;
 pub mod cpu_worker;
 pub mod lines;
 pub mod manager;
