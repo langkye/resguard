@@ -72,3 +72,23 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo llvm-cov --workspace --fail-under-lines 80
+
+  # Windows 第一步（条目 12）：所有 #[cfg(windows)] 代码在这里第一次真正编译与执行。
+  # fmt 平台无关（Linux lint 已覆盖）；容器 e2e 与覆盖率是 Linux 语义，不进本作业（规格 §8）。
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release
+      - name: Rename artifact
+        shell: bash
+        run: mv target/release/resguard.exe resguard-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resguard-windows-amd64
+          path: resguard-windows-amd64.exe
