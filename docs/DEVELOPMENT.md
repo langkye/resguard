@@ -36,6 +36,7 @@ cargo zigbuild --workspace --tests --target x86_64-unknown-linux-musl
 clone 后零配置直启：`cargo run -p resguard -- daemon` 在仓库根、crate 子目录都能直接启动——
 
 - 配置逐级向上找到仓库自带的 `conf/resguard.toml`（开发默认：维持全关只采样，HTTP 面板 `127.0.0.1:7789`）。查找顺序：`--config PATH` → cwd 逐级向上 `conf/resguard.toml`（最近者优先）→ `$XDG_CONFIG_HOME/resguard/config.toml`（未设则 `~/.config/resguard/config.toml`）→ `/etc/resguard/config.toml` → 内置默认值。启动时 stderr 打印实际使用的配置文件。
+- 首次使用项目级配置时，daemon 会把 `conf/resguard.toml` 复制为同目录的 `conf/resguard.runtime.toml`（已加入 `.gitignore`）并改用副本：运行时修改（面板 / CLI / API）只写副本，`git status` 保持干净。模板后来改了不会自动同步到副本；想用仓库默认值就删掉副本再启动。
 - 运行时目录由 `.cargo/config.toml` 注入 `XDG_RUNTIME_DIR`（仓库根 `var/run`；relative 需要 cargo 1.74+，IDE 的 Cargo run 走 cargo 同样生效），daemon 自动创建末级（0700）。
 - 历史库落仓库根 `var/data`（`conf/resguard.toml` 的相对路径按「配置文件所在目录」解释）；库文件父目录缺失时 daemon 自动创建，创建失败按降级策略继续跑。
 
@@ -127,4 +128,4 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 - **再起一个实例立刻退出**：`resguard: 无法启动：运行时目录里已有 ResGuard 实例在运行（…/resguard.sock），不重复启动`，退出码 1——flock 单实例保护。先停旧的：`kill -TERM <pid>`。
 - **运行时目录建不出来**：`resguard: 无法启动：无法创建运行时目录 …（只建末级这一层，更上层请先存在；正式部署的目录由 systemd 提供）`，退出码 1。父目录不存在时先补上父目录；`$XDG_RUNTIME_DIR` 没设（回退 `/run`）时 daemon 不创建，请按部署方式提供。
 - **彻底停止与清理**：`kill -TERM <pid>`（socket 文件随之删掉）；运行时目录里残留的锁文件无害；数据在 `[store] path` 指向的位置（默认 `~/.local/share/resguard/`），不想要了删掉即可；配置在 `~/.config/resguard/config.toml`，删掉后下次以默认值启动。
-- **改了配置不生效**：确认改的是守护进程实际用的那个文件（启动信息会打印路径）；保存后等文件监听自动重载（有去抖），或直接发 `SIGHUP`；被拒绝的重载会在 `/api/events` 里有 error 事件说明原因。
+- **改了配置不生效**：确认改的是守护进程实际用的那个文件（启动信息会打印路径）；保存后等文件监听自动重载（有去抖），或直接发 `SIGHUP`；被拒绝的重载会在 `/api/events` 里有 error 事件说明原因。项目级场景还要注意：实际生效的是副本 `conf/resguard.runtime.toml`，改受管的 `conf/resguard.toml` 不会触发重载。

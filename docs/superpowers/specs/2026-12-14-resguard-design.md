@@ -129,9 +129,9 @@ ratatui，轮询 Unix socket。布局：顶部状态栏（目标、worker 数、
 
 ## 6. 配置与生命周期
 
-配置文件查找（2026-12-17 增量）：`--config` → cwd 逐级向上找 `conf/resguard.toml`（仓库自带开发默认；root 实例跳过项目级查找）→ 用户级 `~/.config/resguard/config.toml`（或 `$XDG_CONFIG_HOME`）→ `/etc/resguard/config.toml` → 内置默认值；启动时 stderr 打印所用文件。完整示例见 README，`conf/resguard.example.toml` 为全字段注释模板。热重载通过 `SIGHUP` 或文件监听，非法配置保留旧值。
+配置文件查找（2026-12-17 增量；副本语义见「运行时副本与内存目标」规格增量）：`--config` → cwd 逐级向上找项目级配置：每一级先 `conf/resguard.runtime.toml`（运行时副本）后 `conf/resguard.toml`（仓库自带开发默认；还没有副本时先复制出副本再改用副本；root 实例跳过项目级查找）→ 用户级 `~/.config/resguard/config.toml`（或 `$XDG_CONFIG_HOME`）→ `/etc/resguard/config.toml` → 内置默认值；启动时 stderr 打印所用文件。完整示例见 README，`conf/resguard.example.toml` 为全字段注释模板。热重载通过 `SIGHUP` 或文件监听，非法配置保留旧值。
 
-运行时修改的写回（2026-12-16 计划评审定案）：`PUT /api/control`、`PUT /api/http` 改的是启动时读到的那个配置文件，按原文改值，注释与排版保留；写完走一次配置重载，立即生效，重启之后仍在。启动时没有配置文件的，系统实例（以 root 运行）写 `/etc/resguard/config.toml`，用户实例写 `~/.config/resguard/config.toml`。写回目标 = 启动时读到的那个文件（含项目级 `conf/resguard.toml`；开发期受版本控制的这份会被运行时修改写脏，属预期）。写不进去（没有权限、只读文件系统、文件已经损坏）时修改只在内存里生效并记 error，重启后回到文件里的值。
+运行时修改的写回（2026-12-16 计划评审定案）：`PUT /api/control`、`PUT /api/http` 改的是启动时读到的那个配置文件，按原文改值，注释与排版保留；写完走一次配置重载，立即生效，重启之后仍在。启动时没有配置文件的，系统实例（以 root 运行）写 `/etc/resguard/config.toml`，用户实例写 `~/.config/resguard/config.toml`。写回目标 = 启动时读到的那个文件。项目级配置是例外（2026-12-17 运行时副本规格增量）：受版本控制的 `conf/resguard.toml` 首次使用时被自动复制为同目录的 `conf/resguard.runtime.toml` 并改用副本，写回只落副本，受管文件永不被写。写不进去（没有权限、只读文件系统、文件已经损坏）时修改只在内存里生效并记 error，重启后回到文件里的值。
 
 生命周期：
 

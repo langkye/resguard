@@ -47,7 +47,7 @@
 ### 2.4 启动提示与写回目标
 
 - 读到配置文件时，启动阶段向 stderr 打印一行 `resguard: 使用配置文件 <path>`，让零配置场景「到底用了哪份配置」一眼可见（`Source::Defaults` 沿用现有提示）。待裁定 D2。
-- 写回规则不变：启动时读到的那个文件就是运行时修改（`PUT /api/control|http|memory`、`resguard http|memory on|off`）的写回目标。项目配置被写回 = 受版本控制的 `conf/resguard.toml` 会变脏，这是预期行为，DEVELOPMENT.md 说明（待裁定 D5 的备选是项目配置拒绝写回）。
+- 写回规则不变：启动时读到的那个文件就是运行时修改（`PUT /api/control|http|memory`、`resguard http|memory on|off`）的写回目标。项目配置被写回 = 受版本控制的 `conf/resguard.toml` 会变脏，这是预期行为，DEVELOPMENT.md 说明（待裁定 D5 的备选是项目配置拒绝写回）。**2026-12-17 追记**：自「运行时副本」规格增量起，项目配置改为「首次使用复制出 `conf/resguard.runtime.toml` 副本、写回只落副本」，受管文件不再被写脏——本段与 D5 的原口径已被取代。
 
 ## 3. 仓库自带的配置文件
 
@@ -195,6 +195,6 @@ cargo run -p resguard -- daemon 2>&1 | tee var/logs/daemon.log
 | D2 | 启动 stderr 打印「使用配置文件 <path>」 | 是 | 不打印（维持只有 Defaults 才有提示） |
 | D3 | `var/` 占位方案：`.gitignore` 改 `/var/*` + `!/var/README.md`，仓库带 `var/README.md` | 是（末级语义严格：只建 var/run 这一层，父目录必须已存在） | daemon 对运行时目录 `create_dir_all`（连父级一起建），`.gitignore` 直接 `var/`、无需占位——但 XDG_RUNTIME_DIR 配错时会替用户在任意位置造目录树 |
 | D4 | `store.path` 相对路径：允许，基准 = 配置文件所在目录（conf 里写 `../var/data/history.db`） | 是 | B：以运行时 cwd 为基准（IDE/终端 cwd 不同则落点不同）；C：维持拒绝相对（仓库无法带可移植配置） |
-| D5 | 写回目标 = 启动读到的文件（含项目配置，开发期 `conf/resguard.toml` 会变脏） | 是（规则不变，文档说明） | 项目配置拒绝写回（新政策） |
+| D5 | 写回目标 = 启动读到的文件（含项目配置，开发期 `conf/resguard.toml` 会变脏）。**2026-12-17 追记：已被「运行时副本」规格增量取代——写回只落副本，受管文件永不被写** | 是（规则不变，文档说明） | 项目配置拒绝写回（新政策） |
 | D6 | `scripts/dev.sh` 仓库里不存在：新建薄封装（用户口径「保留」基于它已存在的假设） | 新建 | 不建脚本（终端场景自己重定向） |
 | D7 | 本批不新增架构图 | 是（配置查找是有序列表，文字足够） | 给查找顺序画图 |
