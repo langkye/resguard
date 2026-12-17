@@ -90,18 +90,22 @@ impl Serialize for HttpPatch {
     }
 }
 
-/// `PUT /api/memory` 的请求体：`{"enabled":false}`。与 `HttpPatch` 同构；将来开放内存目标时在这里加字段。
+/// `PUT /api/memory` 的请求体：`{"enabled":false}`、`{"target_percent":45}`。字段可省略；
+/// `null` 表示放弃这个字段上写回配置文件失败的修改。与 `ControlPatch` 同构（2026-12-17 起开放内存目标）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryPatch {
     #[serde(default, deserialize_with = "patch_field")]
     pub enabled: Patch<bool>,
+    #[serde(default, deserialize_with = "patch_field")]
+    pub target_percent: Patch<f32>,
 }
 
 impl Serialize for MemoryPatch {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut fields = serializer.serialize_map(None)?;
         serialize_field(&mut fields, "enabled", self.enabled)?;
+        serialize_field(&mut fields, "target_percent", self.target_percent)?;
         fields.end()
     }
 }
@@ -421,25 +425,40 @@ mod tests {
     fn a_memory_patch_keeps_what_it_does_not_set() {
         let patch: MemoryPatch = serde_json::from_str(r#"{}"#).unwrap();
         assert_eq!(patch.enabled, Patch::Keep);
+        assert_eq!(patch.target_percent, Patch::Keep);
         let patch: MemoryPatch = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
         assert_eq!(patch.enabled, Patch::Set(Some(false)));
+        assert_eq!(patch.target_percent, Patch::Keep);
         let patch: MemoryPatch = serde_json::from_str(r#"{"enabled":null}"#).unwrap();
         assert_eq!(patch.enabled, Patch::Set(None));
+        let patch: MemoryPatch = serde_json::from_str(r#"{"target_percent":45}"#).unwrap();
+        assert_eq!(patch.target_percent, Patch::Set(Some(45.0)));
+        assert_eq!(patch.enabled, Patch::Keep);
+        let patch: MemoryPatch = serde_json::from_str(r#"{"target_percent":null}"#).unwrap();
+        assert_eq!(patch.target_percent, Patch::Set(None));
     }
 
     #[test]
     fn a_memory_patch_rejects_unknown_fields_and_wrong_types() {
         assert!(serde_json::from_str::<MemoryPatch>(r#"{"enabled":false,"extra":1}"#).is_err());
         assert!(serde_json::from_str::<MemoryPatch>(r#"{"enabled":"off"}"#).is_err());
+        assert!(serde_json::from_str::<MemoryPatch>(r#"{"target_percent":"45"}"#).is_err());
     }
 
     #[test]
     fn a_memory_patch_serializes_only_the_fields_it_sets() {
         let json = serde_json::to_value(MemoryPatch {
             enabled: Patch::Set(Some(true)),
+            target_percent: Patch::Keep,
         })
         .unwrap();
         assert_eq!(json, serde_json::json!({ "enabled": true }));
+        let json = serde_json::to_value(MemoryPatch {
+            enabled: Patch::Keep,
+            target_percent: Patch::Set(Some(45.0)),
+        })
+        .unwrap();
+        assert_eq!(json, serde_json::json!({ "target_percent": 45.0 }));
         assert_eq!(
             serde_json::to_value(MemoryPatch::default()).unwrap(),
             serde_json::json!({})

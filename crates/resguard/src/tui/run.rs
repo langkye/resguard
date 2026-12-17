@@ -138,6 +138,7 @@ impl<'a> Session<'a> {
             Request::SetMemoryEnabled(enabled) => {
                 let patch = MemoryPatch {
                     enabled: Patch::Set(Some(enabled)),
+                    target_percent: Patch::Keep,
                 };
                 let model = std::mem::take(&mut self.model);
                 self.model = match self.api.set_memory(&patch) {

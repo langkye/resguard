@@ -274,6 +274,7 @@ mod tests {
             .client()
             .set_memory(&MemoryPatch {
                 enabled: Patch::Set(Some(false)),
+                target_percent: Patch::Keep,
             })
             .unwrap();
         assert!(!view.enabled);

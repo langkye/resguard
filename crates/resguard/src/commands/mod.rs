@@ -64,6 +64,7 @@ pub fn memory(state: Switch, xdg_runtime_dir: Option<&OsStr>) -> ExitCode {
     let result = Client::connect(xdg_runtime_dir).and_then(|client| {
         client.set_memory(&MemoryPatch {
             enabled: Patch::Set(Some(enabled)),
+            target_percent: Patch::Keep,
         })
     });
     match result {

@@ -1120,6 +1120,7 @@ mod tests {
             .set_memory(
                 &MemoryPatch {
                     enabled: Patch::Set(Some(false)),
+                    target_percent: Patch::Keep,
                 },
                 rig.now_ms,
             )
@@ -1148,6 +1149,7 @@ mod tests {
             .set_memory(
                 &MemoryPatch {
                     enabled: Patch::Set(Some(false)),
+                    target_percent: Patch::Keep,
                 },
                 rig.now_ms,
             )

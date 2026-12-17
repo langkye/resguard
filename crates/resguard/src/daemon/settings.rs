@@ -336,6 +336,7 @@ mod tests {
         let (_dir, mut settings) = on_disk(CONFIG_M);
         let written = settings.set_memory(&MemoryPatch {
             enabled: Patch::Set(Some(false)),
+            target_percent: Patch::Keep,
         });
         let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = false\n";
         assert_eq!(read(&settings), expected, "只换了值，注释与排版原样保留");
@@ -352,6 +353,7 @@ mod tests {
         assert_eq!(
             settings.set_memory(&MemoryPatch {
                 enabled: Patch::Set(Some(true)),
+                target_percent: Patch::Keep,
             }),
             WriteBack::Unchanged
         );
@@ -364,11 +366,13 @@ mod tests {
         let _blocked = block_write(&settings);
         let written = settings.set_memory(&MemoryPatch {
             enabled: Patch::Set(Some(false)),
+            target_percent: Patch::Keep,
         });
         assert!(matches!(written, WriteBack::Failed(_)));
         assert!(!settings.memory().enabled, "写不进文件：内存里先生效");
         settings.set_memory(&MemoryPatch {
             enabled: Patch::Set(None),
+            target_percent: Patch::Keep,
         });
         assert!(settings.memory().enabled, "显式放弃：回到文件值");
         drop(dir);
@@ -380,6 +384,7 @@ mod tests {
         let _blocked = block_write(&settings);
         settings.set_memory(&MemoryPatch {
             enabled: Patch::Set(Some(false)),
+            target_percent: Patch::Keep,
         });
         let untouched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\n";
         settings.reload(config::parse(untouched).unwrap());
