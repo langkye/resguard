@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use crate::cli::Switch;
 use crate::client::{Client, ClientError};
-use resguard_api::proto::{CleanupBody, HttpPatch, HttpView, Patch};
-use text::{cleanup_text, http_text, status_text};
+use resguard_api::proto::{CleanupBody, HttpPatch, HttpView, MemoryPatch, Patch};
+use text::{cleanup_text, http_text, memory_text, status_text};
 
 /// 命令失败时的退出码。
 const FAILURE: u8 = 1;
@@ -56,6 +56,20 @@ fn switch_http(client: &Client, enabled: bool) -> Result<(HttpView, bool), Clien
     let followed = wait_listening(client, view.enabled);
     let listening = view.enabled && followed;
     Ok((view, listening))
+}
+
+/// `resguard memory on|off`。内存开关不触碰监听器，报告生效值即可。
+pub fn memory(state: Switch, xdg_runtime_dir: Option<&OsStr>) -> ExitCode {
+    let enabled = state == Switch::On;
+    let result = Client::connect(xdg_runtime_dir).and_then(|client| {
+        client.set_memory(&MemoryPatch {
+            enabled: Patch::Set(Some(enabled)),
+        })
+    });
+    match result {
+        Ok(view) => report(Ok(memory_text(&view))),
+        Err(error) => report(Err(error)),
+    }
 }
 
 /// 反复查状态，直到 HTTP 的监听状态等于 `wanted`。超过 `LISTEN_WAIT`、或状态查不了，都当作没跟上。

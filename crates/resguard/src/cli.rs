@@ -45,6 +45,11 @@ pub enum Command {
         #[arg(value_enum)]
         state: Switch,
     },
+    /// 开关内存控制
+    Memory {
+        #[arg(value_enum)]
+        state: Switch,
+    },
     /// 手动清理历史数据
     Cleanup {
         /// 删除多少天之前的数据；不给则用配置里的保留期
@@ -63,4 +68,21 @@ pub enum Command {
         #[arg(long)]
         parent: Option<u32>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn memory_subcommand_parses_on_and_off() {
+        let cli = Cli::try_parse_from(["resguard", "memory", "on"]).unwrap();
+        assert!(matches!(cli.command, Command::Memory { state: Switch::On }));
+        let cli = Cli::try_parse_from(["resguard", "memory", "off"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Memory { state: Switch::Off }
+        ));
+    }
 }

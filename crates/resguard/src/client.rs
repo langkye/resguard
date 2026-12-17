@@ -123,6 +123,10 @@ impl Client {
         self.send_json("PUT", "/api/http", patch)
     }
 
+    pub fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ClientError> {
+        self.send_json("PUT", "/api/memory", patch)
+    }
+
     pub fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ClientError> {
         self.send_json("POST", "/api/cleanup", body)
     }
@@ -255,6 +259,29 @@ mod tests {
             http1::Request {
                 method: "PUT".into(),
                 path: "/api/http".into(),
+                body: r#"{"enabled":false}"#.into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_memory_put_sends_json_and_decodes_the_view() {
+        let server = FakeServer::start(answer(
+            "200 OK",
+            r#"{"enabled":false,"target_percent":40.0,"deadband_percent":3.0,"safety_floor_percent":12.0,"phase":"normal","held_bytes":0,"held_target_bytes":0,"holder_alive":false,"holder_pid":null,"suspended":false}"#,
+        ));
+        let view = server
+            .client()
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(false)),
+            })
+            .unwrap();
+        assert!(!view.enabled);
+        assert_eq!(
+            server.request(),
+            http1::Request {
+                method: "PUT".into(),
+                path: "/api/memory".into(),
                 body: r#"{"enabled":false}"#.into()
             }
         );

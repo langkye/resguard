@@ -1,6 +1,6 @@
 //! 命令行输出（README「命令」一节）：把 API 的应答变成给人看的几行字。纯函数，不碰 IO。
 
-use resguard_api::proto::{CleanupView, HttpView, StatusResponse};
+use resguard_api::proto::{CleanupView, HttpView, MemoryView, StatusResponse};
 use resguard_core::model::Snapshot;
 
 use crate::fmt::{bytes, duration, pct, phase_label, ratio, zone_label};
@@ -146,6 +146,17 @@ pub fn http_text(view: &HttpView, listening: bool) -> String {
         return format!("HTTP 服务已开启：http://{}/", view.listen);
     }
     format!("HTTP 服务已开启，但还没监听上（地址 {} 被占用？）。守护进程会自动重试，用 resguard status 查看状态。", view.listen)
+}
+
+/// `resguard memory` 的结果。
+pub fn memory_text(view: &MemoryView) -> String {
+    if !view.enabled {
+        return "内存控制已关闭".to_owned();
+    }
+    format!(
+        "内存控制已开启：目标 {:.1}%，死区 {:.1}%",
+        view.target_percent, view.deadband_percent
+    )
 }
 
 /// `resguard cleanup` 的结果。
@@ -307,6 +318,24 @@ mod tests {
         assert!(
             text.contains("持有 1.0 GiB（命令 2.0 GiB）   阶段：恢复中"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn memory_text_reports_state_and_targets() {
+        let view = MemoryView {
+            enabled: true,
+            target_percent: 40.0,
+            deadband_percent: 3.0,
+            ..Default::default()
+        };
+        assert_eq!(memory_text(&view), "内存控制已开启：目标 40.0%，死区 3.0%");
+        assert_eq!(
+            memory_text(&MemoryView {
+                enabled: false,
+                ..view
+            }),
+            "内存控制已关闭"
         );
     }
 
