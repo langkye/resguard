@@ -159,6 +159,20 @@ pub fn memory_text(view: &MemoryView) -> String {
     )
 }
 
+/// `resguard memory target` 的结果：目标改到多少；开关关着时注明开启后才生效。
+pub fn memory_target_text(view: &MemoryView) -> String {
+    if !view.enabled {
+        return format!(
+            "内存目标已改为 {:.1}%（内存控制当前关闭，开启后生效）",
+            view.target_percent
+        );
+    }
+    format!(
+        "内存目标已改为 {:.1}%，死区 {:.1}%",
+        view.target_percent, view.deadband_percent
+    )
+}
+
 /// `resguard cleanup` 的结果。
 pub fn cleanup_text(view: &CleanupView) -> String {
     if view.samples_1m == 0 && view.events == 0 {
@@ -336,6 +350,24 @@ mod tests {
                 ..view
             }),
             "内存控制已关闭"
+        );
+    }
+
+    #[test]
+    fn memory_target_text_reports_the_new_target() {
+        let view = MemoryView {
+            enabled: true,
+            target_percent: 45.0,
+            deadband_percent: 3.0,
+            ..Default::default()
+        };
+        assert_eq!(memory_target_text(&view), "内存目标已改为 45.0%，死区 3.0%");
+        assert_eq!(
+            memory_target_text(&MemoryView {
+                enabled: false,
+                ..view
+            }),
+            "内存目标已改为 45.0%（内存控制当前关闭，开启后生效）"
         );
     }
 

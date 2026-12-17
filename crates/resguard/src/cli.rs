@@ -24,6 +24,21 @@ pub enum Switch {
     Off,
 }
 
+/// `resguard memory` 的动作：开关，或改目标。
+#[derive(Clone, Copy, Debug, PartialEq, clap::Subcommand)]
+pub enum MemoryAction {
+    /// 开启内存维持
+    On,
+    /// 关闭内存维持
+    Off,
+    /// 改内存目标（占总内存的百分比；越界由守护进程按配置校验拒绝）
+    Target {
+        /// 目标百分比
+        #[arg(value_name = "PERCENT")]
+        percent: f32,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     /// 守护进程，前台运行（常驻交给 systemd）
@@ -45,10 +60,10 @@ pub enum Command {
         #[arg(value_enum)]
         state: Switch,
     },
-    /// 开关内存控制
+    /// 开关内存维持或改内存目标
     Memory {
-        #[arg(value_enum)]
-        state: Switch,
+        #[command(subcommand)]
+        action: MemoryAction,
     },
     /// 手动清理历史数据
     Cleanup {
@@ -76,13 +91,29 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn memory_subcommand_parses_on_and_off() {
+    fn memory_subcommand_parses_on_off_and_target() {
         let cli = Cli::try_parse_from(["resguard", "memory", "on"]).unwrap();
-        assert!(matches!(cli.command, Command::Memory { state: Switch::On }));
+        assert!(matches!(
+            cli.command,
+            Command::Memory {
+                action: MemoryAction::On
+            }
+        ));
         let cli = Cli::try_parse_from(["resguard", "memory", "off"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Memory { state: Switch::Off }
+            Command::Memory {
+                action: MemoryAction::Off
+            }
         ));
+        let cli = Cli::try_parse_from(["resguard", "memory", "target", "45"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Memory {
+                action: MemoryAction::Target { percent }
+            } if percent == 45.0
+        ));
+        // 缺参数：解析失败
+        assert!(Cli::try_parse_from(["resguard", "memory", "target"]).is_err());
     }
 }

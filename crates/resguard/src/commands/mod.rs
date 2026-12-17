@@ -8,10 +8,10 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::cli::Switch;
+use crate::cli::{MemoryAction, Switch};
 use crate::client::{Client, ClientError};
 use resguard_api::proto::{CleanupBody, HttpPatch, HttpView, MemoryPatch, Patch};
-use text::{cleanup_text, http_text, memory_text, status_text};
+use text::{cleanup_text, http_text, memory_target_text, memory_text, status_text};
 
 /// 命令失败时的退出码。
 const FAILURE: u8 = 1;
@@ -58,17 +58,29 @@ fn switch_http(client: &Client, enabled: bool) -> Result<(HttpView, bool), Clien
     Ok((view, listening))
 }
 
-/// `resguard memory on|off`。内存开关不触碰监听器，报告生效值即可。
-pub fn memory(state: Switch, xdg_runtime_dir: Option<&OsStr>) -> ExitCode {
-    let enabled = state == Switch::On;
-    let result = Client::connect(xdg_runtime_dir).and_then(|client| {
-        client.set_memory(&MemoryPatch {
-            enabled: Patch::Set(Some(enabled)),
+/// `resguard memory on|off|target PERCENT`。内存开关不触碰监听器，报告生效值即可；
+/// 改目标按守护进程的配置校验，越界会拿到 400（`memory.target_percent：原因`，退出码 1）。
+pub fn memory(action: MemoryAction, xdg_runtime_dir: Option<&OsStr>) -> ExitCode {
+    let patch = match action {
+        MemoryAction::On => MemoryPatch {
+            enabled: Patch::Set(Some(true)),
             target_percent: Patch::Keep,
-        })
-    });
+        },
+        MemoryAction::Off => MemoryPatch {
+            enabled: Patch::Set(Some(false)),
+            target_percent: Patch::Keep,
+        },
+        MemoryAction::Target { percent } => MemoryPatch {
+            enabled: Patch::Keep,
+            target_percent: Patch::Set(Some(percent)),
+        },
+    };
+    let result = Client::connect(xdg_runtime_dir).and_then(|client| client.set_memory(&patch));
     match result {
-        Ok(view) => report(Ok(memory_text(&view))),
+        Ok(view) => match action {
+            MemoryAction::Target { .. } => report(Ok(memory_target_text(&view))),
+            _ => report(Ok(memory_text(&view))),
+        },
         Err(error) => report(Err(error)),
     }
 }

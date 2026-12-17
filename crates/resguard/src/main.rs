@@ -13,7 +13,7 @@ fn main() -> ExitCode {
         Command::Tui => tui::run(xdg_runtime_dir.as_deref()),
         Command::Status { json } => commands::status(json, xdg_runtime_dir.as_deref()),
         Command::Http { state } => commands::http(state, xdg_runtime_dir.as_deref()),
-        Command::Memory { state } => commands::memory(state, xdg_runtime_dir.as_deref()),
+        Command::Memory { action } => commands::memory(action, xdg_runtime_dir.as_deref()),
         Command::Cleanup { older_than } => {
             commands::cleanup(older_than, xdg_runtime_dir.as_deref())
         }
