@@ -7,6 +7,8 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod proc;
+#[cfg(target_os = "windows")]
+pub mod windows;
 
 use crate::model::Snapshot;
 
@@ -41,8 +43,8 @@ pub fn platform() -> Box<dyn Collector> {
     {
         Box::new(macos::MacCollector::new())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
     {
-        compile_error!("ResGuard 只支持 Linux 与 macOS")
+        Box::new(windows::WindowsCollector::new())
     }
 }
