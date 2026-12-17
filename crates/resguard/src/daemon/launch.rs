@@ -206,37 +206,6 @@ fn warn_foreign_instances(own_socket: &Path) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relative_store_paths_resolve_against_the_config_files_directory() {
-        assert_eq!(
-            resolve_store_path("/tmp/a.db", None, None).unwrap(),
-            PathBuf::from("/tmp/a.db")
-        );
-        assert_eq!(
-            resolve_store_path("~/x.db", None, Some(std::ffi::OsStr::new("/home/u"))).unwrap(),
-            PathBuf::from("/home/u/x.db")
-        );
-        // join 保留 `..`，由文件系统解释（不做 canonicalize：库文件可能尚不存在）
-        assert_eq!(
-            resolve_store_path(
-                "../var/data/history.db",
-                Some(Path::new("/repo/conf/resguard.toml")),
-                None
-            )
-            .unwrap(),
-            PathBuf::from("/repo/conf/../var/data/history.db")
-        );
-        assert!(
-            resolve_store_path("x.db", None, None).is_err(),
-            "相对路径而没有配置文件可作基准：报错，不猜 cwd"
-        );
-    }
-}
-
 /// 要处理的三个信号。`Signal` 的 `recv` 要 `&mut`，放进结构体免得在主循环里到处借用。
 struct Signals {
     hangup: Signal,
@@ -365,5 +334,36 @@ fn reload(shared: &DaemonShared, config_file: Option<&Path>) {
             "resguard: 读不了配置文件 {}，继续用旧配置：{error}",
             path.display()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_store_paths_resolve_against_the_config_files_directory() {
+        assert_eq!(
+            resolve_store_path("/tmp/a.db", None, None).unwrap(),
+            PathBuf::from("/tmp/a.db")
+        );
+        assert_eq!(
+            resolve_store_path("~/x.db", None, Some(std::ffi::OsStr::new("/home/u"))).unwrap(),
+            PathBuf::from("/home/u/x.db")
+        );
+        // join 保留 `..`，由文件系统解释（不做 canonicalize：库文件可能尚不存在）
+        assert_eq!(
+            resolve_store_path(
+                "../var/data/history.db",
+                Some(Path::new("/repo/conf/resguard.toml")),
+                None
+            )
+            .unwrap(),
+            PathBuf::from("/repo/conf/../var/data/history.db")
+        );
+        assert!(
+            resolve_store_path("x.db", None, None).is_err(),
+            "相对路径而没有配置文件可作基准：报错，不猜 cwd"
+        );
     }
 }

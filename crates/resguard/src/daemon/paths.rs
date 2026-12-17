@@ -163,10 +163,7 @@ mod tests {
         let run = dir.path().join("missing/run");
         let error = ensure_runtime_dir(&run, true).unwrap_err();
         assert!(error.contains("无法创建运行时目录"), "{error}");
-        assert!(
-            !dir.path().join("missing").exists(),
-            "不替用户新建上层目录"
-        );
+        assert!(!dir.path().join("missing").exists(), "不替用户新建上层目录");
     }
 
     #[test]
