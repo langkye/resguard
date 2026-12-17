@@ -2,7 +2,9 @@
 //! 事件循环（`run`）只认这里的类型；画面（`view`）只读这里的 `Model`。
 
 use crate::client::ClientError;
-use resguard_api::proto::{ControlView, EventDto, HistoryPointDto, StatusResponse};
+use resguard_api::proto::{
+    ControlView, EventDto, HistoryPointDto, HttpView, MemoryView, StatusResponse,
+};
 use resguard_core::config::limits;
 
 /// 时间窗：规格 §5.3 的快捷键 `1`–`5`。
@@ -72,7 +74,23 @@ pub enum Key {
     Down,
     /// 数字键 1–5：切换时间窗
     Digit(u8),
+    /// `Tab`：展示 ⇄ 配置
+    SwitchView,
+    /// `m`：内存启停
+    Memory,
+    /// `h`：HTTP 启停
+    Http,
     Quit,
+}
+
+/// 界面分区：展示（既有单屏）与配置（开关与目标）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    /// 展示视图：磁贴与趋势。
+    #[default]
+    Dash,
+    /// 配置视图：CPU、内存与 HTTP 的开关与目标。
+    Settings,
 }
 
 /// 面板要向守护进程发出的一个请求。
@@ -80,6 +98,8 @@ pub enum Key {
 pub enum Request {
     SetEnabled(bool),
     SetTarget(f32),
+    SetMemoryEnabled(bool),
+    SetHttpEnabled(bool),
     /// 时间窗换了，把历史重新取一遍
     Reload,
 }
@@ -103,6 +123,8 @@ pub struct Model {
     /// 新的在前（守护进程就是这样给的）。
     pub events: Vec<EventDto>,
     pub window: Window,
+    /// 现在显示的是哪个分区。
+    pub view: View,
     pub notice: Option<Notice>,
     pub should_quit: bool,
 }
@@ -154,6 +176,36 @@ impl Model {
         }
     }
 
+    /// 守护进程接受了内存开关：用它的应答换掉状态里的那一段，提示随即撤掉。
+    pub fn apply_memory(self, view: MemoryView) -> Self {
+        match self.status {
+            Some(status) => Self {
+                status: Some(StatusResponse {
+                    memory: view,
+                    ..status
+                }),
+                notice: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+
+    /// 守护进程接受了 HTTP 开关：用它的应答换掉状态里的那一段，提示随即撤掉。
+    pub fn apply_http(self, view: HttpView) -> Self {
+        match self.status {
+            Some(status) => Self {
+                status: Some(StatusResponse {
+                    http: view,
+                    ..status
+                }),
+                notice: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// 在状态行下面显示一句话，留 `NOTICE_MS` 这么久。
     pub fn noted(self, message: impl Into<String>, now_ms: i64) -> Self {
         Self {
@@ -187,6 +239,8 @@ impl Model {
                 _ => (self, None),
             },
             Key::Toggle | Key::Up | Key::Down => self.control_request(key, now_ms),
+            Key::SwitchView => (self.switch_view(), None),
+            Key::Memory | Key::Http => self.switch_request(key, now_ms),
         }
     }
 
@@ -195,6 +249,33 @@ impl Model {
             should_quit: true,
             ..self
         }
+    }
+
+    /// 展示 ⇄ 配置。其余一切（状态、时间窗、提示）原样保留。
+    pub fn switch_view(self) -> Self {
+        Self {
+            view: match self.view {
+                View::Dash => View::Settings,
+                View::Settings => View::Dash,
+            },
+            ..self
+        }
+    }
+
+    /// 内存与 HTTP 开关：按守护进程上一次给的值算出要发的请求。
+    fn switch_request(self, key: Key, now_ms: i64) -> (Self, Option<Request>) {
+        let Some(status) = self.status.as_ref() else {
+            return (
+                self.noted("还没有拿到守护进程的状态，稍等一下再按键。", now_ms),
+                None,
+            );
+        };
+        let request = match key {
+            Key::Memory => Some(Request::SetMemoryEnabled(!status.memory.enabled)),
+            Key::Http => Some(Request::SetHttpEnabled(!status.http.enabled)),
+            _ => None,
+        };
+        (self, request)
     }
 
     /// 启停与上下键：按守护进程上一次给的值算出要发的请求。界面上的数字不在这里改。
@@ -224,7 +305,7 @@ fn nudge(target: f32, delta: f32) -> Option<Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use resguard_api::proto::ErrorBody;
+    use resguard_api::proto::{ErrorBody, HttpView, MemoryView};
 
     const NOW_MS: i64 = 1_700_000_000_000;
 
@@ -292,6 +373,68 @@ mod tests {
             next.notice.as_ref().unwrap().text,
             "还没有拿到守护进程的状态，稍等一下再按键。"
         );
+    }
+
+    #[test]
+    fn tab_switches_views_and_keeps_everything_else() {
+        let model = at(30.0).with_window(Window::Hour6);
+        let (next, request) = model.on_key(Key::SwitchView, NOW_MS);
+        assert!(matches!(next.view, View::Settings));
+        assert!(request.is_none());
+        assert_eq!(next.window, Window::Hour6, "时间窗不丢");
+        assert_eq!(control(&next).target_cpu, 30.0, "状态原样保留");
+        let (next, _) = next.on_key(Key::SwitchView, NOW_MS);
+        assert!(matches!(next.view, View::Dash));
+    }
+
+    #[test]
+    fn m_and_h_send_the_opposite_of_the_reported_state() {
+        let status = StatusResponse {
+            memory: MemoryView {
+                enabled: true,
+                ..Default::default()
+            },
+            http: HttpView {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_, request) = Model::new()
+            .with_status(status.clone(), NOW_MS)
+            .on_key(Key::Memory, NOW_MS);
+        assert_eq!(request, Some(Request::SetMemoryEnabled(false)));
+        let (_, request) = Model::new()
+            .with_status(status, NOW_MS)
+            .on_key(Key::Http, NOW_MS);
+        assert_eq!(request, Some(Request::SetHttpEnabled(false)));
+    }
+
+    #[test]
+    fn s_still_works_in_the_settings_view() {
+        let (next, request) = at(30.0)
+            .on_key(Key::SwitchView, NOW_MS)
+            .0
+            .on_key(Key::Toggle, NOW_MS);
+        assert!(matches!(next.view, View::Settings));
+        assert_eq!(request, Some(Request::SetEnabled(false)));
+    }
+
+    #[test]
+    fn the_memory_and_http_answers_replace_their_own_sections() {
+        let model = at(30.0);
+        let model = model.apply_memory(MemoryView {
+            enabled: false,
+            ..Default::default()
+        });
+        assert!(!model.status.as_ref().unwrap().memory.enabled);
+        assert_eq!(control(&model).target_cpu, 30.0, "control 段不动");
+        let model = model.apply_http(HttpView {
+            enabled: true,
+            ..Default::default()
+        });
+        assert!(model.status.as_ref().unwrap().http.enabled);
+        assert!(!model.status.as_ref().unwrap().memory.enabled);
     }
 
     #[test]

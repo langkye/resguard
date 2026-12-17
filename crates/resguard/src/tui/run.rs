@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use crate::client::{Client, ClientError};
 use resguard_api::proto::{
-    ControlPatch, ControlView, EventDto, HistoryPointDto, Patch, StatusResponse,
+    ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, MemoryPatch,
+    MemoryView, Patch, StatusResponse,
 };
 use resguard_core::time::now_ms;
 
@@ -34,6 +35,8 @@ pub trait Api {
         to_ms: Option<i64>,
     ) -> Result<Vec<HistoryPointDto>, ClientError>;
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ClientError>;
+    fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ClientError>;
+    fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError>;
 }
 
 impl Api for Client {
@@ -55,6 +58,14 @@ impl Api for Client {
 
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ClientError> {
         Client::control(self, patch)
+    }
+
+    fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ClientError> {
+        Client::set_memory(self, patch)
+    }
+
+    fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError> {
+        Client::set_http(self, patch)
     }
 }
 
@@ -120,8 +131,37 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// 发一个控制请求。应答直接换掉状态里的那一段；被拒绝就把原因写到提示行，数字不动。
+    /// 发一个请求：按请求类型分派到对应的端点。
     fn send(&mut self, request: Request, now_ms: i64) {
+        match request {
+            Request::SetEnabled(_) | Request::SetTarget(_) => self.send_control(request, now_ms),
+            Request::SetMemoryEnabled(enabled) => {
+                let patch = MemoryPatch {
+                    enabled: Patch::Set(Some(enabled)),
+                };
+                let model = std::mem::take(&mut self.model);
+                self.model = match self.api.set_memory(&patch) {
+                    Ok(view) => model.apply_memory(view),
+                    Err(error) => model.failed("内存请求", &error, now_ms),
+                };
+            }
+            Request::SetHttpEnabled(enabled) => {
+                let patch = HttpPatch {
+                    enabled: Patch::Set(Some(enabled)),
+                };
+                let model = std::mem::take(&mut self.model);
+                self.model = match self.api.set_http(&patch) {
+                    Ok(view) => model.apply_http(view),
+                    Err(error) => model.failed("HTTP 请求", &error, now_ms),
+                };
+            }
+            // 换时间窗的取历史已经在 press 里就地处理了
+            Request::Reload => {}
+        }
+    }
+
+    /// 发一个控制请求。应答直接换掉状态里的那一段；被拒绝就把原因写到提示行，数字不动。
+    fn send_control(&mut self, request: Request, now_ms: i64) {
         let patch = match request {
             Request::SetEnabled(enabled) => ControlPatch {
                 enabled: Patch::Set(Some(enabled)),
@@ -131,7 +171,7 @@ impl<'a> Session<'a> {
                 enabled: Patch::Keep,
                 target_cpu: Patch::Set(Some(target_cpu)),
             },
-            Request::Reload => return,
+            _ => return,
         };
         let model = std::mem::take(&mut self.model);
         self.model = match self.api.control(&patch) {
@@ -324,6 +364,28 @@ mod tests {
                 .pop_front()
                 .expect("控制请求没有安排应答")
         }
+
+        fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ClientError> {
+            self.requests.borrow_mut().push(format!(
+                "PUT /api/memory {}",
+                serde_json::to_string(patch).unwrap()
+            ));
+            Ok(MemoryView {
+                enabled: matches!(patch.enabled, Patch::Set(Some(true))),
+                ..Default::default()
+            })
+        }
+
+        fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError> {
+            self.requests.borrow_mut().push(format!(
+                "PUT /api/http {}",
+                serde_json::to_string(patch).unwrap()
+            ));
+            Ok(HttpView {
+                enabled: matches!(patch.enabled, Patch::Set(Some(true))),
+                ..Default::default()
+            })
+        }
     }
 
     /// 照脚本出键的假终端：记下画过的每一帧。脚本走完之后每次都给「退出」。
@@ -360,6 +422,27 @@ mod tests {
             console.draw(&session.model, now_ms).unwrap();
         }
         (session, console)
+    }
+
+    #[test]
+    fn pressing_m_and_h_puts_the_switch_patches() {
+        let daemon = FakeDaemon::online();
+        let (_, console) = play(&daemon, &[Key::Memory, Key::Http]);
+        let puts: Vec<String> = daemon
+            .requests()
+            .into_iter()
+            .filter(|request| request.starts_with("PUT"))
+            .collect();
+        assert_eq!(
+            puts,
+            [
+                "PUT /api/memory {\"enabled\":true}",
+                "PUT /api/http {\"enabled\":true}"
+            ]
+        );
+        // 应答写回了状态：内存开关翻到 true
+        let last = console.frames.last().unwrap();
+        assert!(last.status.as_ref().unwrap().memory.enabled);
     }
 
     #[test]
