@@ -47,6 +47,12 @@ test("setMemory puts the patch to /api/memory", async () => {
   assert.equal(calls.at(-1).init.headers["Content-Type"], "application/json");
 });
 
+test("setMemory can patch the target_percent", async () => {
+  const calls = stubFetch(() => jsonResponse(200, {}));
+  await setMemory({ target_percent: 45 });
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { target_percent: 45 });
+});
+
 test("setHttp puts the patch to /api/http", async () => {
   const calls = stubFetch(() => jsonResponse(200, {}));
   await setHttp({ enabled: true });

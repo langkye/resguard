@@ -89,8 +89,8 @@ export const setControl = (patch) =>
   call("/api/control", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
 
 /**
- * 内存开关（`PUT /api/memory`）：成功时给回改后的内存状态。
- * @param {{ enabled?: boolean }} patch
+ * 内存开关与目标（`PUT /api/memory`）：成功时给回改后的内存状态。
+ * @param {{ enabled?: boolean, target_percent?: number }} patch
  */
 export const setMemory = (patch) =>
   call("/api/memory", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });

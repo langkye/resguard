@@ -158,8 +158,10 @@ test("events stay newest first with their kind in words", () => {
 });
 
 test("memory and http control lines describe the reported state", () => {
-  assert.match(memoryControlText({ enabled: true, target_percent: 40.0 }), /开启/);
-  assert.match(memoryControlText({ enabled: true, target_percent: 40.0 }), /40/);
+  const memoryLine = memoryControlText({ enabled: true, target_percent: 40.0 });
+  assert.match(memoryLine, /开启/);
+  assert.match(memoryLine, /40/);
+  assert.doesNotMatch(memoryLine, /只读/, "目标开放修改后不再有只读措辞");
   assert.match(memoryControlText({ enabled: false, target_percent: 40.0 }), /关闭/);
   assert.match(httpControlText({ enabled: true, listen: "127.0.0.1:7788" }), /开启/);
   assert.match(httpControlText({ enabled: true, listen: "127.0.0.1:7788" }), /127\.0\.0\.1:7788/);

@@ -73,10 +73,10 @@ function httpChip(http) {
     : { tone: "critical", icon: "✕", text: "HTTP 开，但没在监听" };
 }
 
-/** 设置视图内存组的一句话：开关与只读目标。与 TUI 设置视图同一口径。 */
+/** 设置视图内存组的一句话：开关与目标。与 TUI 设置视图同一口径。 */
 export function memoryControlText(memory) {
   return memory.enabled
-    ? `内存控制已开启，目标 ${memory.target_percent.toFixed(1)}%（只读，改目标请编辑配置文件）`
+    ? `内存控制已开启，目标 ${memory.target_percent.toFixed(1)}%`
     : "内存控制已关闭";
 }
 

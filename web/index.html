@@ -98,9 +98,13 @@
         <h2 id="memory-group-title">内存控制</h2>
         <div class="controls">
           <button id="memory-toggle" type="button" disabled>开启内存维持</button>
+          <span class="stepper" role="group" aria-label="目标内存">
+            <button id="memory-target-down" type="button" aria-label="内存目标调低一个百分点" disabled>−</button>
+            <span id="memory-target" class="stepper-value">目标 —</span>
+            <button id="memory-target-up" type="button" aria-label="内存目标调高一个百分点" disabled>+</button>
+          </span>
           <span id="memory-state" class="control-state">—</span>
         </div>
-        <p class="note">内存目标只读：改目标请编辑配置文件后热重载。</p>
       </section>
 
       <section class="panel" aria-labelledby="http-group-title">

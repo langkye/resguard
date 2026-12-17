@@ -60,6 +60,9 @@ test("settings view holds cpu, memory, http groups; notice stays outside both vi
     "show-settings",
     "memory-toggle",
     "memory-state",
+    "memory-target",
+    "memory-target-down",
+    "memory-target-up",
     "http-toggle",
     "http-state",
   ]) {

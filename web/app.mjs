@@ -130,10 +130,16 @@ function renderControl(control) {
   byId("target-up").disabled = !control || nextTarget(control.target_cpu, 1) === null;
 }
 
-/** 设置视图的内存组：按钮换文案，状态行念只读目标（文案与 TUI 同口径）。 */
+/** 设置视图的内存组：按钮换文案，目标步进与状态行一并刷新。 */
 function renderMemory(memory) {
   byId("memory-toggle").disabled = !memory;
   byId("memory-toggle").textContent = memory?.enabled ? "关闭内存维持" : "开启内存维持";
+  byId("memory-target").textContent = memory
+    ? `目标 ${formatPercent(memory.target_percent)}`
+    : "目标 —";
+  // 到了上下限，对应的那一头按不动
+  byId("memory-target-down").disabled = !memory || nextTarget(memory.target_percent, -1) === null;
+  byId("memory-target-up").disabled = !memory || nextTarget(memory.target_percent, 1) === null;
   byId("memory-state").textContent = memory ? memoryControlText(memory) : "—";
 }
 
@@ -254,12 +260,10 @@ function toggleControl() {
   if (control) return send({ enabled: !control.enabled });
 }
 
-/** 内存开关：应答换掉状态里的内存段（TUI 相同）。 */
-async function toggleMemory() {
-  const memory = state.status?.memory;
-  if (!memory) return;
+/** 内存开关与目标共用：应答换掉状态里的内存段（TUI 相同）。 */
+async function sendMemory(patch) {
   try {
-    const view = await setMemory({ enabled: !memory.enabled });
+    const view = await setMemory(patch);
     if (!state.status) return;
     set({ status: { ...state.status, memory: view } });
     dismissNotice();
@@ -267,6 +271,16 @@ async function toggleMemory() {
   } catch (error) {
     fail("内存请求", error);
   }
+}
+
+function toggleMemory() {
+  const memory = state.status?.memory;
+  if (memory) return sendMemory({ enabled: !memory.enabled });
+}
+
+function nudgeMemory(step) {
+  const target = state.status && nextTarget(state.status.memory.target_percent, step);
+  if (target != null) return sendMemory({ target_percent: target });
 }
 
 /** HTTP 开关：关掉后本页面也跟着失联，恢复路径在设置视图里常驻警示。 */
@@ -384,6 +398,8 @@ function bind() {
   byId("target-up").addEventListener("click", () => nudge(1));
   byId("target-down").addEventListener("click", () => nudge(-1));
   byId("memory-toggle").addEventListener("click", toggleMemory);
+  byId("memory-target-up").addEventListener("click", () => nudgeMemory(1));
+  byId("memory-target-down").addEventListener("click", () => nudgeMemory(-1));
   byId("http-toggle").addEventListener("click", toggleHttp);
   byId("presets").addEventListener("click", (event) => {
     const id = event.target.closest("button")?.dataset.window;
