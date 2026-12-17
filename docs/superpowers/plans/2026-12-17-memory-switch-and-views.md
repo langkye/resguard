@@ -762,6 +762,7 @@ export function httpControlText(http) {
   - `README.md`「命令」节：加 `resguard memory on|off` 一行（措辞对照 http 行）；TUI 键位描述如有，加 `Tab`/`m`/`h`。
   - `docs/DEVELOPMENT.md:59`「六个 API 端点」→「七个」，端点清单补 `/api/memory`（PUT，请求体 `MemoryPatch`，应答 `MemoryView`）；:105 同步计数。
   - `docs/architecture.md` §6 端点清单补 `/api/memory`；如提及 TUI 键位或网页面板，按新口径改。
+  - 基线规格 §9 分期表 Phase 2 行追加裁定 1 的候选条目：「内存目标运行时修改（网页与 TUI 步进、floor/headroom 联动语义、overridden 徽标对齐）」（2026-12-17 裁定；roadmap.md 无 Phase 2 候选表，既有候选位置是 spec §9，与「步进按钮置灰」同行）。
 - [ ] **Step 3: 文档检查**：链接检查全绿；`git diff --check` 干净；敏感扫描（token、本机绝对路径、session id）无命中。
 - [ ] **Step 4: 提交**：`git add -A && git commit -m "docs: 内存开关与展示/配置分区同步（README/DEVELOPMENT/architecture）"`
 
@@ -776,6 +777,6 @@ export function httpControlText(http) {
 
 ## 自查（对照规格）
 
-- 规格 §2.1–2.5 → Task 1–5；§2.6 → 不实现，裁定项。
+- 规格 §2.1–2.5 → Task 1–5；§2.6 → 已裁定推迟 Phase 2（§8-1），候选条目随 Task 10 落入基线规格 §9。
 - §3 网页顺序与分隔 → Task 9；§4.1 网页两视图 → Task 9；§4.2 TUI 两视图 → Task 6–7；§4.3 状态保持 → Task 6 与 Task 9 各一条测试；§4.4 已验收项变更 → Task 7 的两条断言同步 + 停轮报告单列。
 - §5 测试表逐层有任务落点；§6 文档同步 → Task 10（导航行第 1 轮已加）。
