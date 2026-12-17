@@ -25,7 +25,7 @@
 - **正式构建**：CI 新增 Windows 作业（`windows-latest`）跑 `cargo build --release --target x86_64-pc-windows-msvc`。产物命名与 Linux 对齐：**`resguard-windows-amd64.exe`**；随 CI 上传 artifact（真机复核需要），**不发布**（releases 仍是阶段 8 的事）。`scripts/build-static.sh` 与 zig 不用于 Windows（那是 musl 静态链方案）。
 - **CI 作业分工**：lint（fmt）、覆盖率（llvm-cov）、容器 e2e 留在 Linux 作业不变；新增 Windows 作业跑 build + clippy + test。`scripts/check-ci.sh` 检查的九条命令都在 Linux 作业里，脚本不动。
 - 新增依赖（`[target.'cfg(windows)'.dependencies]`，均需授权，见 §12）：
-  - **`windows-sys` 0.101**（微软官方 FFI 声明，直调 Win32）：features `Wdk_System_SystemInformation`、`Win32_System_SystemInformation`、`Win32_System_ProcessStatus`、`Win32_System_Threading`、`Win32_Security`、`Win32_Security_Authorization`、`Win32_System_EventLog`、`Win32_System_Time`。理由：采样/锁/服务/日志全部要 Win32 API；windows-sys 是 microsoft 官方维护、声明式、零抽象。版本取当前最高稳定 0.101（2026-11-30 发布，已核实 features 与关键条目存在于该版本）。
+  - **`windows-sys` 0.101**（微软官方 FFI 声明，直调 Win32）：features `Wdk_System_SystemInformation`、`Win32_Foundation`、`Win32_System_SystemInformation`、`Win32_System_ProcessStatus`、`Win32_System_Threading`、`Win32_Security`、`Win32_Security_Authorization`、`Win32_System_EventLog`、`Win32_System_Time`、`Win32_System_Console`（仅集成测试支撑的 `GenerateConsoleCtrlEvent` 用）、`Win32_Storage_FileSystem`。理由：采样/锁/服务/日志全部要 Win32 API；windows-sys 是 microsoft 官方维护、声明式、零抽象。版本取当前最高稳定 0.101（2026-11-30 发布；**上列 feature 名已对 crates.io 的该版本 feature 清单逐个核实存在**，共 247 个 feature）。具体函数与类型的签名实现时以 crate 源码为准。
   - **`windows-service` 0.8**：SCM 服务化封装（dispatcher、control handler、service_manager、**故障恢复 failure actions**——对齐 systemd `Restart=always` 的对等物，已核实该 crate 提供 `ServiceFailureActions`/`ServiceAction`/`ServiceActionType`/`ServiceFailureResetPeriod`）。理由：SCM 协议手写错误面大；该 crate 只做 Windows 且只依赖 windows-sys 与 bitflags/widestring，无额外重量。它与 windows-sys 0.101 自带依赖 windows-sys ^0.61 并存，Cargo 允许同 crate 多版本。
 
 ## 2. 平台抽象边界（设计点 2）
@@ -100,7 +100,7 @@
 | 目录取法 | 环境变量 + libc | **环境变量**（`ProgramData`/`APPDATA`/`LOCALAPPDATA`），缺失报错不猜（真机确认：服务账户下变量完整性） |
 | 权限代码 | PermissionsExt 0700/0600/0644 | no-op（ACL 继承）；收敛到 config_write.rs 一处 cfg |
 | 原子写回 | temp + fsync + rename | 同构（Windows `std::fs::rename` 为替换语义）；**目标被并发打开时的 sharing violation**：第一步不重试，走现有「写回失败保留旧值」事件语义，真机确认项 |
-| 本地时区 | `localtime_r` | `SystemTimeToLocalTime`（windows-sys，实现时以 features 清单核实模块名） |
+| 本地时区 | `localtime_r` | `SystemTimeToLocalTime`（windows-sys feature `Win32_System_Time`，名称已核实；函数签名实现时以 crate 源码为准） |
 
 - README 默认值测试（空文件给 README 默认值）平台化：期望值按 cfg 分支，两分支与文档同源。
 - `--config`、cwd 逐级向上（先副本后模板、先校验后复制）、XDG→用户→系统→默认 的查找链**顺序与语义不变**，只换平台候选路径。

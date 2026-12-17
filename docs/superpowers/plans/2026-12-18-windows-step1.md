@@ -1744,7 +1744,7 @@ impl Daemon {
 }
 ```
 
-配套改动：
+配套改动（先把 `crates/resguard/Cargo.toml` 里 windows-sys 的 features 列表追加 `"Win32_System_Console"`——`GenerateConsoleCtrlEvent` 用，feature 名已对 crates.io 的 0.101.0 清单核实存在）：
 - `hang_up()`、`XDG_RUNTIME_DIR` 注入 → `#[cfg(unix)]`。
 - Windows 注入 `RESGUARD_RUNTIME_BASE = format!("resguard-test-{}", std::process::id())`（每个测试进程独占命名空间，对齐 Unix tempdir 的隔离）。
 - Windows 的 spawn 分支：`CommandExt::creation_flags(CREATE_NEW_PROCESS_GROUP)`（0x200）。
