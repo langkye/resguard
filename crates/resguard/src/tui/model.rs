@@ -78,6 +78,10 @@ pub enum Key {
     SwitchView,
     /// `m`：内存启停
     Memory,
+    /// `→`：内存目标调高一个百分点
+    MemoryUp,
+    /// `←`：内存目标调低一个百分点
+    MemoryDown,
     /// `h`：HTTP 启停
     Http,
     Quit,
@@ -99,6 +103,8 @@ pub enum Request {
     SetEnabled(bool),
     SetTarget(f32),
     SetMemoryEnabled(bool),
+    /// 内存目标改为该百分比
+    SetMemoryTarget(f32),
     SetHttpEnabled(bool),
     /// 时间窗换了，把历史重新取一遍
     Reload,
@@ -241,6 +247,7 @@ impl Model {
             Key::Toggle | Key::Up | Key::Down => self.control_request(key, now_ms),
             Key::SwitchView => (self.switch_view(), None),
             Key::Memory | Key::Http => self.switch_request(key, now_ms),
+            Key::MemoryUp | Key::MemoryDown => self.memory_request(key, now_ms),
         }
     }
 
@@ -288,18 +295,38 @@ impl Model {
         };
         let request = match key {
             Key::Toggle => Some(Request::SetEnabled(!control.enabled)),
-            Key::Up => nudge(control.target_cpu, 1.0),
-            Key::Down => nudge(control.target_cpu, -1.0),
+            Key::Up => nudged(control.target_cpu, 1.0, limits::TARGET_CPU).map(Request::SetTarget),
+            Key::Down => {
+                nudged(control.target_cpu, -1.0, limits::TARGET_CPU).map(Request::SetTarget)
+            }
+            _ => None,
+        };
+        (self, request)
+    }
+
+    /// 内存目标键：按守护进程上一次给的值算出要发的请求。
+    fn memory_request(self, key: Key, now_ms: i64) -> (Self, Option<Request>) {
+        let Some(memory) = self.status.as_ref().map(|status| &status.memory) else {
+            return (
+                self.noted("还没有拿到守护进程的状态，稍等一下再按键。", now_ms),
+                None,
+            );
+        };
+        let request = match key {
+            Key::MemoryUp => nudged(memory.target_percent, 1.0, limits::TARGET_PERCENT)
+                .map(Request::SetMemoryTarget),
+            Key::MemoryDown => nudged(memory.target_percent, -1.0, limits::TARGET_PERCENT)
+                .map(Request::SetMemoryTarget),
             _ => None,
         };
         (self, request)
     }
 }
 
-/// 目标挪 `delta` 个百分点，夹在 `limits::TARGET_CPU` 之内；已经到边上时没有请求可发。
-fn nudge(target: f32, delta: f32) -> Option<Request> {
-    let nudged = (target + delta).clamp(limits::TARGET_CPU.0, limits::TARGET_CPU.1);
-    (nudged != target).then_some(Request::SetTarget(nudged))
+/// 目标挪 `delta` 个百分点，夹在 `range` 之内；已经到边上时没有可发的值。
+fn nudged(target: f32, delta: f32, range: (f32, f32)) -> Option<f32> {
+    let value = (target + delta).clamp(range.0, range.1);
+    (value != target).then_some(value)
 }
 
 #[cfg(test)]
@@ -408,6 +435,56 @@ mod tests {
             .with_status(status, NOW_MS)
             .on_key(Key::Http, NOW_MS);
         assert_eq!(request, Some(Request::SetHttpEnabled(false)));
+    }
+
+    /// 守护进程说：内存开着，目标 `target_percent`%。
+    fn at_memory(target_percent: f32) -> Model {
+        Model::new().with_status(
+            StatusResponse {
+                memory: MemoryView {
+                    enabled: true,
+                    target_percent,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            NOW_MS,
+        )
+    }
+
+    #[test]
+    fn right_and_left_nudge_the_memory_target_and_stop_at_the_ends() {
+        let (next, request) = at_memory(40.0).on_key(Key::MemoryUp, NOW_MS);
+        assert_eq!(request, Some(Request::SetMemoryTarget(41.0)));
+        assert_eq!(
+            next.status.as_ref().unwrap().memory.target_percent,
+            40.0,
+            "应答回来之前，界面上的数字不动"
+        );
+        assert_eq!(
+            at_memory(40.0).on_key(Key::MemoryDown, NOW_MS).1,
+            Some(Request::SetMemoryTarget(39.0))
+        );
+        assert_eq!(
+            at_memory(99.0).on_key(Key::MemoryUp, NOW_MS).1,
+            None,
+            "上限"
+        );
+        assert_eq!(
+            at_memory(1.0).on_key(Key::MemoryDown, NOW_MS).1,
+            None,
+            "下限"
+        );
+    }
+
+    #[test]
+    fn memory_keys_before_the_first_status_only_produce_a_notice() {
+        let (next, request) = Model::new().on_key(Key::MemoryUp, NOW_MS);
+        assert_eq!(request, None);
+        assert_eq!(
+            next.notice.as_ref().unwrap().text,
+            "还没有拿到守护进程的状态，稍等一下再按键。"
+        );
     }
 
     #[test]

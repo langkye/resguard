@@ -117,13 +117,14 @@ fn memory_group(model: &Model) -> Paragraph<'static> {
         Some(memory) => (
             if memory.enabled { "开启" } else { "关闭" },
             format!(
-                "目标 {}%（只读，改目标请编辑配置文件）",
-                pct(memory.target_percent)
+                "目标 {}%（死区 {}%）",
+                pct(memory.target_percent),
+                pct(memory.deadband_percent)
             ),
         ),
         None => ("—", "目标 —".to_owned()),
     };
-    settings_group("内存控制", state, &detail, "m 启停")
+    settings_group("内存控制", state, &detail, "m 启停    ←/→ 目标")
 }
 
 /// HTTP 组自带第二行警示：这是开关的自锁语义——关掉后本界面也失联（规格 §4.2）。
@@ -869,7 +870,8 @@ mod tests {
         for fragment in [
             "运行中",
             "目标 30.0%（死区 5.0%）",
-            "目标 40.0%（只读，改目标请编辑配置文件）",
+            "目标 40.0%（死区 3.0%）",
+            "m 启停    ←/→ 目标",
         ] {
             assert!(text.contains(fragment), "设置视图缺「{fragment}」：{text}");
         }

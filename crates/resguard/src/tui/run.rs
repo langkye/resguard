@@ -135,17 +135,20 @@ impl<'a> Session<'a> {
     fn send(&mut self, request: Request, now_ms: i64) {
         match request {
             Request::SetEnabled(_) | Request::SetTarget(_) => self.send_control(request, now_ms),
-            Request::SetMemoryEnabled(enabled) => {
-                let patch = MemoryPatch {
+            Request::SetMemoryEnabled(enabled) => self.send_memory(
+                MemoryPatch {
                     enabled: Patch::Set(Some(enabled)),
                     target_percent: Patch::Keep,
-                };
-                let model = std::mem::take(&mut self.model);
-                self.model = match self.api.set_memory(&patch) {
-                    Ok(view) => model.apply_memory(view),
-                    Err(error) => model.failed("内存请求", &error, now_ms),
-                };
-            }
+                },
+                now_ms,
+            ),
+            Request::SetMemoryTarget(target_percent) => self.send_memory(
+                MemoryPatch {
+                    enabled: Patch::Keep,
+                    target_percent: Patch::Set(Some(target_percent)),
+                },
+                now_ms,
+            ),
             Request::SetHttpEnabled(enabled) => {
                 let patch = HttpPatch {
                     enabled: Patch::Set(Some(enabled)),
@@ -159,6 +162,16 @@ impl<'a> Session<'a> {
             // 换时间窗的取历史已经在 press 里就地处理了
             Request::Reload => {}
         }
+    }
+
+    /// 发一个内存请求（开关与目标共用）。应答直接换掉状态里的那一段；
+    /// 被拒绝就把原因写到提示行，数字不动。
+    fn send_memory(&mut self, patch: MemoryPatch, now_ms: i64) {
+        let model = std::mem::take(&mut self.model);
+        self.model = match self.api.set_memory(&patch) {
+            Ok(view) => model.apply_memory(view),
+            Err(error) => model.failed("内存请求", &error, now_ms),
+        };
     }
 
     /// 发一个控制请求。应答直接换掉状态里的那一段；被拒绝就把原因写到提示行，数字不动。
@@ -285,13 +298,18 @@ mod tests {
     }
 
     impl FakeDaemon {
-        /// 控制开着、目标 30%。
+        /// 控制开着、目标 30%；内存开着、目标 40%。
         fn online() -> Self {
             Self {
                 status: StatusResponse {
                     control: ControlView {
                         enabled: true,
                         target_cpu: 30.0,
+                        ..Default::default()
+                    },
+                    memory: MemoryView {
+                        enabled: true,
+                        target_percent: 40.0,
                         ..Default::default()
                     },
                     ..Default::default()
@@ -372,7 +390,14 @@ mod tests {
                 serde_json::to_string(patch).unwrap()
             ));
             Ok(MemoryView {
-                enabled: matches!(patch.enabled, Patch::Set(Some(true))),
+                enabled: patch
+                    .enabled
+                    .applied(Some(self.status.memory.enabled))
+                    .unwrap(),
+                target_percent: patch
+                    .target_percent
+                    .applied(Some(self.status.memory.target_percent))
+                    .unwrap(),
                 ..Default::default()
             })
         }
@@ -437,13 +462,38 @@ mod tests {
         assert_eq!(
             puts,
             [
-                "PUT /api/memory {\"enabled\":true}",
+                "PUT /api/memory {\"enabled\":false}",
                 "PUT /api/http {\"enabled\":true}"
             ]
         );
-        // 应答写回了状态：内存开关翻到 true
+        // 应答写回了状态：内存开关翻到 false（夹具里内存是开着的，m 发的是取反）
         let last = console.frames.last().unwrap();
-        assert!(last.status.as_ref().unwrap().memory.enabled);
+        assert!(!last.status.as_ref().unwrap().memory.enabled);
+    }
+
+    #[test]
+    fn right_and_left_put_the_memory_target_patch() {
+        let daemon = FakeDaemon::online();
+        let (_, console) = play(&daemon, &[Key::MemoryUp, Key::MemoryDown]);
+        let puts: Vec<String> = daemon
+            .requests()
+            .into_iter()
+            .filter(|request| request.starts_with("PUT"))
+            .collect();
+        assert_eq!(
+            puts,
+            [
+                "PUT /api/memory {\"target_percent\":41.0}",
+                "PUT /api/memory {\"target_percent\":40.0}"
+            ]
+        );
+        // 应答写回了状态：目标先到 41 再回 40
+        let shown: Vec<f32> = console
+            .frames
+            .iter()
+            .map(|frame| frame.status.as_ref().unwrap().memory.target_percent)
+            .collect();
+        assert_eq!(shown, [40.0, 41.0, 40.0]);
     }
 
     #[test]
