@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#555F6E"/></marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="680" fill="#FFFFFF"/>
+  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">图 M 内存运行时开关：调用链与两视图</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">对应规格：2026-12-17 内存开关、网页面板重排与展示/配置分区（范围 A 与范围 C）· 蓝色实线框 = 调用链 · 橙色框 = 两视图结构 · 灰色虚线框 = 语义备注</text>
+
+  <!-- 触发源 -->
+  <rect x="24" y="92" width="280" height="96" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="40" y="118" font-size="13" font-weight="bold" fill="#1F2933">CLI：resguard memory on|off</text>
+  <text x="40" y="140" font-size="11.5" fill="#2B3A4A">client.set_memory → PUT /api/memory</text>
+  <text x="40" y="157" font-size="11.5" fill="#2B3A4A">text::memory_text 报告生效值</text>
+  <text x="40" y="174" font-size="10.5" fill="#6B7280">不等待监听：开关不触碰监听器</text>
+
+  <rect x="340" y="92" width="280" height="96" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="356" y="118" font-size="13" font-weight="bold" fill="#1F2933">TUI：m 键（两视图通用）</text>
+  <text x="356" y="140" font-size="11.5" fill="#2B3A4A">Request::SetMemoryEnabled</text>
+  <text x="356" y="157" font-size="11.5" fill="#2B3A4A">→ PUT /api/memory</text>
+  <text x="356" y="174" font-size="10.5" fill="#6B7280">应答 apply_memory 刷新内存组</text>
+
+  <rect x="656" y="92" width="280" height="96" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="672" y="118" font-size="13" font-weight="bold" fill="#1F2933">网页：配置视图 #memory-toggle</text>
+  <text x="672" y="140" font-size="11.5" fill="#2B3A4A">api.setMemory → PUT /api/memory</text>
+  <text x="672" y="157" font-size="11.5" fill="#2B3A4A">应答写回 state.status.memory</text>
+  <text x="672" y="174" font-size="10.5" fill="#6B7280">内存开关控件只进配置视图</text>
+
+  <!-- 端点 -->
+  <rect x="330" y="228" width="300" height="72" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="346" y="252" font-size="13" font-weight="bold" fill="#1F2933">PUT /api/memory</text>
+  <text x="346" y="272" font-size="11.5" fill="#2B3A4A">MemoryPatch { enabled: Patch&lt;bool&gt; }</text>
+  <text x="346" y="289" font-size="10.5" fill="#6B7280">七端点之一；400/405 纪律同既有端点</text>
+
+  <!-- 核心 -->
+  <rect x="330" y="340" width="300" height="94" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="346" y="364" font-size="13" font-weight="bold" fill="#1F2933">DaemonCore::set_memory</text>
+  <text x="346" y="386" font-size="11.5" fill="#2B3A4A">after_write_back：Saved → 重载配置</text>
+  <text x="346" y="406" font-size="11.5" fill="#2B3A4A">Failed → error 事件（文案同 CPU/HTTP）</text>
+  <text x="346" y="424" font-size="10.5" fill="#6B7280">事件 kind="memory"：「内存开关：开/关」</text>
+
+  <!-- 写回 -->
+  <rect x="330" y="456" width="300" height="92" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
+  <text x="346" y="480" font-size="13" font-weight="bold" fill="#1F2933">settings.set_memory（写回）</text>
+  <text x="346" y="502" font-size="11.5" fill="#2B3A4A">pending.memory_enabled → [memory] enabled</text>
+  <text x="346" y="521" font-size="11.5" fill="#2B3A4A">注释与排版原样保留；同值 Unchanged</text>
+  <text x="346" y="539" font-size="10.5" fill="#6B7280">重载让位：文件被别人改了就让、没改就保留</text>
+
+  <!-- 语义备注 -->
+  <rect x="24" y="456" width="256" height="92" rx="8" fill="#F9FAFB" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="40" y="480" font-size="12" font-weight="bold" fill="#1F2933">写回语义（与 CPU/HTTP 一致）</text>
+  <text x="40" y="502" font-size="11" fill="#2B3A4A">失败只在内存生效，重启回文件值</text>
+  <text x="40" y="519" font-size="11" fill="#2B3A4A">Set(None) 显式放弃内存里的修改</text>
+  <text x="40" y="536" font-size="11" fill="#2B3A4A">控制律下一拍读 settings.memory()</text>
+
+  <!-- 结果 -->
+  <rect x="680" y="340" width="256" height="48" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.2"/>
+  <text x="696" y="362" font-size="12" font-weight="bold" fill="#1F2933">应答 200 + MemoryView</text>
+  <text x="696" y="379" font-size="10.5" fill="#6B7280">CLI / TUI / 网页三端视图同步刷新</text>
+
+  <rect x="680" y="400" width="256" height="48" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.2"/>
+  <text x="696" y="422" font-size="12" font-weight="bold" fill="#1F2933">事件留痕</text>
+  <text x="696" y="439" font-size="10.5" fill="#6B7280">事件列表与 TUI 事件面板可见</text>
+
+  <rect x="680" y="460" width="256" height="48" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.2"/>
+  <text x="696" y="482" font-size="12" font-weight="bold" fill="#1F2933">内存控制律下一拍生效</text>
+  <text x="696" y="499" font-size="10.5" fill="#6B7280">主线程 tick 读生效值，无需 watch 通道</text>
+
+  <!-- 箭头：触发源 → 端点 -->
+  <line x1="164" y1="188" x2="392" y2="226" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="480" y1="188" x2="480" y2="226" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="796" y1="188" x2="568" y2="226" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <!-- 端点 → 核心 → 写回 -->
+  <line x1="480" y1="300" x2="480" y2="338" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="480" y1="434" x2="480" y2="454" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <text x="492" y="449" font-size="11" fill="#6B7280">写盘</text>
+  <!-- 核心 → 三个结果 -->
+  <line x1="630" y1="372" x2="678" y2="364" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="630" y1="390" x2="678" y2="424" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="630" y1="412" x2="678" y2="484" stroke="#555F6E" stroke-width="1.5" marker-end="url(#ar)"/>
+  <!-- 写回 ↔ 语义备注 -->
+  <line x1="328" y1="500" x2="282" y2="500" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="5 4"/>
+
+  <!-- 两视图结构 -->
+  <rect x="24" y="560" width="456" height="100" rx="8" fill="#FDF6EC" stroke="#D97706" stroke-width="1.5"/>
+  <text x="40" y="584" font-size="13" font-weight="bold" fill="#1F2933">网页两视图（header 切换，默认展示）</text>
+  <text x="40" y="604" font-size="11.5" fill="#2B3A4A">展示：磁贴 → 各核 CPU → CPU 趋势 → 内存趋势 → 事件（+ 筛选行）</text>
+  <text x="40" y="621" font-size="11.5" fill="#2B3A4A">设置：CPU（开关+目标）｜内存（开关）｜HTTP（开关+警示）</text>
+  <text x="40" y="638" font-size="10.5" fill="#6B7280">hidden 切换；时间窗、历史、事件状态原样保持</text>
+
+  <rect x="504" y="560" width="432" height="100" rx="8" fill="#FDF6EC" stroke="#D97706" stroke-width="1.5"/>
+  <text x="520" y="584" font-size="13" font-weight="bold" fill="#1F2933">TUI 两视图（Tab 切换，键位两视图一致）</text>
+  <text x="520" y="604" font-size="11.5" fill="#2B3A4A">展示：既有单屏，面板顺序不动（基线 §5.3）</text>
+  <text x="520" y="621" font-size="11.5" fill="#2B3A4A">设置：CPU / 内存 / HTTP 三组 + 当前值与键位提示</text>
+  <text x="520" y="638" font-size="10.5" fill="#6B7280">s 启停  +/- 目标  m 内存  h HTTP  1–5 时间窗  q 退出</text>
+</svg>

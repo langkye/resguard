@@ -9,8 +9,10 @@
 | [仓库首页](../README.md) | 产品定位、特性、命令、配置示例 | 设计阶段产出；Phase 1 已实现（2026-12-16），releases 下载待阶段 8 |
 | [架构说明](architecture.md) | 模块划分、数据模型、控制回路、生命周期、API、降级策略；§10 为架构图 | 已按定案修订 §2–§5、§7 与图注；基线已批准（2026-12-15） |
 | [设计规格](superpowers/specs/2026-12-14-resguard-design.md) | 完整设计、技术选型、测试策略、分期、决策记录 | 已批准基线（2026-12-15：定案修订与 1b 已落入；2026-12-16：计划评审三项定案已落入；审查 L5（去掉 `--daemon`）已按定案记录落入 §6 与 §11） |
+| [内存开关与两视图规格增量](superpowers/specs/2026-12-17-memory-switch-and-views-design.md) | 内存运行时开关（API/写回/CLI/TUI/网页）、网页面板重排、展示/配置分区（图 M） | **待用户复核**（2026-12-17 第 1 轮文档；复核放行后进入实现） |
 | [技术路线图](roadmap.md) | 8 个阶段及进入条件（图5） | 阶段 1–6 已完成；阶段 7（验证）进行中（2026-12-16 进入） |
 | [实现计划总览](superpowers/plans/2026-12-15-resguard-implementation.md)与子计划 1–5 | 阶段 5 产出的实现计划：总览（用法、审查事项落点、对两条提议的批复、与基线的差异、定下的取舍）与五个子计划（核心逻辑、负载与存储、守护进程与 API、客户端、交付），共 49 个任务 | 2026-12-16 获用户批准，并已按批复完成第三轮修订；计划已全部实现并验证（阶段 6 完成） |
+| [内存开关与两视图实现计划](superpowers/plans/2026-12-17-memory-switch-and-views.md) | 范围 A/B/C 的任务拆分（proto → settings → core → 路由 → CLI → TUI → 网页 → 文档同步），每任务失败测试与验收标准，10 个任务 | **待用户复核**（随规格增量一并送审；放行后实现） |
 | [设计定案记录](reviews/2026-12-15-design-decisions.md) | 2026-12-15 用户定案：H1、H2、M1、M3 的原文、落实位置，并入实现计划的事项与第二轮定案（1b、M1 退避） | 两轮定案均已确认；基线已批准 |
 | [设计审查摘要](reviews/2026-12-15-design-review.md) | 独立审查结论、问题清单、证据缺口、项目 Agent 实验与推荐 | 总体结论已获认可；H1、H2、M1、M3 已定案，其余并入实现计划；正文保留审查时的原始状态 |
 | [交接报告](handover/2026-12-15-macbook-to-macmini.md) | MacBook → Mac mini 迁移记录（2026-12-14 报告的首次落盘转录） | 历史记录，内容未改写 |
@@ -27,6 +29,7 @@
 | 图3 | [assets/diagrams/data-control-flow.svg](assets/diagrams/data-control-flow.svg) | 数据流与控制流（采样 → 决策 → 执行 → 存储 → 面板；标注 H1、H2 已定案） | [架构说明 §3](architecture.md#3-数据模型)、[§4](architecture.md#4-控制回路)、§10 |
 | 图4 | [assets/diagrams/lifecycle.svg](assets/diagrams/lifecycle.svg) | 进程生命周期与降级（启动、热重载、异常退出、父子关系；标注 M1、M3 已定案，M4、M5、S1、L5 并入实现计划） | [架构说明 §5](architecture.md#5-进程模型与生命周期)、[§7](architecture.md#7-降级策略)、§10 |
 | 图5 | [assets/diagrams/roadmap.svg](assets/diagrams/roadmap.svg) | 技术路线图（设计审阅 → 用户定案 → … → 发布） | [技术路线图](roadmap.md) |
+| 图 M | [assets/diagrams/memory-switch-flow.svg](assets/diagrams/memory-switch-flow.svg) | 内存运行时开关调用链（三触发源 → `PUT /api/memory` → 写回 → 下一拍生效）与网页/TUI 两视图结构 | [内存开关与两视图规格增量](superpowers/specs/2026-12-17-memory-switch-and-views-design.md) |
 
 图中蓝色/绿色实线框是设计文档已写明的内容；**橙色虚线框是独立审查所提问题的处置标注**：H1、H2、M1、M3 已定案（2026-12-15，见[设计定案记录](reviews/2026-12-15-design-decisions.md)），M4、M5、S1、L5 并入实现计划。定案内容已落入设计文档，基线已获用户批准（2026-12-15）。
 
@@ -39,8 +42,9 @@
 5. [设计定案记录](reviews/2026-12-15-design-decisions.md) —— 用户对 H1、H2、M1、M3 的定案、落实位置与第二轮定案。
 6. [设计审查摘要](reviews/2026-12-15-design-review.md) —— 问题清单与证据缺口（审查时的原始状态）。
 7. [实现计划总览](superpowers/plans/2026-12-15-resguard-implementation.md) —— 阶段 5 的产出（已获用户批准）；审阅时先看 §3（审查事项落点）、§4（对两条提议的批复）、§5（与基线的差异）。
+8. [内存开关与两视图规格增量](superpowers/specs/2026-12-17-memory-switch-and-views-design.md) 与 [实现计划](superpowers/plans/2026-12-17-memory-switch-and-views.md) —— 本轮待复核的新增范围（A/B/C）。
 
-审阅定案与落实位置时，直接从第 5 步开始；审阅实现计划时，直接从第 7 步开始。
+审阅定案与落实位置时，直接从第 5 步开始；审阅实现计划时，直接从第 7 步开始；审阅本轮新增范围时，直接从第 8 步开始。
 
 ## 渲染说明
 
