@@ -3,9 +3,10 @@
 
 mod support;
 
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use support::QUIET;
+use support::{ensure_dead, spawn, QUIET};
 
 /// 轮询 stderr 文件直到出现 `needle`；子进程退出即失败。返回整个 stderr 文本。
 /// 后续任务（Task 3–5）新增的集成用例复用这个助手。
@@ -44,4 +45,71 @@ fn startup_says_which_config_file_it_uses() {
         text.contains(daemon.config_path.display().to_string().as_str()),
         "打印的应是实际读取的文件。stderr：\n{text}"
     );
+}
+
+/// 每个用例各自写一份最小配置：store 落临时目录、HTTP 关、维持全关（QUIET）。
+fn write_quiet_config_text(dir: &std::path::Path) -> String {
+    format!(
+        "[store]\npath = \"{}\"\n[api]\nhttp_enabled = false\n{}",
+        dir.join("history.db").display(),
+        QUIET
+    )
+}
+
+fn write_quiet_config(dir: &std::path::Path) -> std::path::PathBuf {
+    let config = dir.join("config.toml");
+    std::fs::write(&config, write_quiet_config_text(dir)).unwrap();
+    config
+}
+
+#[test]
+fn the_daemon_creates_the_last_level_of_the_runtime_dir_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_quiet_config(dir.path());
+    let run = dir.path().join("run"); // 故意不存在
+    let stderr_path = dir.path().join("stderr.log");
+    let mut child = spawn(
+        &config,
+        &run,
+        Stdio::from(std::fs::File::create(&stderr_path).unwrap()),
+    );
+    wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
+    assert!(run.is_dir(), "末级运行时目录应由 daemon 创建");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&run).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "运行时目录只给主人用");
+    }
+    ensure_dead(&mut child);
+}
+
+#[test]
+fn zero_config_startup_picks_up_the_project_config_by_walking_up() {
+    let dir = tempfile::tempdir().unwrap();
+    // 伪仓库：<root>/conf/resguard.toml；cwd 在更深的子目录，逐级向上要能找到
+    let conf = dir.path().join("conf/resguard.toml");
+    std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+    std::fs::write(&conf, write_quiet_config_text(dir.path())).unwrap();
+    let deep = dir.path().join("deep/sub/dir");
+    std::fs::create_dir_all(&deep).unwrap();
+    let stderr_path = dir.path().join("stderr.log");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_resguard"))
+        .args(["daemon"])
+        .current_dir(&deep)
+        .env("XDG_RUNTIME_DIR", dir.path().join("run")) // 故意不存在：末级自建一并覆盖
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(std::fs::File::create(&stderr_path).unwrap()))
+        .spawn()
+        .expect("拉起 resguard daemon");
+    let text = wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
+    assert!(
+        text.contains(conf.display().to_string().as_str()),
+        "应命中项目级配置。stderr：\n{text}"
+    );
+    assert!(
+        !text.contains("没有找到配置文件"),
+        "不该落回默认值。stderr：\n{text}"
+    );
+    ensure_dead(&mut child);
 }

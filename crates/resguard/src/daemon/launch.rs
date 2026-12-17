@@ -122,7 +122,17 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
             }
         };
     // 先拿锁，再做别的（定案 M3）：同一目录已有实例时不留下任何痕迹
-    let runtime_dir = paths::runtime_dir(std::env::var_os("XDG_RUNTIME_DIR").as_deref());
+    let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    let runtime_dir = paths::runtime_dir(xdg_runtime_dir.as_deref());
+    // 已裁定：daemon 自动创建运行时目录的末级（0700）；$XDG_RUNTIME_DIR 没设（回退 /run）时不建——/run 由系统提供
+    paths::ensure_runtime_dir(
+        &runtime_dir,
+        xdg_runtime_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .is_some(),
+    )
+    .map_err(StartError::Io)?;
     let instance = lock::acquire(&runtime_dir).map_err(StartError::Lock)?;
     let store_path =
         config::expand_path(&config.store.path, env.home.as_deref()).ok_or(StartError::NoHome)?;

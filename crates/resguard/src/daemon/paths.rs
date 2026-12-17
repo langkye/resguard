@@ -27,6 +27,33 @@ pub fn lock_path(runtime_dir: &Path) -> PathBuf {
     runtime_dir.join(LOCK_NAME)
 }
 
+/// 拿锁之前建好运行时目录的末级（规格「开发环境零配置直启」；已裁定 daemon 自动创建末级，权限 0700）。
+/// `create` 为假（`$XDG_RUNTIME_DIR` 没设，回退 `/run`）时什么都不做：/run 由系统提供。
+/// 只建末级、不递归：父目录不存在就报错，不替用户造目录树；已存在的目录不动、不收紧权限。
+pub fn ensure_runtime_dir(runtime_dir: &Path, create: bool) -> Result<(), String> {
+    if !create || runtime_dir.is_dir() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    let mut builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let mut builder = std::fs::DirBuilder::new();
+    match builder.create(runtime_dir) {
+        Ok(()) => Ok(()),
+        // 并发下别人刚好建了：等同已存在
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(format!(
+            "无法创建运行时目录 {}：{error}（只建末级这一层，更上层请先存在；正式部署的目录由 systemd 提供）",
+            runtime_dir.display()
+        )),
+    }
+}
+
 /// 客户端依次尝试的 socket：先用户运行时目录，再回退目录。
 pub fn client_candidates(xdg_runtime_dir: Option<&OsStr>) -> Vec<PathBuf> {
     let user = xdg_runtime_dir
@@ -112,6 +139,45 @@ mod tests {
         let own = PathBuf::from("/run/resguard.sock");
         assert!(!other_sockets(&own).contains(&own));
         assert!(other_sockets(Path::new("/nowhere/resguard.sock")).contains(&own));
+    }
+
+    #[test]
+    fn the_last_level_of_the_runtime_dir_is_created_private_and_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("run");
+        ensure_runtime_dir(&run, true).unwrap();
+        assert!(run.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&run).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "运行时目录只给主人用");
+        }
+        // 已存在时是幂等成功
+        ensure_runtime_dir(&run, true).unwrap();
+    }
+
+    #[test]
+    fn only_the_last_level_is_created_missing_parents_are_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("missing/run");
+        let error = ensure_runtime_dir(&run, true).unwrap_err();
+        assert!(error.contains("无法创建运行时目录"), "{error}");
+        assert!(
+            !dir.path().join("missing").exists(),
+            "不替用户新建上层目录"
+        );
+    }
+
+    #[test]
+    fn the_fallback_directory_is_never_created_by_us() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("run");
+        ensure_runtime_dir(&run, false).unwrap();
+        assert!(
+            !run.exists(),
+            "回退目录（生产上是 /run）由系统提供，daemon 不创建"
+        );
     }
 
     #[test]
