@@ -1,0 +1,25 @@
+# ResGuard 开发默认配置：clone 后零配置直启用的就是这份（查找顺序见 README「配置」）。
+# control 与 memory 都关着：只采样、不拉负载；要试维持行为看 conf/resguard.example.toml。
+[control]
+enabled = false
+target_cpu = 30.0
+deadband = 5.0
+max_workers = 0
+max_cpu_share = 0.0
+
+[memory]
+enabled = false
+target_percent = 40.0
+deadband_percent = 3.0
+safety_floor_percent = 12.0
+
+[store]
+# 相对路径相对「本配置文件所在目录」解释：conf/../var/data/history.db = 仓库根的 var/data/history.db
+path = "../var/data/history.db"
+retention_days = 7
+auto_cleanup = true
+
+[api]
+http_enabled = true
+# 7789：避开 agent 验证流程占用的 7788
+http_listen = "127.0.0.1:7789"

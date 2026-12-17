@@ -1,0 +1,39 @@
+# ResGuard 配置模板（全字段）。正式部署：复制到 ~/.config/resguard/config.toml
+# （或系统级 /etc/resguard/config.toml），按需修改；仓库里的 conf/resguard.toml 是开发默认，别直接改它。
+# 查找顺序：--config → cwd 逐级向上的 conf/resguard.toml → 用户级 → /etc/resguard/config.toml → 内置默认值。
+
+[control]
+# 是否启用 CPU 维持（false 时只采样，不拉负载）
+enabled = true
+# 整机 CPU 利用率目标（%）
+target_cpu = 30.0
+# 死区半宽（%）：target ± deadband 内不动作
+deadband = 5.0
+# worker 数上限；0 = 跟随可见核数
+max_workers = 0
+# 可选 cgroup 硬上限（%）；Phase 2 起生效，当前忽略
+max_cpu_share = 0.0
+
+[memory]
+# 是否启用内存维持（false 时只采样，不拉负载）
+enabled = true
+# 内存占用目标（% of total）
+target_percent = 40.0
+# 死区半宽（%）
+deadband_percent = 3.0
+# MemAvailable 低于此值（%）时 holder 立即全释放
+safety_floor_percent = 12.0
+
+[store]
+# 历史库（SQLite）路径：绝对路径、~ 开头，或相对「本配置文件所在目录」的相对路径
+path = "~/.local/share/resguard/history.db"
+# 历史保留天数（超期自动清理）
+retention_days = 7
+# 是否随保留期自动清理
+auto_cleanup = true
+
+[api]
+# 是否开 HTTP 面板（仅回环，浏览器访问）
+http_enabled = true
+# HTTP 监听地址：只允许回环地址（127.0.0.1 或 [::1]），端口不能为 0
+http_listen = "127.0.0.1:7788"

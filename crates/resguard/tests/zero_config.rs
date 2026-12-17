@@ -141,3 +141,41 @@ fn a_relative_store_path_lands_next_to_the_config_file() {
     );
     ensure_dead(&mut child);
 }
+
+/// 仓库根：crates/resguard 向上两级。
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("crates/resguard 向上两级是仓库根")
+        .to_path_buf()
+}
+
+#[test]
+fn the_shipped_dev_config_parses_and_keeps_the_quiet_defaults() {
+    let text = std::fs::read_to_string(repo_root().join("conf/resguard.toml"))
+        .expect("仓库应自带 conf/resguard.toml（clone 即跑）");
+    let config = resguard_core::config::parse(&text).unwrap();
+    assert!(!config.control.enabled, "开发默认不拉负载：control 关着");
+    assert!(!config.memory.enabled, "开发默认不拉负载：memory 关着");
+    assert_eq!(
+        config.api.http_listen, "127.0.0.1:7789",
+        "避开 agent 验证用的 7788"
+    );
+    assert_eq!(
+        config.store.path, "../var/data/history.db",
+        "相对仓库根的 var/data（规格：相对配置文件所在目录）"
+    );
+}
+
+#[test]
+fn the_shipped_example_template_parses_with_the_documented_defaults() {
+    let text = std::fs::read_to_string(repo_root().join("conf/resguard.example.toml"))
+        .expect("仓库应自带 conf/resguard.example.toml（部署模板）");
+    let config = resguard_core::config::parse(&text).unwrap();
+    // 模板即 README「配置」一节的默认值：全开着、7788、~ 开头路径
+    assert!(config.control.enabled);
+    assert!(config.memory.enabled);
+    assert_eq!(config.api.http_listen, "127.0.0.1:7788");
+    assert_eq!(config.store.path, "~/.local/share/resguard/history.db");
+}

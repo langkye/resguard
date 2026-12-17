@@ -20,3 +20,7 @@ config.local.toml
 
 # Release artifacts (scripts/build-static.sh)
 /dist/
+
+# 开发期运行产物（零配置直启；目录里只有这份说明文件入版本控制）
+/var/*
+!/var/README.md

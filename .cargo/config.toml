@@ -1,0 +1,6 @@
+# 零配置直启（规格「开发环境零配置直启」）：cargo 在 build 脚本、rustc、cargo run 的环境里
+# 把 XDG_RUNTIME_DIR 注入为「本 .cargo 所在目录（仓库根）+ var/run」的绝对路径。
+# IDE（RustRover 的 Cargo run）与终端 cargo run 都走 cargo，同样生效；relative 需要 cargo 1.74+。
+# 默认 force = false：shell 里已 export 的 XDG_RUNTIME_DIR 优先——开发 shell 里不要 export 它。
+[env]
+XDG_RUNTIME_DIR = { value = "var/run", relative = true }
