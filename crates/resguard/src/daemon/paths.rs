@@ -93,6 +93,129 @@ pub fn foreign_instances(own_socket: &Path) -> Vec<PathBuf> {
     listening(other_sockets(own_socket))
 }
 
+/// 测试隔离的基名覆盖（规格 §5；对齐 Unix 的 XDG_RUNTIME_DIR 注入模式）。
+pub const RUNTIME_BASE_ENV: &str = "RESGUARD_RUNTIME_BASE";
+/// 管道/互斥量对象的默认基名。
+pub const DEFAULT_RUNTIME_BASE: &str = "resguard";
+/// LocalSystem 的 SID（系统实例判定，规格 §5）。
+#[cfg(windows)]
+const LOCAL_SYSTEM_SID: &str = "S-1-5-18";
+
+#[cfg(windows)]
+pub mod windows_only {
+    //! Windows 的「运行时位置」：命名管道命名与探测（规格 §4/§5）。
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use super::{DEFAULT_RUNTIME_BASE, LOCAL_SYSTEM_SID, RUNTIME_BASE_ENV};
+
+    /// 对象基名：`RESGUARD_RUNTIME_BASE` 覆盖，默认 `resguard`。
+    pub fn runtime_base() -> String {
+        std::env::var(RUNTIME_BASE_ENV)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_RUNTIME_BASE.to_owned())
+    }
+
+    /// 本进程令牌里的用户 SID 字符串（`S-1-5-21-…-1001`）。
+    pub fn own_sid() -> Result<String, String> {
+        // SAFETY: GetCurrentProcess() 是伪句柄；token 由本函数收口（见下 CloseHandle）。
+        let mut token: HANDLE = unsafe {
+            let mut handle = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) == 0 {
+                return Err("OpenProcessToken 失败".into());
+            }
+            handle
+        };
+        let result = unsafe { sid_from_token(token) };
+        // SAFETY: token 是上面 OpenProcessToken 成功给出的有效句柄。
+        unsafe { CloseHandle(token) };
+        result
+    }
+
+    /// SAFETY: `token` 是以 TOKEN_QUERY 打开的有效进程令牌。
+    unsafe fn sid_from_token(token: HANDLE) -> Result<String, String> {
+        let mut len = 0u32;
+        // 第一次调用拿所需长度（必然「失败」）
+        // SAFETY: token 是有效令牌；本次调用只查询所需缓冲长度。
+        let _ = unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
+        let mut buffer = vec![0u8; len as usize];
+        // SAFETY: buffer 按 GetTokenInformation 报告的长度分配。
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buffer.as_mut_ptr() as *mut _,
+                len,
+                &mut len,
+            )
+        } == 0
+        {
+            return Err("GetTokenInformation(TokenUser) 失败".into());
+        }
+        let user = buffer.as_ptr() as *const TOKEN_USER;
+        let mut string: windows_sys::core::PWSTR = std::ptr::null_mut();
+        // SAFETY: Sid 来自刚查询的 TOKEN_USER；string 由 LocalFree 释放。
+        if unsafe { ConvertSidToStringSidW((*user).User.Sid, &mut string) } == 0 {
+            return Err("ConvertSidToStringSidW 失败".into());
+        }
+        let mut end = 0usize;
+        // SAFETY: string 指向 ConvertSidToStringSidW 给出的 NUL 结尾 UTF-16 串。
+        unsafe {
+            while *string.add(end) != 0 {
+                end += 1;
+            }
+        }
+        let sid = String::from_utf16(unsafe { std::slice::from_raw_parts(string, end) })
+            .map_err(|e| format!("SID 不是合法 UTF-16：{e}"));
+        // SAFETY: string 由 ConvertSidToStringSidW 分配，用 LocalFree 归还。
+        unsafe { LocalFree(string as _) };
+        sid
+    }
+
+    /// 系统实例判定：本进程令牌是 LocalSystem（规格 §5）。查询失败按用户实例（保守）。
+    pub fn is_system_instance() -> bool {
+        own_sid()
+            .map(|sid| sid == LOCAL_SYSTEM_SID)
+            .unwrap_or(false)
+    }
+
+    pub fn system_pipe_name() -> String {
+        format!("\\\\.\\pipe\\{}", runtime_base())
+    }
+
+    pub fn user_pipe_name() -> Result<String, String> {
+        Ok(format!("\\\\.\\pipe\\{}-{}", runtime_base(), own_sid()?))
+    }
+
+    /// 客户端候选：先用户实例管道，再系统实例管道（对齐 Unix client_candidates 语义）。
+    pub fn client_candidates() -> Vec<PathBuf> {
+        let user = user_pipe_name().ok().map(PathBuf::from);
+        user.into_iter()
+            .chain(std::iter::once(PathBuf::from(system_pipe_name())))
+            .collect()
+    }
+
+    /// `\\.\pipe\` 目录里基名相同的其他管道（对齐 other_sockets 的探测语义）。
+    pub fn other_pipes(own: &std::path::Path) -> Vec<PathBuf> {
+        let prefix = format!("\\\\.\\pipe\\{}", runtime_base());
+        std::fs::read_dir("\\\\.\\pipe\\")
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.to_string_lossy().starts_with(&prefix))
+                    .filter(|path| path != own)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +311,44 @@ mod tests {
             listening([dead, live.clone(), dir.path().join("missing.sock")]),
             vec![live]
         );
+    }
+}
+
+#[cfg(windows)]
+mod windows_tests {
+    use super::windows_only;
+    use super::{DEFAULT_RUNTIME_BASE, RUNTIME_BASE_ENV};
+
+    #[test]
+    fn the_base_name_follows_the_override_env() {
+        std::env::set_var(RUNTIME_BASE_ENV, "resguard-test");
+        assert_eq!(windows_only::runtime_base(), "resguard-test");
+        std::env::remove_var(RUNTIME_BASE_ENV);
+        assert_eq!(windows_only::runtime_base(), DEFAULT_RUNTIME_BASE);
+    }
+
+    #[test]
+    fn pipe_names_fit_the_256_char_limit() {
+        let system = windows_only::system_pipe_name();
+        assert_eq!(system, "\\\\.\\pipe\\resguard");
+        if let Ok(user) = windows_only::user_pipe_name() {
+            assert!(user.len() <= 256, "管道名上限 256（规格 §4）：{user}");
+            assert!(user.starts_with(&system));
+        }
+    }
+
+    #[test]
+    fn sid_query_gives_an_s_1_5_shape() {
+        let sid = windows_only::own_sid().unwrap();
+        assert!(sid.starts_with("S-1-"), "{sid}");
+    }
+
+    #[test]
+    fn candidates_put_the_user_pipe_first() {
+        let candidates = windows_only::client_candidates();
+        if let [user, system] = candidates[..] {
+            assert_ne!(user, system, "用户管道带 SID 后缀");
+            assert!(system.ends_with("resguard"));
+        }
     }
 }
