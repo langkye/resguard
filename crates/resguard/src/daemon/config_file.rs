@@ -1,4 +1,5 @@
-//! 配置文件在哪（README「配置」一节）：`--config` 指定的文件最优先；否则依次找用户目录与系统目录，都没有就用默认值。
+//! 配置文件在哪（README「配置」一节）：`--config` 指定的文件最优先；否则从 cwd 逐级向上找仓库自带的
+//! `conf/resguard.toml`，再找用户目录与系统目录，都没有就用默认值。
 
 use std::ffi::OsString;
 use std::fmt;
@@ -10,12 +11,16 @@ use resguard_core::config::{self, Config, ConfigError};
 pub const SYSTEM_CONFIG: &str = "/etc/resguard/config.toml";
 /// 用户配置目录下的相对位置。
 const USER_CONFIG: &str = "resguard/config.toml";
+/// 项目级配置在每个待查目录下的相对位置（规格「开发环境零配置直启」）。
+const PROJECT_CONFIG: &str = "conf/resguard.toml";
 
 /// 找配置文件要看的几个环境变量。测试里指进临时目录，不碰机器上真实的 `~/.config` 与 `/etc`。
 pub struct Env {
     pub xdg_config_home: Option<OsString>,
     pub home: Option<OsString>,
     pub system_config: PathBuf,
+    /// 项目级查找的起点；`None` 表示不做项目级查找（root 实例与取不到 cwd 的极端情形）。
+    pub cwd: Option<PathBuf>,
 }
 
 impl Env {
@@ -25,6 +30,7 @@ impl Env {
             xdg_config_home: std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()),
             home: std::env::var_os("HOME"),
             system_config: PathBuf::from(SYSTEM_CONFIG),
+            cwd: std::env::current_dir().ok(),
         }
     }
 }
@@ -55,14 +61,17 @@ pub enum Source {
     Defaults,
 }
 
-/// 依次找：`--config` → `$XDG_CONFIG_HOME/resguard/config.toml` → `~/.config/resguard/config.toml` → `/etc/resguard/config.toml`。
+/// 依次找：`--config` → cwd 逐级向上的 `conf/resguard.toml` → `$XDG_CONFIG_HOME/resguard/config.toml`
+/// → `~/.config/resguard/config.toml` → `/etc/resguard/config.toml`。
 ///
+/// 项目级取 cwd 链上最近的 `conf/resguard.toml`：仓库自带开发默认配置，IDE 与终端从任何子目录启动都能命中。
 /// 排在前面的文件存在但读不了或不合法时直接报错，不往后找：悄悄换成别的配置比启动失败更糟。
 pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
     let candidates: Vec<PathBuf> = match explicit {
         Some(path) => vec![path.to_path_buf()],
-        None => user_config(env)
+        None => project_config(env)
             .into_iter()
+            .chain(user_config(env))
             .chain(std::iter::once(env.system_config.clone()))
             .collect(),
     };
@@ -100,6 +109,22 @@ pub fn resolve(explicit: Option<&Path>, env: &Env) -> Result<Source, Unusable> {
             },
         }),
         None => Ok(Source::Defaults),
+    }
+}
+
+/// cwd 逐级向上找最近的 `conf/resguard.toml`（git 风格）。`cwd` 没有就没有项目级候选。
+/// 到文件系统根为止，没有 `.git` 之类的提前边界；第一个命中的即用，不再向上。
+fn project_config(env: &Env) -> Option<PathBuf> {
+    let mut dir = env.cwd.clone()?;
+    loop {
+        let candidate = dir.join(PROJECT_CONFIG);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        // 到根了：根的 parent 还是自己，pop 返回 false
+        if !dir.pop() {
+            return None;
+        }
     }
 }
 
@@ -143,6 +168,7 @@ mod tests {
             xdg_config_home: None,
             home: Some(root.join("home").into_os_string()),
             system_config: root.join("etc/resguard/config.toml"),
+            cwd: None,
         }
     }
 
@@ -213,6 +239,68 @@ mod tests {
     fn defaults_apply_only_when_no_candidate_exists() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(resolve(None, &env_in(dir.path())), Ok(Source::Defaults));
+    }
+
+    #[test]
+    fn the_walk_up_finds_the_nearest_project_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        // 仓库根与中间目录各放一份：最近的一份赢
+        let outer = workspace.join(PROJECT_CONFIG);
+        let inner = workspace.join("crates/x").join(PROJECT_CONFIG);
+        write(&outer, "[control]\ntarget_cpu = 10\n");
+        write(&inner, "[control]\ntarget_cpu = 20\n");
+
+        // cwd 在 crates/x/src：先命中 crates/x 的那份
+        let env = Env {
+            cwd: Some(workspace.join("crates/x/src")),
+            ..env_in(dir.path())
+        };
+        assert_eq!(path_of(&resolve(None, &env)), inner);
+
+        // 中间那份拿走之后，向上找到仓库根那份
+        std::fs::remove_file(&inner).unwrap();
+        let env = Env {
+            cwd: Some(workspace.join("crates/x/src")),
+            ..env_in(dir.path())
+        };
+        assert_eq!(path_of(&resolve(None, &env)), outer);
+
+        // cwd 在仓库外的另一个子树：什么都不命中，落到默认值
+        let env = Env {
+            cwd: Some(dir.path().join("elsewhere")),
+            ..env_in(dir.path())
+        };
+        assert_eq!(resolve(None, &env), Ok(Source::Defaults));
+    }
+
+    #[test]
+    fn without_a_cwd_the_project_lookup_is_skipped_entirely() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = env_in(dir.path());
+        write(
+            &dir.path().join("workspace").join(PROJECT_CONFIG),
+            "[control]\ntarget_cpu = 30\n",
+        );
+        write(&home_config(&env), "[control]\ntarget_cpu = 20\n");
+        env.cwd = None;
+        // 没有项目级候选：直接用用户级文件，不会碰别的目录里的 conf
+        assert_eq!(path_of(&resolve(None, &env)), home_config(&env));
+    }
+
+    #[test]
+    fn a_broken_project_config_stops_the_search_instead_of_falling_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = env_in(dir.path());
+        let project = dir.path().join("workspace").join(PROJECT_CONFIG);
+        write(&project, "[control]\ntarget_cpu = 150\n");
+        write(&home_config(&env), "[control]\ntarget_cpu = 20\n");
+        env.cwd = Some(dir.path().join("workspace/src"));
+        let error = resolve(None, &env).unwrap_err();
+        assert_eq!(
+            (error.path, error.error.field),
+            (project, "control.target_cpu".to_owned())
+        );
     }
 
     #[test]

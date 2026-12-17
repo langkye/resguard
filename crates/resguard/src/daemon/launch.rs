@@ -34,7 +34,12 @@ const WATCH_QUIET: Duration = Duration::from_millis(config::reload::WATCH_DEBOUN
 
 /// `resguard daemon [--config PATH]`。
 pub fn daemon(config_path: Option<PathBuf>) -> ExitCode {
-    let started = match start(config_path.as_deref(), &config_file::Env::from_env()) {
+    let mut env = config_file::Env::from_env();
+    if is_root() {
+        // 系统实例（总览 D-19）不做项目级查找：root 的 cwd 可能落在任意目录，不加载来路不明的项目配置
+        env.cwd = None;
+    }
+    let started = match start(config_path.as_deref(), &env) {
         Ok(ready) => ready,
         Err(error) => return failed(error),
     };
