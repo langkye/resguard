@@ -3,6 +3,8 @@ use std::process::ExitCode;
 
 use resguard::cli::{self, Command};
 use resguard::commands;
+#[cfg(windows)]
+use resguard::daemon::service;
 use resguard::daemon::{launch, worker_main};
 use resguard::help;
 use resguard::tui;
@@ -51,6 +53,9 @@ fn main() -> ExitCode {
             eprint!("{}", help::render(&cli::command(), width));
             ExitCode::from(2)
         }
+        // Windows 服务管理（规格 §5）
+        #[cfg(windows)]
+        Command::Service { action } => service::handle(action),
     }
 }
 

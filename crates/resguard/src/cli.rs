@@ -312,4 +312,45 @@ mod tests {
             assert!(names.contains(&expected), "{expected} 不在 {names:?}");
         }
     }
+
+    // 服务子命令只在 Windows 构建中存在（解析测试在 Windows CI 作业首跑）
+    #[cfg(windows)]
+    #[test]
+    fn service_subcommand_parses_every_action() {
+        let cli =
+            Cli::try_parse_from(["resguard", "service", "install", "--config", "x.toml"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Service {
+                action: ServiceAction::Install { config: Some(_) }
+            }
+        ));
+        let cli = Cli::try_parse_from(["resguard", "service", "install"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Service {
+                action: ServiceAction::Install { config: None }
+            }
+        ));
+        for (name, expected) in [
+            ("uninstall", ServiceAction::Uninstall),
+            ("start", ServiceAction::Start),
+            ("stop", ServiceAction::Stop),
+        ] {
+            let cli = Cli::try_parse_from(["resguard", "service", name]).unwrap();
+            assert_eq!(
+                cli.command,
+                Command::Service { action: expected },
+                "{name} 应解析成对应动作"
+            );
+        }
+        let cli =
+            Cli::try_parse_from(["resguard", "service", "run", "--config", "x.toml"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Service {
+                action: ServiceAction::Run { config: Some(_) }
+            }
+        ));
+    }
 }

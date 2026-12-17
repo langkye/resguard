@@ -82,12 +82,13 @@ impl DaemonShared {
     /// 写不进 stderr 也没有别的去处，所以不看 `eprintln!` 的结果。
     pub fn print(events: &[Event]) {
         for event in events {
-            eprintln!(
+            // 控制台走 stderr（格式与历史版本逐字节一致）；服务模式下 log 内部改走 Event Log
+            crate::daemon::log::emit(&format!(
                 "{} [{}] {}",
                 crate::timefmt::local(event.ts),
                 event.kind,
                 event.message
-            );
+            ));
         }
     }
 }

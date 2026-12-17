@@ -6,8 +6,11 @@ pub mod core;
 pub mod instance;
 pub mod launch;
 pub mod lock;
+pub mod log;
 pub mod paths;
 pub mod serve;
+#[cfg(windows)]
+pub mod service;
 pub mod settings;
 pub mod shared;
 pub mod storm;
