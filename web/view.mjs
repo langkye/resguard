@@ -39,14 +39,17 @@ export function chips(status) {
   const paused = (label) => ({ tone: "neutral", icon: "⏸", text: `${label}：计划窗口外，维持暂停` });
   return [
     outside && status.control.enabled ? paused("CPU") : controlChip(status),
-    outside && status.memory.enabled ? paused("内存") : memoryChip(status.memory),
+    outside && status.memory.enabled ? paused("内存") : memoryChip(status),
     storeChip(status), httpChip(status.http),
     ...(status.schedule ? [{ tone: "neutral", icon: "◷", text: `计划 ${scheduleControlText(status.schedule)}` }] : []),
   ];
 }
 
-/** CPU 维持，从坏到好：采样失败、崩溃风暴、关着、饱和、运行。 */
+/** CPU 维持，从坏到好：平台不支持、采样失败、崩溃风暴、关着、饱和、运行。 */
 function controlChip(status) {
+  if (status.platform?.maintenance === "unsupported") {
+    return { tone: "neutral", icon: "⏸", text: "Windows 第一步：负载维持不可用" };
+  }
   const { control } = status;
   if (status.paused) return { tone: "critical", icon: "✕", text: `采样连续失败 ${status.fail_streak} 次，暂不增减` };
   if (control.suspended) return { tone: "critical", icon: "✕", text: "崩溃风暴：暂不增加 worker" };
@@ -55,8 +58,12 @@ function controlChip(status) {
   return { tone: "good", icon: "✓", text: `CPU 维持运行，${ZONES[control.zone] ?? control.zone}` };
 }
 
-/** 内存维持，从坏到好：关着、崩溃风暴、底线触发、等待重填、恢复中、运行。 */
-function memoryChip(memory) {
+/** 内存维持，从坏到好：平台不支持、关着、崩溃风暴、底线触发、等待重填、恢复中、运行。 */
+function memoryChip(status) {
+  if (status.platform?.maintenance === "unsupported") {
+    return { tone: "neutral", icon: "⏸", text: "Windows 第一步：内存维持不可用" };
+  }
+  const memory = status.memory;
   if (!memory.enabled) return { tone: "neutral", icon: "⏸", text: "内存维持已关闭" };
   if (memory.suspended) return { tone: "critical", icon: "✕", text: "崩溃风暴：暂不重建 holder" };
   if (memory.phase === "floor-tripped") return { tone: "warning", icon: "!", text: "内存安全底线已触发，持有的内存已全部释放" };

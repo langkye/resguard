@@ -164,9 +164,15 @@ fn group_tail(model: &Model, group: Group, keys_hint: &str) -> Vec<Line<'static>
 
 fn cpu_lines(model: &Model) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
+    // Windows 第一步（规格 §7）：这一组的开关在本平台不可用，行名带上说明
+    let name = if maintenance_unsupported(model) {
+        "CPU 控制（本平台不可用）"
+    } else {
+        "CPU 控制"
+    };
     match model.status.as_ref().map(|status| &status.control) {
         Some(control) => {
-            let mut spans = vec![Span::raw("CPU 控制    ")];
+            let mut spans = vec![Span::raw(format!("{name}    "))];
             spans.extend(bool_arrow(
                 control.enabled,
                 model.draft.control_enabled,
@@ -188,11 +194,25 @@ fn cpu_lines(model: &Model) -> Vec<Line<'static>> {
     lines
 }
 
+/// Windows 第一步（规格 §7）：平台能力不支持维持时，两组维持的行名带「本平台不可用」。
+fn maintenance_unsupported(model: &Model) -> bool {
+    model
+        .status
+        .as_ref()
+        .is_some_and(|status| status.platform.maintenance == "unsupported")
+}
+
 fn memory_lines(model: &Model) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
+    // Windows 第一步（规格 §7）：这一组的开关在本平台不可用，行名带上说明
+    let name = if maintenance_unsupported(model) {
+        "内存控制（本平台不可用）"
+    } else {
+        "内存控制"
+    };
     match model.status.as_ref().map(|status| &status.memory) {
         Some(memory) => {
-            let mut spans = vec![Span::raw("内存控制    ")];
+            let mut spans = vec![Span::raw(format!("{name}    "))];
             spans.extend(bool_arrow(
                 memory.enabled,
                 model.draft.memory_enabled,

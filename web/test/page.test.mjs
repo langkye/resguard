@@ -213,3 +213,11 @@ test("a closed modal is explicitly hidden: the flex rule must not defeat the bro
     ".modal 关闭态要有显式的 display: none 守卫",
   );
 });
+
+test("both maintenance toggles are gated on the platform capability", () => {
+  assert.ok(
+    app.includes('platform?.maintenance === "unsupported"'),
+    "app.mjs 应该读 status.platform.maintenance",
+  );
+  assert.ok(app.includes("本平台不支持维持"), "不可用时要换按钮文案并禁用");
+});

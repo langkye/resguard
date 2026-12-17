@@ -237,6 +237,7 @@ impl DaemonCore {
             },
             schedule: self.schedule_view(self.last_tick_ms),
             uptime_ms: (self.last_tick_ms - self.started_ms).max(0),
+            platform: resguard_api::proto::platform_view(),
         }
     }
 

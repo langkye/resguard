@@ -354,6 +354,18 @@ impl Model {
         let Some(status) = self.status.as_ref() else {
             return self.noted("还没有拿到守护进程的状态，稍等一下再按键。", now_ms);
         };
+        // Windows 第一步（规格 §7）：维持开关在本平台不可用——开关键就地提示，不动草稿
+        if status.platform.maintenance == "unsupported" {
+            match key {
+                Key::Toggle => {
+                    return self.noted("Windows 第一步：负载维持不可用", now_ms);
+                }
+                Key::Memory => {
+                    return self.noted("Windows 第一步：内存维持不可用", now_ms);
+                }
+                _ => {}
+            }
+        }
         let draft = self.draft;
         // 只会收到八个配置键（`on_key` 分派）；
         // 列全键而不是 `_`，分派表改了这里跟着编译错误走。

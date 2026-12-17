@@ -136,6 +136,36 @@ impl Serialize for SchedulePatch {
     }
 }
 
+/// 平台能力（规格 §7）：只读。`maintenance` 是 `supported` / `unsupported`。
+/// 字段用 `String`：应答要能从网络反序列化，`&'static str` 派生不了 `Deserialize`（计划草稿的缺陷）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformView {
+    pub os: String,
+    pub maintenance: String,
+}
+
+/// 当前平台的能力视图。Windows 第一步：维持不可用；第二步置 supported 即全线解锁（规格 §10-4）。
+pub fn platform_view() -> PlatformView {
+    #[cfg(windows)]
+    {
+        PlatformView {
+            os: "windows".into(),
+            maintenance: "unsupported".into(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        PlatformView {
+            os: if cfg!(target_os = "macos") {
+                "macos".into()
+            } else {
+                "linux".into()
+            },
+            maintenance: "supported".into(),
+        }
+    }
+}
+
 /// `GET /api/status`：快照 + 控制状态 + worker 数 + HTTP 开关状态（规格 §5.2）。
 ///
 /// 这些应答类型都派生了 `Default`：客户端（子计划 4）的测试夹具靠 `..Default::default()` 只写关心的字段。
@@ -156,6 +186,8 @@ pub struct StatusResponse {
     #[serde(default)]
     pub schedule: Option<ScheduleView>,
     pub uptime_ms: i64,
+    /// 本机平台能力（规格 §7）：客户端据此禁用维持开关。只读。
+    pub platform: PlatformView,
 }
 
 /// CPU 控制状态。`PUT /api/control` 成功时原样返回它。
@@ -519,6 +551,36 @@ mod tests {
     fn a_wrong_type_is_rejected() {
         assert!(serde_json::from_str::<HttpPatch>(r#"{"enabled":"off"}"#).is_err());
         assert!(serde_json::from_str::<ControlPatch>(r#"{"target_cpu":"30"}"#).is_err());
+    }
+
+    #[test]
+    fn status_carries_the_read_only_platform_view() {
+        // 平台能力是「本机的实话」：每个 CI 各自断言自己的那一份（Linux/macOS=supported，Windows=unsupported）
+        let expected_maintenance = if cfg!(windows) {
+            "unsupported"
+        } else {
+            "supported"
+        };
+        let expected_os = if cfg!(windows) {
+            "windows"
+        } else if cfg!(target_os = "macos") {
+            "macos"
+        } else {
+            "linux"
+        };
+        // daemon 组装状态时注入的是 platform_view()（core.rs）：应答里就是本机的实话
+        let json = serde_json::to_value(StatusResponse {
+            platform: platform_view(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            json.get("platform"),
+            Some(&serde_json::json!({
+                "os": expected_os,
+                "maintenance": expected_maintenance
+            }))
+        );
     }
 
     #[test]

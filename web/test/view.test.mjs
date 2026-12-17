@@ -97,6 +97,26 @@ test("chips say the state in words and always carry an icon", () => {
   assert.deepEqual(chips(null), [{ tone: "neutral", icon: "…", text: "还没拿到守护进程的状态" }]);
 });
 
+test("on windows step one the maintenance chips name the missing capability", () => {
+  const windows = patched(healthy(), {
+    platform: { os: "windows", maintenance: "unsupported" },
+  });
+  assert.deepEqual(
+    chips(windows)
+      .slice(0, 2)
+      .map(({ tone, icon, text }) => [tone, icon, text]),
+    [
+      ["neutral", "⏸", "Windows 第一步：负载维持不可用"],
+      ["neutral", "⏸", "Windows 第一步：内存维持不可用"],
+    ],
+  );
+  // 支持的平台（字段缺省也算）：跟现状一样
+  assert.equal(
+    chips(patched(windows, { platform: { os: "linux", maintenance: "supported" } }))[0].text,
+    "CPU 维持运行，死区内",
+  );
+});
+
 test("tiles read like the TUI header and name the commanded hold when it differs from the real one", () => {
   const status = healthy();
   assert.deepEqual(tiles(status), [

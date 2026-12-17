@@ -258,6 +258,24 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 }
 
 pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
+    // Windows 第一步不做负载维持（规格 §7）：开着就拒。启动时 parse→validate 拒启；
+    // 运行时修改（settings.set_control/set_memory 校验候选）走同一个 validate，
+    // 所以 API 开关也会被 400——平台规则只有这一处（单一来源）
+    #[cfg(windows)]
+    {
+        if cfg.control.enabled {
+            return Err(ConfigError {
+                field: "control.enabled".into(),
+                message: "Windows 第一步不支持负载维持，请把 control.enabled 设为 false".into(),
+            });
+        }
+        if cfg.memory.enabled {
+            return Err(ConfigError {
+                field: "memory.enabled".into(),
+                message: "Windows 第一步不支持内存维持，请把 memory.enabled 设为 false".into(),
+            });
+        }
+    }
     let c = &cfg.control;
     in_range("control.target_cpu", c.target_cpu, limits::TARGET_CPU)?;
     if let Some(cap) = c.max_target_cpu {
@@ -568,6 +586,35 @@ http_listen = "127.0.0.1:7788"
     #[test]
     fn an_empty_file_gives_the_readme_defaults() {
         assert_eq!(parse("").unwrap(), Config::default());
+    }
+
+    // Windows 第一步不做负载维持（规格 §7）：只在本平台编译（红绿见 Windows CI 作业）
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_enabled_maintenance() {
+        let mut config = Config::default();
+        config.control.enabled = true;
+        let error = validate(&config).unwrap_err();
+        assert_eq!(error.field, "control.enabled");
+        assert!(
+            error.message.contains("Windows 第一步不支持负载维持"),
+            "{error}"
+        );
+
+        let mut config = Config::default();
+        config.control.enabled = false;
+        config.memory.enabled = true;
+        let error = validate(&config).unwrap_err();
+        assert_eq!(error.field, "memory.enabled");
+        assert!(
+            error.message.contains("Windows 第一步不支持内存维持"),
+            "{error}"
+        );
+
+        let mut config = Config::default();
+        config.control.enabled = false;
+        config.memory.enabled = false;
+        assert!(validate(&config).is_ok(), "关着就合法");
     }
 
     #[test]

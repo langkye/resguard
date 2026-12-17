@@ -2,7 +2,7 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use resguard_api::proto::{ErrorBody, TargetBounds};
+use resguard_api::proto::{ErrorBody, PlatformView, TargetBounds};
 
 use super::super::model::{Draft, Mode, View, Window};
 
@@ -577,4 +577,62 @@ impl Shown for Model {
         let control = &self.status.as_ref().expect("已有状态").control;
         (control.enabled, control.target_cpu)
     }
+}
+
+/// Windows 第一步（规格 §7）：维持开关不可用——开关键就地提示，草稿不动，保存无请求。
+#[test]
+fn on_windows_step_one_the_maintenance_switches_only_show_a_notice() {
+    let daemon = FakeDaemon {
+        status: StatusResponse {
+            platform: PlatformView {
+                os: "windows".into(),
+                maintenance: "unsupported".into(),
+            },
+            ..FakeDaemon::online().status
+        },
+        ..Default::default()
+    };
+    let (session, console) = play(&daemon, &[Key::Edit, Key::Toggle, Key::Memory, Key::Save]);
+    assert!(
+        daemon.puts().is_empty(),
+        "不给不可用的开关发请求：{:?}",
+        daemon.requests()
+    );
+    let cpu_note = console.frames[2].notice.as_ref().expect("CPU 开关要有提示");
+    assert!(
+        cpu_note.text.contains("Windows 第一步：负载维持不可用"),
+        "{}",
+        cpu_note.text
+    );
+    let memory_note = console.frames[3].notice.as_ref().expect("内存开关要有提示");
+    assert!(
+        memory_note.text.contains("Windows 第一步：内存维持不可用"),
+        "{}",
+        memory_note.text
+    );
+    // 草稿没动，保存时如实说「没有要保存的修改」
+    assert!(
+        session
+            .model
+            .notice
+            .as_ref()
+            .is_some_and(|note| note.text.contains("没有要保存的修改")),
+        "{:?}",
+        session.model.notice
+    );
+}
+
+#[test]
+fn on_a_capable_platform_the_switches_keep_working() {
+    let daemon = FakeDaemon::online();
+    let (_, _) = play(&daemon, &[Key::Edit, Key::Toggle, Key::Save]);
+    assert!(
+        daemon
+            .puts()
+            .iter()
+            .any(|request| request.starts_with("PUT /api/control")
+                && request.contains("\"enabled\":false")),
+        "平台能力支持时行为与现状一致：{:?}",
+        daemon.requests()
+    );
 }

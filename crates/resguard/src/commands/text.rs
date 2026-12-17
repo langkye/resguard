@@ -278,6 +278,7 @@ mod tests {
             },
             schedule: None,
             uptime_ms: 185_000,
+            platform: Default::default(),
         }
     }
 

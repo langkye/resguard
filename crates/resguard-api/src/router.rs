@@ -388,6 +388,7 @@ mod tests {
                 overridden: false,
             }),
             uptime_ms: 60_000,
+            platform: Default::default(),
         }
     }
 

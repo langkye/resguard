@@ -175,10 +175,14 @@ function renderDraftFlag(id, dirty) {
 function renderControl(control) {
   const enabled = control && draftValue("control_enabled", control.enabled);
   const target = control && draftValue("target_cpu", control.target_cpu);
-  byId("toggle").disabled = !control || state.saving;
-  byId("toggle").textContent = control
-    ? draftSwitchText(control.enabled, enabled, { on: "暂停维持", off: "开启维持" })
-    : "开启维持";
+  // Windows 第一步（规格 §7）：平台能力不支持维持时，开关禁用并换文案；目标行为不变
+  const unsupported = state.status?.platform?.maintenance === "unsupported";
+  byId("toggle").disabled = !control || state.saving || unsupported;
+  byId("toggle").textContent = unsupported
+    ? "本平台不支持维持"
+    : control
+      ? draftSwitchText(control.enabled, enabled, { on: "暂停维持", off: "开启维持" })
+      : "开启维持";
   byId("target").textContent = control ? draftTargetText(control.target_cpu, target) : "目标 —";
   byId("target-down").disabled =
     state.saving || !control || nextTarget(target, control.target_bounds, -1) === null;
@@ -193,10 +197,14 @@ function renderControl(control) {
 function renderMemory(memory) {
   const enabled = memory && draftValue("memory_enabled", memory.enabled);
   const target = memory && draftValue("memory_target", memory.target_percent);
-  byId("memory-toggle").disabled = !memory || state.saving;
-  byId("memory-toggle").textContent = memory
-    ? draftSwitchText(memory.enabled, enabled, { on: "关闭内存维持", off: "开启内存维持" })
-    : "开启内存维持";
+  // Windows 第一步（规格 §7）：平台能力不支持维持时，开关禁用并换文案；目标行为不变
+  const unsupported = state.status?.platform?.maintenance === "unsupported";
+  byId("memory-toggle").disabled = !memory || state.saving || unsupported;
+  byId("memory-toggle").textContent = unsupported
+    ? "本平台不支持维持"
+    : memory
+      ? draftSwitchText(memory.enabled, enabled, { on: "关闭内存维持", off: "开启内存维持" })
+      : "开启内存维持";
   byId("memory-target").textContent = memory ? draftTargetText(memory.target_percent, target) : "目标 —";
   byId("memory-target-down").disabled =
     state.saving || !memory || nextTarget(target, memory.target_bounds, -1) === null;
