@@ -119,22 +119,27 @@ function Get-CheckMeta {
 
 function Add-ManualChecks {
     # 人工检查项（real-manual）：C1e/C3e/C4d/C4e，写 manual_checks + manual-checks.md
+    #（§4.1 结构 {id,title,how,expect}）
     param([Parameter(Mandatory)]$State)
     $state.ManualChecks.Add([ordered]@{
         id = 'C1e'; title = '第二账号真实交互登录跑 status'
-        how_to = '用第二个本地账号真实登录（RDP 或切换用户），跑 resguard status：应答来自该账号自己的实例（resguard-<SID> 管道），文案清晰。'
+        how = '用第二个本地账号真实登录（RDP 或切换用户），跑 resguard status。'
+        expect = '应答来自该账号自己的实例（resguard-<SID> 管道），文案清晰、不悬挂。'
     })
     $state.ManualChecks.Add([ordered]@{
         id = 'C3e'; title = '任务管理器 CPU 口径人工对照'
-        how_to = '负载相期间开任务管理器：注意其 CPU% 是 utility 口径、含周期性系统活动，轻载下与采样值有出入属正常；记录两者数量级一致即可。'
+        how = '负载相期间开任务管理器，与 harness 采样值对照。'
+        expect = '两者数量级一致即可（任务管理器是 utility 口径、含周期性系统活动，轻载/睿频下有出入属正常）。'
     })
     $state.ManualChecks.Add([ordered]@{
         id = 'C4d'; title = '网页视觉核对（浏览器）'
-        how_to = '浏览器打开报告里的 http://127.0.0.1:<端口>/：瓦片/图表渲染、三组开关各带「Windows 第一步：负载维持不可用」标记、F12 控制台无报错。'
+        how = '浏览器打开报告里的 http://127.0.0.1:<端口>/。'
+        expect = '瓦片/图表渲染正常、三组开关各带「Windows 第一步：负载维持不可用」标记、F12 控制台无报错。'
     })
     $state.ManualChecks.Add([ordered]@{
         id = 'C4e'; title = 'TUI 在 Windows 终端'
-        how_to = 'Windows 终端跑 resguard tui：布局正常、中文不乱码、q 退出后终端状态还原（清屏/光标恢复）。CI 已有管道拒绝用例兜底。'
+        how = 'Windows 终端跑 resguard tui。'
+        expect = '布局正常、中文不乱码、q 退出后终端状态还原（清屏/光标恢复）。CI 已有管道拒绝用例兜底。'
     })
 }
 
@@ -259,14 +264,32 @@ try {
         $osFp = Get-OsFingerprint
         Add-Result -State $state -Id 'C0d' -Title '环境前置（管理员/会话/控制台）' -SpecRef 'C0d' -Tier 'ci' -Status 'pass' -Measurements @{ is_admin = $isAdmin; session_id = $session.session_id; is_interactive = $session.is_interactive; console_input_redirected = $session.console_input_redirected } -StartedAt $c0dStart
 
-        # subject/environment 落位
-        $state.Subject = [ordered]@{ commit = $commitInfo.commit; commit_source = $commitInfo.source; sha256 = $sha256; version_output = $probe.output; exe_path = $resolvedExe }
+        # subject/environment 落位（§4.1 字段序与命名）
+        $exeSize = $null
+        if (Test-Path -LiteralPath $resolvedExe) { $exeSize = (Get-Item -LiteralPath $resolvedExe).Length }
+        $state.Subject = [ordered]@{
+            exe_path = $resolvedExe
+            exe_sha256 = $sha256
+            file_size_bytes = $exeSize
+            version_output = $probe.output
+            version = (Get-VersionStringFromOutput -Output $probe.output)
+            commit = $commitInfo.commit
+            commit_source = $commitInfo.source
+        }
+        $cultureName = $null
+        try { $cultureName = (Get-Culture).Name } catch { }
+        $totalMemBytes = $null
+        try { $totalMemBytes = [uint64](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1 -ExpandProperty TotalPhysicalMemory) } catch { }
         $state.Environment = [ordered]@{
             os = $osFp
             powershell = $psVersion
             is_admin = $isAdmin
             session_id = $session.session_id
             is_interactive = $session.is_interactive
+            culture = $cultureName
+            logical_processors = [int]$env:NUMBER_OF_PROCESSORS
+            total_physical_memory_bytes = $totalMemBytes
+            hostname = $env:COMPUTERNAME
             service_existed_before = $serviceExistedBefore
             system_config_existed_before = $systemConfigBefore
             store_existed_before = $storeExistedBefore

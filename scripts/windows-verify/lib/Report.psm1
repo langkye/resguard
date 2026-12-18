@@ -49,8 +49,27 @@ function New-ReportState {
             finished_at = $null
             duration_s = 0
         }
-        Environment = [ordered]@{}
-        Subject = [ordered]@{}
+        # 骨架按 §4.1 预填（blocked 路径产出也保 schema 形状；主路径整表覆写）
+        Environment = [ordered]@{
+            os = $null
+            powershell = $null
+            is_admin = $null
+            session_id = $null
+            is_interactive = $null
+            culture = $null
+            logical_processors = $null
+            total_physical_memory_bytes = $null
+            hostname = $null
+        }
+        Subject = [ordered]@{
+            exe_path = $null
+            exe_sha256 = $null
+            file_size_bytes = $null
+            version_output = $null
+            version = $null
+            commit = $null
+            commit_source = 'none'
+        }
         Checks = New-Object System.Collections.Generic.List[object]
         ManualChecks = New-Object System.Collections.Generic.List[object]
         EvidenceIndex = New-Object System.Collections.Generic.List[object]
@@ -235,7 +254,9 @@ function Save-ManualChecksMd {
         foreach ($item in $State.ManualChecks) {
             $lines.Add(('## {0} {1}' -f $item.id, $item.title))
             $lines.Add('')
-            $lines.Add($item.how_to)
+            $lines.Add(('做法：{0}' -f $item.how))
+            $lines.Add('')
+            $lines.Add(('期望：{0}' -f $item.expect))
             $lines.Add('')
         }
     }
@@ -306,6 +327,24 @@ function Invoke-ReportSelfTests {
     # UTC ISO8601
     $stamp = Format-UtcIso8601 -Time ([datetime]::new(2026, 12, 18, 9, 30, 0, [datetimekind]::Utc))
     & $assert 'UTC ISO8601 格式' ($stamp -eq '2026-12-18T09:30:00Z')
+
+    # Save-ManualChecksMd：how/expect 双段渲染（§4.1 manual_checks = {id,title,how,expect}）
+    $mdState = New-ReportState -Mode 'Report' -Tier 'ci'
+    $mdState.ManualChecks.Add([ordered]@{ id = 'C1e'; title = '第二账号交互'; how = '登录后跑 status'; expect = '应答来自自己的实例' })
+    $mdPath = Join-Path ([System.IO.Path]::GetTempPath()) ('rg-verify-selftest-{0}.md' -f [guid]::NewGuid().ToString('N'))
+    try {
+        Save-ManualChecksMd -State $mdState -Path $mdPath
+        $mdText = [System.IO.File]::ReadAllText($mdPath)
+        & $assert 'manual-checks.md: 含 how' ($mdText.Contains('做法：登录后跑 status'))
+        & $assert 'manual-checks.md: 含 expect' ($mdText.Contains('期望：应答来自自己的实例'))
+    }
+    finally {
+        Remove-Item -LiteralPath $mdPath -Force -ErrorAction SilentlyContinue
+    }
+
+    # New-ReportState：Subject/Environment 骨架含 §4.1 全字段（blocked 路径也保 schema 形状）
+    & $assert '骨架: Subject 含 exe_sha256/version/file_size_bytes' (($null -ne $mdState.Subject.PSObject.Properties['exe_sha256']) -and ($null -ne $mdState.Subject.PSObject.Properties['version']) -and ($null -ne $mdState.Subject.PSObject.Properties['file_size_bytes']))
+    & $assert '骨架: Environment 含 culture/hostname/内存/核数' (($null -ne $mdState.Environment.PSObject.Properties['culture']) -and ($null -ne $mdState.Environment.PSObject.Properties['hostname']) -and ($null -ne $mdState.Environment.PSObject.Properties['total_physical_memory_bytes']) -and ($null -ne $mdState.Environment.PSObject.Properties['logical_processors']))
 
     return $results
 }

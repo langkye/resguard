@@ -87,6 +87,13 @@ function Wait-PipeAnswer {
     return $last
 }
 
+function Get-VersionStringFromOutput {
+    # 纯函数：从版本探测输出「resguard 0.1.0」解析版本号「0.1.0」（§4.1 subject.version）；不符给 $null
+    param([AllowEmptyString()][string]$Output)
+    if ($Output -match '^resguard\s+(\d+\.\d+\.\d+)') { return $Matches[1] }
+    return $null
+}
+
 function Get-Utf8Body {
     # 纯函数：响应正文按 UTF-8 解。axum 的 application/json 不带 charset（CI 实测），PS 5.1 的
     # WebResponse 会按 ISO-8859-1 解默认 Content 字符串，中文全成乱码、关键字匹配永不中
@@ -203,6 +210,11 @@ function Invoke-ResguardSelfTests {
     & $assert 'utf8 正文: 无流退 Content' ((Get-Utf8Body -Response ([pscustomobject]@{ Content = 'plain' })) -eq 'plain')
     & $assert 'utf8 正文: 空 Response 给空' ((Get-Utf8Body -Response $null) -eq '')
 
+    # Get-VersionStringFromOutput：正常/异形/空
+    & $assert '版本解析: resguard 0.1.0 → 0.1.0' ((Get-VersionStringFromOutput -Output 'resguard 0.1.0') -eq '0.1.0')
+    & $assert '版本解析: 异形输出给 null' ($null -eq (Get-VersionStringFromOutput -Output 'boom'))
+    & $assert '版本解析: 空串给 null' ($null -eq (Get-VersionStringFromOutput -Output ''))
+
     return $results
 }
 
@@ -214,6 +226,7 @@ Export-ModuleMember -Function @(
     'Invoke-HttpApi',
     'New-HarnessConfig',
     'New-MarkerConfig',
+    'Get-VersionStringFromOutput',
     'Invoke-VersionProbe',
     'Invoke-ResguardSelfTests'
 )
