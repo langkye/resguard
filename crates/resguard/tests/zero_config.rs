@@ -165,8 +165,12 @@ fn the_project_template_gets_a_runtime_copy_and_write_back_lands_in_the_copy() {
         text.contains("复制出运行时副本"),
         "启动信息应说明副本的来历：{text}"
     );
+    // Windows 上守护进程打印的路径继承配置查找时的相对字面量，分隔符可能混排：
+    // 两侧都归一到正斜杠形态再比对（toml_path 的同一哲学；unix 上是恒等变换）
+    let printed = text.replace('\\', "/");
+    let expected = copy.display().to_string().replace('\\', "/");
     assert!(
-        text.contains(copy.display().to_string().as_str()),
+        printed.contains(expected.as_str()),
         "「使用配置文件」打印的应是副本：{text}"
     );
     // 经通道改 CPU 目标：写回落在副本，受管的模板一个字节不动

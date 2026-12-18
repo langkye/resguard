@@ -91,24 +91,30 @@ impl Client {
     }
 
     /// Windows：管道能打开即认为在监听（打开一个等连接的实例，句柄立即丢弃）。
+    /// `ClientOptions::open` 打开成功后要把句柄挂进 tokio 的 IO 驱动，必须有运行时上下文；
+    /// 客户端调用面是同步的（CLI 主线程、测试线程），所以与 `request` 一样用短命单线程运行时包住。
     #[cfg(windows)]
     pub fn connect_any(candidates: &[PathBuf]) -> Result<Client, ClientError> {
-        use tokio::net::windows::named_pipe::ClientOptions;
-
-        candidates
-            .iter()
-            .find(|path| ClientOptions::new().open(path).is_ok())
-            .map(|path| Client { path: path.clone() })
-            .ok_or_else(|| {
-                ClientError::Connect(format!(
-                    "连不上守护进程（尝试过 {}）。守护进程没在运行？",
-                    candidates
-                        .iter()
-                        .map(|path| path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join("、")
-                ))
-            })
+        let found = pipe_runtime()?.block_on(async {
+            candidates
+                .iter()
+                .find(|path| {
+                    tokio::net::windows::named_pipe::ClientOptions::new()
+                        .open(path)
+                        .is_ok()
+                })
+                .cloned()
+        });
+        found.map(|path| Client { path }).ok_or_else(|| {
+            ClientError::Connect(format!(
+                "连不上守护进程（尝试过 {}）。守护进程没在运行？",
+                candidates
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("、")
+            ))
+        })
     }
 
     #[cfg(unix)]
@@ -137,10 +143,7 @@ impl Client {
     ) -> Result<http1::Response, ClientError> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| ClientError::Io(format!("建不了 tokio 运行时：{e}")))?;
+        let runtime = pipe_runtime()?;
         runtime.block_on(async {
             let open = tokio::net::windows::named_pipe::ClientOptions::new().open(&self.path);
             let mut stream = match open {
@@ -273,6 +276,17 @@ fn io_error(e: io::Error) -> ClientError {
     } else {
         ClientError::Io(e.to_string())
     }
+}
+
+/// Windows 命名管道客户端的短命单线程运行时：管道 API 要运行时上下文，而客户端调用面
+/// 是同步的（CLI 主线程、测试线程）。`enable_all`：`request` 的超时要时间驱动，
+/// 探测只要 IO 驱动，两处共用这一个。
+#[cfg(windows)]
+fn pipe_runtime() -> Result<tokio::runtime::Runtime, ClientError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| ClientError::Io(format!("建不了 tokio 运行时：{e}")))
 }
 
 #[cfg(all(test, unix))]

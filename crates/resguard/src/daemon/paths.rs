@@ -219,10 +219,21 @@ pub mod windows_only {
 
     /// 管道此刻可不可连（与客户端连接同一条探测路径：`ClientOptions::open`）。
     /// 名单里有、但连不上的管道（实例已退出）不算「在运行」。
+    /// `open` 打开成功后要把句柄挂进 tokio 的 IO 驱动，必须有运行时上下文；调用点在守护进程
+    /// 启动的同步段（建运行时之前），所以这里同样用短命单线程运行时包住。
     pub fn pipe_is_listening(path: &std::path::Path) -> bool {
-        tokio::net::windows::named_pipe::ClientOptions::new()
-            .open(path)
-            .is_ok()
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(_) => return false, // 建不了运行时＝探测不了＝按「连不上」算
+        };
+        runtime.block_on(async {
+            tokio::net::windows::named_pipe::ClientOptions::new()
+                .open(path)
+                .is_ok()
+        })
     }
 }
 

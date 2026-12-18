@@ -10,6 +10,7 @@ use windows_sys::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SystemProcessorPerformanceInformation, SYSTEM_INFORMATION_CLASS,
 };
 use windows_sys::Win32::Foundation::{FILETIME, UNICODE_STRING};
+use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
     GetActiveProcessorCount, GetCurrentProcess, GetProcessTimes, ALL_PROCESSOR_GROUPS,
@@ -46,15 +47,17 @@ const _: () = assert!(
     "stride 与结构体布局不符"
 );
 
-/// WDK `SYSTEM_PAGEFILE_INFORMATION`（windows-sys 不含）。TotalSize/TotalInUse/PeakUsage 单位是字节。
+/// WDK `SYSTEM_PAGEFILE_INFORMATION`（windows-sys 不含）。布局与单位按 phnt ntexapi.h +
+/// SystemInformer pagfiles.c（×PAGE_SIZE 换算）核对：ULONG 计数器在前、UNICODE_STRING 在后；
+/// TotalSize/TotalInUse/PeakUsage 单位是页，字节 = 页数 × 页大小（页大小经 GetPerformanceInfo 查询）。
 #[repr(C)]
 #[allow(dead_code)] // name/peak 按内核布局完整声明，仅占位不参与计算
 struct PagefileInfo {
-    next: u32,
+    next: u32,  // NextEntryOffset：0 表示最后一个
+    total: u32, // TotalSize（页）
+    used: u32,  // TotalInUse（页）
+    peak: u32,  // PeakUsage（页）
     name: UNICODE_STRING,
-    total: i64,
-    used: i64,
-    peak: i64,
 }
 
 pub struct WindowsCollector {
@@ -146,10 +149,19 @@ fn filetime_u64(value: &FILETIME) -> u64 {
 }
 
 /// 页面文件逐项累加（SystemPageFileInformation 链表遍历，规格 §3）；
-/// 查询失败或没有页面文件 → (0, 0)。
+/// 查询失败或没有页面文件 → (0, 0)。计数器单位是页：先查页大小再换算成字节。
 fn pagefile_usage() -> (u64, u64) {
-    let mut total = 0u64;
-    let mut used = 0u64;
+    let mut perf = PERFORMANCE_INFORMATION {
+        cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: perf 是本函数栈上的有效结构，cb 已按结构大小初始化。
+    if unsafe { GetPerformanceInfo(&mut perf, perf.cb) } == 0 {
+        return (0, 0);
+    }
+    let page = perf.PageSize as u64;
+    let mut total_pages = 0u64;
+    let mut used_pages = 0u64;
     let mut buffer = vec![0u8; 64 * 1024];
     // SAFETY: buffer 是本函数刚分配的可写内存，长度与传入长度一致。
     let status = unsafe {
@@ -172,15 +184,15 @@ fn pagefile_usage() -> (u64, u64) {
         // SAFETY: 槽位在缓冲区内；布局按上方结构体注释。
         let info =
             unsafe { ptr::read_unaligned(buffer.as_ptr().add(offset) as *const PagefileInfo) };
-        total += info.total.max(0) as u64;
-        used += info.used.max(0) as u64;
+        total_pages += info.total as u64;
+        used_pages += info.used as u64;
         let next = info.next as usize;
         if next == 0 || next < entry_size {
             break;
         }
         offset += next;
     }
-    (total, used)
+    (total_pages * page, used_pages * page)
 }
 
 /// 各核 `CpuTimes` 逐字段求和为整机读数（Windows 无 /proc/stat 的汇总行）。
