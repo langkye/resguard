@@ -87,16 +87,29 @@ function Wait-PipeAnswer {
     return $last
 }
 
+function Get-Utf8Body {
+    # 纯函数：响应正文按 UTF-8 解。axum 的 application/json 不带 charset（CI 实测），PS 5.1 的
+    # WebResponse 会按 ISO-8859-1 解默认 Content 字符串，中文全成乱码、关键字匹配永不中
+    #（第九轮 CI：C5a 的 error 事件明明在正文里却判没有）。RawContentStream 是原始字节，从它解。
+    param($Response)
+    if (-not $Response) { return '' }
+    if ($Response.PSObject.Properties['RawContentStream'] -and $Response.RawContentStream) {
+        return [System.Text.Encoding]::UTF8.GetString($Response.RawContentStream.ToArray())
+    }
+    return [string]$Response.Content
+}
+
 function Invoke-HttpApi {
     # HTTP API 探针（[api] http_enabled=true 时用）：-UseBasicParsing 是 5.1 必配
-    # Raw 带回原始响应对象（C4c 取 CSP/Content-Type 头要用）
+    # Raw 带回原始响应对象（C4c 取 CSP/Content-Type 头要用）；正文显式 UTF-8（见 Get-Utf8Body）
     param(
         [Parameter(Mandatory)][string]$Url,
         [int]$TimeoutSec = 5
     )
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec
-        return [pscustomobject]@{ Ok = $true; StatusCode = [int]$response.StatusCode; Body = [string]$response.Content; Raw = $response }
+        $body = Get-Utf8Body -Response $response
+        return [pscustomobject]@{ Ok = $true; StatusCode = [int]$response.StatusCode; Body = $body; Raw = $response }
     }
     catch {
         $status = $null
@@ -183,6 +196,12 @@ function Invoke-ResguardSelfTests {
     finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
+
+    # Get-Utf8Body：RawContentStream 按 UTF-8 解出中文；没有流对象时退回 Content 字符串
+    $stream = [System.IO.MemoryStream]::new([System.Text.Encoding]::UTF8.GetBytes('写回配置文件失败'))
+    & $assert 'utf8 正文: 中文按 UTF-8 解出' ((Get-Utf8Body -Response ([pscustomobject]@{ RawContentStream = $stream; Content = 'junk' })) -eq '写回配置文件失败')
+    & $assert 'utf8 正文: 无流退 Content' ((Get-Utf8Body -Response ([pscustomobject]@{ Content = 'plain' })) -eq 'plain')
+    & $assert 'utf8 正文: 空 Response 给空' ((Get-Utf8Body -Response $null) -eq '')
 
     return $results
 }
