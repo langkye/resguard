@@ -41,14 +41,16 @@ function Get-ServiceExpectation {
 function Test-EventMessageClean {
     # 纯函数：语言中立判据——渲染后的 Message（去空白）与插入串（Properties[0]，去空白）一致。
     # 提供商未注册（E-145）时 Message 是本地化样板文，判不洁。
+    # 注意：PowerShell 变量名大小写不敏感——局部名不能与参数只差大小写
+    # （$message = '' 会覆写参数 $Message，函数恒返回 false；第七轮 CI 的码点诊断抓到）
     param([string]$Message, [string]$InsertionText)
-    $message = ''
-    if ($Message) { $message = $Message.Trim() }
-    $insertion = ''
-    if ($InsertionText) { $insertion = $InsertionText.Trim() }
-    if (-not $insertion) { return $false }
-    if (-not $message) { return $false }
-    return ($message -eq $insertion)
+    $trimmedMessage = ''
+    if ($Message) { $trimmedMessage = $Message.Trim() }
+    $trimmedInsertion = ''
+    if ($InsertionText) { $trimmedInsertion = $InsertionText.Trim() }
+    if (-not $trimmedInsertion) { return $false }
+    if (-not $trimmedMessage) { return $false }
+    return ($trimmedMessage -eq $trimmedInsertion)
 }
 
 function Test-BootConditions {
@@ -503,12 +505,11 @@ function Invoke-ServiceChecksSelfTests {
     & $assert '服务期望: 账号不符' ($localSvc.binary_ok -and -not $localSvc.account_ok)
 
     # Test-EventMessageClean：一致/不一致/空插入串
-    # 「一致判洁」在第六轮 CI 意外判否且静态对不出因（字节逐一对过：两字面量同串、实现就是 trim+比较）——
-    # Detail 带运行时事实（函数结果/直接比较/两侧码点序列），失败时打印供定位
+    # 「一致判洁」曾恒假：局部 $message 覆写参数 $Message（变量名大小写不敏感碰撞）——Detail 留函数结果与直接比较的对照
     $cleanMsg = '  resguard: 配置加载成功  '
     $cleanIns = 'resguard: 配置加载成功'
     $cleanFn = Test-EventMessageClean -Message $cleanMsg -InsertionText $cleanIns
-    & $assert '事件洁检: 一致判洁' $cleanFn ('fn=' + $cleanFn + '; direct_eq=' + ($cleanMsg.Trim() -eq $cleanIns.Trim()) + '; msg_codes=' + (($cleanMsg.Trim().ToCharArray() | ForEach-Object { [int]$_ }) -join ' ') + '; ins_codes=' + (($cleanIns.Trim().ToCharArray() | ForEach-Object { [int]$_ }) -join ' '))
+    & $assert '事件洁检: 一致判洁' $cleanFn ('fn=' + $cleanFn + '; direct_eq=' + ($cleanMsg.Trim() -eq $cleanIns.Trim()))
     & $assert '事件洁检: 样板文判不洁' (-not (Test-EventMessageClean -Message 'The description for Event ID 0 from source ResGuard cannot be found.' -InsertionText 'resguard: 配置加载成功'))
     & $assert '事件洁检: 空插入串判不洁' (-not (Test-EventMessageClean -Message 'anything' -InsertionText ''))
 
