@@ -11,10 +11,16 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 const SERVICE_NAME: &str = "resguard";
 
-/// 临时合法配置：预检要求解析 + 校验 + 平台规则全过（维持开关必须关）。
+/// 临时合法配置：预检要求解析 + 校验 + 平台规则全过——两个维持开关都得显式关
+/// （只写 [control] 时 memory.enabled 走默认开启，Windows 的平台规则会拒）。
+/// 内容与 fixture 测试钉住的空模板变换结果一致，每个平台都解析。
 fn standalone_config(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("config.toml");
-    std::fs::write(&path, "[control]\nenabled = false\n").unwrap();
+    std::fs::write(
+        &path,
+        "[control]\nenabled = false\n\n[memory]\nenabled = false\n",
+    )
+    .unwrap();
     path
 }
 
