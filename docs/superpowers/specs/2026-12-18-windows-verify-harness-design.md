@@ -259,20 +259,24 @@ busy-loop 进程：恒 `finally` 终止；不打 CPU 亲和；上限 16 个、�
 - 程序行为清单（写进 README，供提权前审计）：装/卸名为 `resguard` 的服务（仅当不存在）、写临时目录、可能写 `%ProgramData%\resguard\config.toml`（仅当不存在，结束删）、起 ≤16 个短命 busy-loop 进程、可选以第二账号起一个前台 daemon、失败取证时起一次性 SYSTEM 计划任务（C5d，跑完删）。
 - 无网络出站调用；HTTP 只碰 127.0.0.1 上的被测实例。
 
-## 12. D1–D10 待裁定
+## 12. D1–D10 裁定（用户 2026-12-18 审阅通过，全部按推荐执行）
 
-| # | 待裁定 | 推荐 |
+| # | 事项 | 裁定 |
 |---|---|---|
-| D1 | 形态确认：PowerShell 5.1 脚本目录（§1 取舍表） | 按推荐 |
-| D2 | commit 指纹：CI sidecar+`-Commit` 兜底（备选 build.rs 嵌入=产品构建改动） | sidecar |
-| D3 | C1a/C1d 判据：系统管道 ACL 按 windows-step1 §4 设计值判「拒绝且报错清晰」为 pass，把「标准用户要不要只读访问」**另立产品条目**不在本轮改 | 按推荐 |
-| D4 | C2e（事件可读）在 E-145 裁定前按 fail 记（诚实红驱动修复，样例报告会带着一个已知红） | 按推荐 |
-| D5 | C2i 故障恢复是 §11 清单外顺带项（对齐 D10），保留与否 | 保留 |
-| D6 | C5d 服务账户环境取证用一次性 SYSTEM 计划任务（仅失败取证、跑完删），接受与否 | 接受 |
-| D7 | 证据截断参数：单文件 256 KB、目录 ≤4 MB、zip <5 MB | 按推荐 |
-| D8 | 被测实例 HTTP 端口：随机回环高位端口 20000–40000（起前探测空闲） | 按推荐 |
-| D9 | `-Mode Direct` 的 JSONL 进度流（推荐要；没有的话直连排障是黑盒等待） | 要 |
-| D10 | 本机（macOS）不装 PowerShell 7：脚本纯函数自测只能上 CI（每轮 windows 作业顺带）；如你愿意本机装 pwsh 7 可加速纯函数迭代，非必需 | 不装，CI 内循环 |
+| D1 | 形态 | **PowerShell 5.1 脚本目录**（§1 取舍表） |
+| D2 | commit 指纹 | **CI sidecar**（与 exe 同目录同名加 `.sha256` 后缀，如 `resguard-windows-amd64.exe.sha256`）+ `-Commit` 兜底；build.rs 嵌入否决 |
+| D3 | 标准用户访问系统管道 | C1a/C1d 按 windows-step1 §4 DACL 设计判「拒绝且报错清晰」为 pass；「标准用户要不要只读访问」另立产品条目 |
+| D4 | 事件可读项（C2e） | E-145 裁定前按 **fail** 记（诚实红驱动修复） |
+| D5 | 故障恢复 C2i（清单外顺带项） | **保留** |
+| D6 | 服务账户环境取证 C5d | **接受**：一次性 SYSTEM 计划任务，仅失败取证、跑完删 |
+| D7 | 证据截断 | 单文件 256 KB、目录 ≤4 MB、zip <5 MB |
+| D8 | 被测实例 HTTP 端口 | 随机回环高位端口 20000–40000（起前探测空闲） |
+| D9 | 直连 JSONL 进度流 | **要** |
+| D10 | 本机不装 PowerShell 7 | **不装**，纯函数自测走 CI（复核建议 2：ci.yml 加 workflow_dispatch 触发的 SelfTest 快速通道，缩短纯函数迭代反馈环） |
+
+复核时一并采纳的两处修正：
+- 复核建议 1：CI 里 exe 与 sidecar **同目录同名单**（build 步把 exe 重命名到仓库根 `resguard-windows-amd64.exe`，sidecar 就写在它旁边），`-Exe` 显式指到该路径，避免 C0 探测误报全 blocked。
+- C5c 判据修正（实现前读 `service.rs` 的发现）：不带 `--config` 安装时，install 预检就把系统配置路径写死进 binPath，服务进程内不再查找——所以 C5c 证明的是「**安装预检**的 %ProgramData% 解析 + 文档化默认路径契约」；**服务进程内**的环境完整性由 C5b 证明（store 默认 `~`→`%ProgramData%\resguard\history.db` 在服务进程内解析）。
 
 ## 13. 非目标
 
