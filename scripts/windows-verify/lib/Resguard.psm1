@@ -89,20 +89,21 @@ function Wait-PipeAnswer {
 
 function Invoke-HttpApi {
     # HTTP API 探针（[api] http_enabled=true 时用）：-UseBasicParsing 是 5.1 必配
+    # Raw 带回原始响应对象（C4c 取 CSP/Content-Type 头要用）
     param(
         [Parameter(Mandatory)][string]$Url,
         [int]$TimeoutSec = 5
     )
     try {
         $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec
-        return [pscustomobject]@{ Ok = $true; StatusCode = [int]$response.StatusCode; Body = [string]$response.Content }
+        return [pscustomobject]@{ Ok = $true; StatusCode = [int]$response.StatusCode; Body = [string]$response.Content; Raw = $response }
     }
     catch {
         $status = $null
         if ($_.Exception.Response) {
             try { $status = [int]$_.Exception.Response.StatusCode } catch { }
         }
-        return [pscustomobject]@{ Ok = $false; StatusCode = $status; Body = $_.Exception.Message }
+        return [pscustomobject]@{ Ok = $false; StatusCode = $status; Body = $_.Exception.Message; Raw = $null }
     }
 }
 

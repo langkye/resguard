@@ -1,0 +1,339 @@
+﻿# C5 文件与账户环境检查组（规格 §3 C5）：
+# C5a 原子写 sharing violation 实况（锁文件→写回失败→overridden/文件不变/事件→解锁→落盘）；
+# C5b 服务账户 store 默认路径（harness 配置不含 [store] → %ProgramData%\resguard\history.db）；
+# C5c 服务经 %ProgramData% 找系统级配置（仅当系统配置不存在时：标记 37 + 不带 --config 安装）；
+# C5d 服务账户环境原始取证（仅 C5b/C5c fail 时跑，不参与判定）。
+Set-StrictMode -Version 2.0
+
+function Get-DefaultStorePath {
+    # 纯函数：服务（LocalSystem，LOCALAPPDATA 缺失退 %ProgramData%）的默认 store 路径
+    param([Parameter(Mandatory)][string]$ProgramDataDir)
+    if (-not $ProgramDataDir) { return $null }
+    return (Join-Path $ProgramDataDir 'resguard\history.db')
+}
+
+function Test-ConfigHasHttpEnabled {
+    # 纯函数：配置文本里 http_enabled 的当前值（$true/$false/$null 找不到）
+    param([string]$Text)
+    if ($Text -match 'http_enabled\s*=\s*true') { return $true }
+    if ($Text -match 'http_enabled\s*=\s*false') { return $false }
+    return $null
+}
+
+function Get-StoreDegradedFromStatus {
+    param($Status)
+    if ($Status -and $Status.PSObject.Properties['store_degraded']) { return [bool]$Status.store_degraded }
+    return $null
+}
+
+function Wait-HttpEnabled {
+    # 有界等待配置文件里的 http_enabled 落成期望值
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [bool]$Want,
+        [int]$Seconds
+    )
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $text = ''
+        if (Test-Path -LiteralPath $ConfigPath) { $text = [System.IO.File]::ReadAllText($ConfigPath) }
+        $value = Test-ConfigHasHttpEnabled -Text $text
+        if ($null -ne $value -and $value -eq $Want) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+function Invoke-C5aWriteBackLock {
+    # C5a：占住配置文件（FileShare.Read）→ http off → 不悬挂、退出 0、内存生效（http.enabled=false
+    # + overridden=true）、文件字节不变、/api/events 有 error 事件（文案含「写回配置文件失败」）；
+    # 释放 → http on → 落盘 http_enabled=true、overridden 清。全程 ≤30 秒不悬挂。
+    param([Parameter(Mandatory)]$Ctx)
+    $measurements = @{}
+    $status = 'fail'
+    $reason = ''
+    $evidence = @($Ctx.Evidence)
+    $fileStream = $null
+    try {
+        # 基线：先 http on，把状态拨到「文件与内存一致、开着」
+        $on1 = Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('http', 'on') -TimeoutSeconds 30
+        $measurements.initial_on_exit_code = $on1.ExitCode
+        if ($on1.TimedOut -or $on1.ExitCode -ne 0) {
+            $reason = "基线 http on 失败（退出码 $($on1.ExitCode)）"
+            $measurements.initial_on_stderr = $on1.Stderr.Trim()
+            Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+            return
+        }
+        $written = Wait-HttpEnabled -ConfigPath $Ctx.ConfigPath -Want $true -Seconds 10
+        if (-not $written) {
+            $reason = '基线 http on 后 10 秒文件没写回 http_enabled = true'
+            Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+            return
+        }
+        $before = Get-ConfigFingerprint -Path $Ctx.ConfigPath
+
+        # 锁文件：独占读，共享只读——daemon 的读写都会撞 sharing violation
+        $fileStream = [System.IO.File]::Open($Ctx.ConfigPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+
+        $lockedStart = Get-Date
+        $off = Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('http', 'off') -TimeoutSeconds 30
+        $durationMs = [int]((Get-Date) - $lockedStart).TotalMilliseconds
+        $measurements.locked_exit_code = $off.ExitCode
+        $measurements.locked_duration_ms = $durationMs
+        if ($off.TimedOut) {
+            $reason = "锁文件时 http off 悬挂超 30 秒（$durationMs ms）：违反「请求不悬挂」"
+        }
+        elseif ($off.ExitCode -ne 0) {
+            $reason = "锁文件时 http off 退出码 $($off.ExitCode)（期望 0：修改应在内存里生效）"
+        }
+        else {
+            $live = Read-StatusJson -ExePath $Ctx.ExePath
+            $measurements.locked_http_enabled = $live.Status.http.enabled
+            $measurements.locked_http_overridden = $live.Status.http.overridden
+            $after = Get-ConfigFingerprint -Path $Ctx.ConfigPath
+            $measurements.file_unchanged = ($after -eq $before)
+            $eventsBody = ''
+            $events = Invoke-HttpApi -Url "http://127.0.0.1:$($Ctx.HttpPort)/api/events"
+            if ($events.Ok) { $eventsBody = $events.Body }
+            $measurements.events_has_write_error = ($eventsBody -match '写回配置文件失败')
+            if ($Ctx.EvidenceDir) {
+                Write-EvidenceFile -Path (Join-Path $Ctx.EvidenceDir 'events-c5a.txt') -Text $eventsBody | Out-Null
+                $evidence = @($Ctx.Evidence) + @('evidence/events-c5a.txt')
+            }
+            if (-not $live.Ok) { $reason = '锁文件时 status 拿不到应答' }
+            elseif ($live.Status.http.enabled -ne $false) { $reason = '锁文件时修改没有在内存里生效（http.enabled 应为 false）' }
+            elseif ($live.Status.http.overridden -ne $true) { $reason = '写回失败但 http.overridden 没置 true' }
+            elseif ($after -ne $before) { $reason = '锁着文件居然文件字节变了' }
+            elseif (-not $measurements.events_has_write_error) { $reason = '/api/events 里没有「写回配置文件失败」error 事件' }
+            else {
+                # 释放句柄 → 再写回 → 落盘 + overridden 清
+                $fileStream.Dispose()
+                $fileStream = $null
+                $on2 = Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('http', 'on') -TimeoutSeconds 30
+                $measurements.unlock_on_exit_code = $on2.ExitCode
+                $writtenBack = Wait-HttpEnabled -ConfigPath $Ctx.ConfigPath -Want $true -Seconds 10
+                $clean = Read-StatusJson -ExePath $Ctx.ExePath
+                $measurements.unlock_written_back = $writtenBack
+                $measurements.unlock_overridden = if ($clean.Ok) { $clean.Status.http.overridden } else { $null }
+                if ($on2.ExitCode -ne 0) { $reason = "解锁后 http on 退出码 $($on2.ExitCode)（期望 0）" }
+                elseif (-not $writtenBack) { $reason = '解锁后 10 秒文件没写回 http_enabled = true' }
+                elseif (-not $clean.Ok) { $reason = '解锁后 status 拿不到应答' }
+                elseif ($clean.Status.http.overridden -ne $false) { $reason = '落盘后 http.overridden 没清回 false' }
+                else { $status = 'pass' }
+            }
+        }
+    }
+    catch {
+        $reason = "C5a 执行异常：$($_.Exception.Message)"
+    }
+    finally {
+        if ($fileStream) { try { $fileStream.Dispose() } catch { } }
+        # 配置目录残留临时文件采证
+        if ($Ctx.EvidenceDir) {
+            try {
+                $configDir = Split-Path -Parent $Ctx.ConfigPath
+                $listing = @(Get-ChildItem -LiteralPath $configDir -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+                Write-EvidenceFile -Path (Join-Path $Ctx.EvidenceDir 'config-dir-listing.txt') -Text ($listing -join "`n") | Out-Null
+            }
+            catch { }
+        }
+    }
+    Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+}
+
+function Invoke-C5bServiceStoreDefault {
+    # C5b：harness 配置不含 [store] path → 服务实例默认 store 落 %ProgramData%\resguard\history.db
+    # 且 store_degraded==false。预检快照决定收尾是否登记清理。
+    param([Parameter(Mandatory)]$Ctx)
+    $storePath = Get-DefaultStorePath -ProgramDataDir $env:ProgramData
+    $walPath = "$storePath-wal"
+    $shmPath = "$storePath-shm"
+    $status = 'fail'
+    $reason = ''
+    $measurements = @{ store_path = $storePath; existed_before_run = $Ctx.StoreExistedBefore }
+    if (-not $storePath) {
+        $reason = '%ProgramData% 没设：默认 store 没有地方落（规格 §6：不猜路径）'
+    }
+    else {
+        $live = Read-StatusJson -ExePath $Ctx.ExePath
+        $degraded = Get-StoreDegradedFromStatus -Status $live.Status
+        $measurements.store_degraded = $degraded
+        $exists = $false
+        $deadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $deadline) {
+            if (Test-Path -LiteralPath $storePath) { $exists = $true; break }
+            Start-Sleep -Milliseconds 1000
+        }
+        $measurements.store_exists = $exists
+        if (-not $exists) { $reason = "服务跑起来了但默认 store 没出现：$storePath" }
+        elseif ($degraded -ne $false) { $reason = "store_degraded 是 $degraded，期望 false" }
+        else { $status = 'pass' }
+    }
+    if ((-not $Ctx.StoreExistedBefore) -and $storePath) {
+        # 本次运行前不存在：收尾清掉（登记）
+        Register-CreatedPath -Path $walPath
+        Register-CreatedPath -Path $shmPath
+        Register-CreatedPath -Path $storePath
+    }
+    Add-Result -State $Ctx.State -Id 'C5b' -Title '服务账户 store 默认路径' -SpecRef 'windows-step1 §11 / C5b' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+}
+
+function Invoke-C5cSystemConfigMarker {
+    # C5c：仅当 %ProgramData%\resguard\config.toml 不存在时——放标记配置（target_cpu=37）+ 不带
+    # --config 安装 → service start → status 报 37（证明安装预检的 ProgramData 解析与默认路径契约）。
+    # 已存在 → skip（不改用户的真实配置、也不拿它跑）。结束删标记文件并还原服务状态。
+    param([Parameter(Mandatory)]$Ctx)
+    $systemConfig = Join-Path $env:ProgramData 'resguard\config.toml'
+    $measurements = @{ system_config = $systemConfig }
+    if (-not $env:ProgramData) {
+        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier $Ctx.Tier -Status 'skip' -Reason '%ProgramData% 没设' -Measurements $measurements -Evidence $Ctx.Evidence
+        return
+    }
+    if (Test-Path -LiteralPath $systemConfig) {
+        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier $Ctx.Tier -Status 'skip' -Reason '系统级配置已存在：不改用户的真实配置、也不拿它跑' -Measurements $measurements -Evidence $Ctx.Evidence
+        return
+    }
+    $status = 'fail'
+    $reason = ''
+    try {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $systemConfig) -Force | Out-Null
+        Write-Utf8NoBomFile -Path $systemConfig -Text (New-MarkerConfig -TargetCpu 37)
+        Register-CreatedPath -Path $systemConfig
+        $measurements.marker_written = $true
+
+        $install = Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('service', 'install') -TimeoutSeconds 60
+        $measurements.install_exit_code = $install.ExitCode
+        if ($install.TimedOut -or $install.ExitCode -ne 0) {
+            $reason = "不带 --config 的 service install 退出码 $($install.ExitCode)（期望 0）"
+            $measurements.install_stderr = $install.Stderr.Trim()
+        }
+        else {
+            $start = Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('service', 'start') -TimeoutSeconds 30
+            $measurements.start_exit_code = $start.ExitCode
+            $running = $false
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline) {
+                $svc = Get-ResguardService
+                if ($svc -and $svc.State -eq 'Running') { $running = $true; break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (-not $running) {
+                $reason = 'C5c 服务 30 秒内没到 Running'
+            }
+            else {
+                $answer = Wait-PipeAnswer -ExePath $Ctx.ExePath -TimeoutSeconds 20
+                $measurements.status_ok = $answer.Ok
+                $measurements.target_cpu = if ($answer.Ok) { $answer.Status.control.target_cpu } else { $null }
+                if (-not $answer.Ok) { $reason = 'C5c 服务起来但 status 拿不到应答（20 秒）' }
+                elseif ($answer.Status.control.target_cpu -ne 37) {
+                    $reason = "status 的 target_cpu 是 $($answer.Status.control.target_cpu)，期望 37（ProgramData 解析没生效）"
+                }
+                else { $status = 'pass' }
+            }
+        }
+    }
+    catch {
+        $reason = "C5c 执行异常：$($_.Exception.Message)"
+    }
+    finally {
+        # 无论成败：把这台机器还原成没有 C5c 服务与标记配置的样子
+        try {
+            $svc = Get-ResguardService
+            if ($svc) {
+                [void](Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('service', 'stop') -TimeoutSeconds 40)
+                [void](Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('service', 'uninstall') -TimeoutSeconds 30)
+                $deadline = (Get-Date).AddSeconds(20)
+                while ((Get-Date) -lt $deadline) {
+                    if (-not (Get-ResguardService)) { break }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+        }
+        catch { }
+        try {
+            if (Test-Path -LiteralPath $systemConfig) { Remove-Item -LiteralPath $systemConfig -Force -ErrorAction SilentlyContinue }
+        }
+        catch { }
+    }
+    Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+}
+
+function Invoke-C5dSystemEnvEvidence {
+    # C5d（仅诊断，不参与判定）：C5b/C5c fail 时——一次性计划任务以 SYSTEM 跑 `cmd /c set`，
+    # 输出进 evidence；任务与输出文件跑完删除。
+    param([Parameter(Mandatory)]$Ctx)
+    $outFile = Join-Path $Ctx.EvidenceDir 'system-env.txt'
+    $taskName = 'resguard-verify-env'
+    try {
+        & schtasks.exe /create /tn $taskName /tr "cmd /c set > `"$outFile`"" /sc once /st 23:59 /ru SYSTEM /f | Out-Null
+        & schtasks.exe /run /tn $taskName | Out-Null
+        $deadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $deadline) {
+            if (Test-Path -LiteralPath $outFile) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        Start-Sleep -Seconds 2
+        $text = ''
+        if (Test-Path -LiteralPath $outFile) { $text = [System.IO.File]::ReadAllText($outFile) }
+        Write-EvidenceFile -Path $outFile -Text $text | Out-Null
+        Write-Host ("C5d: SYSTEM 环境取证完成（{0} 字节）" -f $text.Length)
+    }
+    catch {
+        Write-Host ("C5d: 取证失败：{0}" -f $_.Exception.Message)
+    }
+    finally {
+        try { & schtasks.exe /delete /tn $taskName /f | Out-Null } catch { }
+    }
+}
+
+function Invoke-C5Group {
+    # C5 编排：C5a/C5b 需要服务实例活着（跑在 C2i 之前）；C5c 需要服务不在（跑在 C2h 之后）。
+    # C5d 仅当 C5b 或 C5c fail。
+    param([Parameter(Mandatory)]$Ctx)
+    Invoke-C5aWriteBackLock -Ctx $Ctx
+    Invoke-C5bServiceStoreDefault -Ctx $Ctx
+    Invoke-C5cSystemConfigMarker -Ctx $Ctx
+    $bFailed = ($Ctx.State.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
+    $cFailed = ($Ctx.State.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
+    if ($bFailed -or $cFailed) {
+        Invoke-C5dSystemEnvEvidence -Ctx $Ctx
+    }
+}
+
+function Invoke-FilesChecksSelfTests {
+    $results = New-Object System.Collections.Generic.List[object]
+    $assert = {
+        param($Name, $Condition, $Detail)
+        $results.Add([pscustomobject]@{ Name = $Name; Pass = [bool]$Condition; Detail = $Detail })
+    }
+
+    # Get-DefaultStorePath：%ProgramData% 拼接、空值给空
+    $store = Get-DefaultStorePath -ProgramDataDir 'C:\ProgramData'
+    & $assert '默认 store: 路径拼接' ($store -eq 'C:\ProgramData\resguard\history.db')
+    & $assert '默认 store: 空 ProgramData 给空' ($null -eq (Get-DefaultStorePath -ProgramDataDir ''))
+
+    # Test-ConfigHasHttpEnabled：true/false/找不到
+    & $assert 'http_enabled: true 判 true' ((Test-ConfigHasHttpEnabled -Text "http_enabled = true`n") -eq $true)
+    & $assert 'http_enabled: false 判 false' ((Test-ConfigHasHttpEnabled -Text "[api]`nhttp_enabled = false") -eq $false)
+    & $assert 'http_enabled: 缺键给 null' ($null -eq (Test-ConfigHasHttpEnabled -Text 'enabled = true'))
+
+    # Get-StoreDegradedFromStatus：字段在/不在
+    $fake = [pscustomobject]@{ store_degraded = $false }
+    & $assert 'store_degraded: false 读出' ((Get-StoreDegradedFromStatus -Status $fake) -eq $false)
+    & $assert 'store_degraded: 缺字段给 null' ($null -eq (Get-StoreDegradedFromStatus -Status $null))
+
+    return $results
+}
+
+Export-ModuleMember -Function @(
+    'Get-DefaultStorePath',
+    'Test-ConfigHasHttpEnabled',
+    'Get-StoreDegradedFromStatus',
+    'Wait-HttpEnabled',
+    'Invoke-C5aWriteBackLock',
+    'Invoke-C5bServiceStoreDefault',
+    'Invoke-C5cSystemConfigMarker',
+    'Invoke-C5dSystemEnvEvidence',
+    'Invoke-C5Group',
+    'Invoke-FilesChecksSelfTests'
+)
