@@ -223,9 +223,10 @@ impl WindowsCollector {
         let cores: Vec<CpuTimes> = raw
             .iter()
             .map(|(user, kernel, idle)| CpuTimes {
-                user: user.max(0) as u64,
+                // `.iter()` 的元组解构绑定是 `&i64`：先解引用再取 max（Windows CI 首编修正）
+                user: (*user).max(0) as u64,
                 system: kernel.saturating_sub(*idle).max(0) as u64,
-                idle: idle.max(0) as u64,
+                idle: (*idle).max(0) as u64,
                 ..Default::default()
             })
             .collect();
