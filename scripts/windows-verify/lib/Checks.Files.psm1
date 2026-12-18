@@ -299,31 +299,63 @@ function Invoke-C5cSystemConfigMarker {
     Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
+function Hide-SecretEnvLines {
+    # 纯函数：`cmd /c set` 输出逐行脱敏（条目 20 第 3 项——CI run 50277301547 泄露 PGPASSWORD=root 的教训）。
+    # 方案＝键名 denylist（TOKEN/SECRET/PASSWORD/PASSWD/PWD/KEY/CREDENTIAL/AUTH，大小写不敏感）：
+    # 命中行只留 `键=[已脱敏]`（键名保留以便诊断），其余行原样；首行插策略说明。
+    # 不做值形态兜底：值形态误报率高，且 C5d 的目的是看环境上下文，宁多留一行明键不带明值。
+    param([AllowEmptyString()][string]$Text)
+    $secretWords = @('TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'PWD', 'KEY', 'CREDENTIAL', 'AUTH')
+    $header = '# 环境变量已按键名 denylist 脱敏（TOKEN/SECRET/PASSWORD/PASSWD/PWD/KEY/CREDENTIAL/AUTH，大小写不敏感）：命中行的值替换为 [已脱敏]，键名保留以便诊断；其余行原样。'
+    $lines = @()
+    if ($Text) { $lines = @($Text -split "`r?`n") }
+    $kept = @(foreach ($line in $lines) {
+            $eq = $line.IndexOf('=')
+            if ($eq -gt 0) {
+                $upper = $line.Substring(0, $eq).ToUpperInvariant()
+                $isSecret = $false
+                foreach ($word in $secretWords) {
+                    if ($upper.Contains($word)) { $isSecret = $true; break }
+                }
+                if ($isSecret) { $line.Substring(0, $eq) + '=[已脱敏]' } else { $line }
+            }
+            else { $line }
+        })
+    return @($header) + $kept
+}
+
 function Invoke-C5dSystemEnvEvidence {
-    # C5d（仅诊断，不参与判定）：C5b/C5c fail 时——一次性计划任务以 SYSTEM 跑 `cmd /c set`，
-    # 输出进 evidence；任务与输出文件跑完删除。
+    # C5d（仅诊断，不参与判定）：C5b/C5c fail 时——一次性计划任务以 SYSTEM 跑 `cmd /c set`。
+    # 原始转储落在证据目录之外（凭证明文不进 evidence/报告 zip，§4.4 精神，条目 20 第 3 项），
+    # 键名 denylist 脱敏后才写进 evidence/system-env.txt；原始文件与计划任务跑完即删。
     param([Parameter(Mandatory)]$Ctx)
-    $outFile = Join-Path $Ctx.EvidenceDir 'system-env.txt'
+    $evidencePath = Join-Path $Ctx.EvidenceDir 'system-env.txt'
+    $rawFile = Join-Path (Split-Path -Parent $Ctx.EvidenceDir) 'system-env-raw.tmp'
     $taskName = 'resguard-verify-env'
     try {
-        & schtasks.exe /create /tn $taskName /tr "cmd /c set > `"$outFile`"" /sc once /st 23:59 /ru SYSTEM /f | Out-Null
+        & schtasks.exe /create /tn $taskName /tr "cmd /c set > `"$rawFile`"" /sc once /st 23:59 /ru SYSTEM /f | Out-Null
         & schtasks.exe /run /tn $taskName | Out-Null
         $deadline = (Get-Date).AddSeconds(20)
         while ((Get-Date) -lt $deadline) {
-            if (Test-Path -LiteralPath $outFile) { break }
+            if (Test-Path -LiteralPath $rawFile) { break }
             Start-Sleep -Milliseconds 500
         }
         Start-Sleep -Seconds 2
-        $text = ''
-        if (Test-Path -LiteralPath $outFile) { $text = [System.IO.File]::ReadAllText($outFile) }
-        Write-EvidenceFile -Path $outFile -Text $text | Out-Null
-        Write-Host ("C5d: SYSTEM 环境取证完成（{0} 字节）" -f $text.Length)
+        $raw = ''
+        if (Test-Path -LiteralPath $rawFile) { $raw = [System.IO.File]::ReadAllText($rawFile) }
+        $sanitized = @(Hide-SecretEnvLines -Text $raw)
+        $bytes = (Write-EvidenceFile -Path $evidencePath -Text (($sanitized -join "`r`n") + "`r`n")).Bytes
+        Write-Host ("C5d: SYSTEM 环境取证完成（脱敏后 {0} 字节）" -f $bytes)
     }
     catch {
         Write-Host ("C5d: 取证失败：{0}" -f $_.Exception.Message)
     }
     finally {
         try { & schtasks.exe /delete /tn $taskName /f | Out-Null } catch { }
+        try {
+            if (Test-Path -LiteralPath $rawFile) { Remove-Item -LiteralPath $rawFile -Force -ErrorAction SilentlyContinue }
+        }
+        catch { }
     }
 }
 
@@ -356,6 +388,17 @@ function Invoke-FilesChecksSelfTests {
     & $assert 'store 候选: 缺 SystemRoot 只剩 ProgramData' (@(Get-DefaultStoreCandidates -SystemRoot '' -ProgramDataDir 'C:\ProgramData').Count -eq 1)
     & $assert 'store 候选: 两个都缺给空' (@(Get-DefaultStoreCandidates -SystemRoot '' -ProgramDataDir '').Count -eq 0)
 
+    # Hide-SecretEnvLines：凭证键名脱敏（条目 20 第 3 项——CI 泄露 PGPASSWORD 的教训）
+    $red = @(Hide-SecretEnvLines -Text "PGPASSWORD=root`r`nPGUSER=postgres`r`nPATH=C:\x")
+    & $assert 'env 脱敏: PGPASSWORD 值替换键名保留' (@($red) -contains 'PGPASSWORD=[已脱敏]')
+    & $assert 'env 脱敏: 普通键原样' (@($red) -contains 'PGUSER=postgres' -and @($red) -contains 'PATH=C:\x')
+    & $assert 'env 脱敏: 明文值不残留' (-not ((@($red) -join "`n").Contains('root')))
+    $red2 = @(Hide-SecretEnvLines -Text "ApiToken=abc`r`nX=a=b")
+    & $assert 'env 脱敏: 大小写不敏感' (@($red2) -contains 'ApiToken=[已脱敏]')
+    & $assert 'env 脱敏: 值里的等号不误伤' (@($red2) -contains 'X=a=b')
+    & $assert 'env 脱敏: 空输入给策略头' (@(Hide-SecretEnvLines -Text '').Count -eq 1 -and (Hide-SecretEnvLines -Text '')[0] -like '# *')
+    & $assert 'env 脱敏: 首行是策略说明' (@(Hide-SecretEnvLines -Text 'PGPASSWORD=root')[0] -like '# *denylist*')
+
     # Test-ConfigHasHttpEnabled：true/false/找不到
     & $assert 'http_enabled: true 判 true' ((Test-ConfigHasHttpEnabled -Text "http_enabled = true`n") -eq $true)
     & $assert 'http_enabled: false 判 false' ((Test-ConfigHasHttpEnabled -Text "[api]`nhttp_enabled = false") -eq $false)
@@ -374,6 +417,7 @@ Export-ModuleMember -Function @(
     'Test-ConfigHasHttpEnabled',
     'Get-StoreDegradedFromStatus',
     'Wait-HttpEnabled',
+    'Hide-SecretEnvLines',
     'Invoke-C5aWriteBackLock',
     'Invoke-C5bServiceStoreDefault',
     'Invoke-C5cSystemConfigMarker',
