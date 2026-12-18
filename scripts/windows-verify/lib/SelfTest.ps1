@@ -1,6 +1,8 @@
 ﻿# SelfTest 运行器：导入同目录下全部模块，逐模块调用 Invoke-*SelfTests 入口。
 # 全绿退出 0；任一红打印 FAIL 并退出 1（D1/D10：CI PowerShell 5.1 快速通道的执行体）。
 # 注意：本文件就在 lib/ 里，$PSScriptRoot 即模块目录——不能再 Join 'lib'（首轮 CI 抓到）。
+# Import-Module 在 5.1 没有 -Path：路径走位置参数（第二轮 CI 抓到）。
+# 不卸载模块：自测是独立进程，-Force 重复导入已幂等（Remove-Module 的参数面不赌）。
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
@@ -10,7 +12,7 @@ $totalFail = 0
 $failedNames = New-Object System.Collections.Generic.List[string]
 
 foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Object Name)) {
-    $module = Import-Module -Path $moduleFile.FullName -PassThru -Force
+    Import-Module $moduleFile.FullName -PassThru -Force | Out-Null
     $entryPoints = @($module.ExportedCommands.Keys | Where-Object { $_ -like 'Invoke-*SelfTests' } | Sort-Object)
     foreach ($entryPoint in $entryPoints) {
         foreach ($result in (& $entryPoint)) {
@@ -27,7 +29,6 @@ foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Obj
             }
         }
     }
-    Remove-Module -ModuleInfo $module -ErrorAction SilentlyContinue
 }
 
 Write-Host ("selftest: pass={0} fail={1}" -f $totalPass, $totalFail)

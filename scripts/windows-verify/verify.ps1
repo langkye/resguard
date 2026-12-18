@@ -37,9 +37,10 @@ if ($SelfTest) {
 }
 
 # ---------- 模块导入 ----------
+# 5.1 的 Import-Module 没有 -Path：路径走位置参数（第二轮 CI 抓到，与 SelfTest.ps1 同一条规则）
 $libDir = Join-Path $PSScriptRoot 'lib'
 foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Object Name)) {
-    Import-Module -Path $moduleFile.FullName -Force
+    Import-Module $moduleFile.FullName -Force
 }
 
 # ---------- 小工具 ----------
