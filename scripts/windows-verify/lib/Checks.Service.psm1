@@ -70,15 +70,25 @@ function Test-BootConditions {
     return $true
 }
 
+function Filter-ResguardEvents {
+    # 纯函数：从事件列表里留 ProviderName=ResGuard 的（缺属性的对象剔除、不炸——严格模式下直取属性会抛）
+    param($Events)
+    return @($Events | Where-Object { $_.PSObject.Properties['ProviderName'] -and $_.ProviderName -eq 'ResGuard' })
+}
+
 function Get-ResguardEvents {
-    # 事件读取：ProviderName=ResGuard（语言中立取数）；没有记录或读不了都给空数组
+    # 事件读取：窗口内 Application 日志整体读进来后客户端过滤 ProviderName=ResGuard。
+    # 不能用 FilterHashtable 的 ProviderName 过滤——Event Log 源未注册（E-145）时该过滤按注册表
+    # 枚举 provider，未注册源不在枚举里，查询恒空（第九轮 CI 实测：事件确实写进去了，主查询读 0）。
+    # MaxEvents 2000 只是窗口上限防日志洪泛（CI 窗口约 2 分钟，实际量远小于此）。
     param([datetime]$Since)
     try {
-        return @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'ResGuard'; StartTime = $Since } -ErrorAction Stop)
+        $recent = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since } -MaxEvents 2000 -ErrorAction Stop)
     }
     catch {
         return @()
     }
+    return (Filter-ResguardEvents -Events $recent)
 }
 
 function Get-ChildPipeNames {
@@ -284,7 +294,7 @@ function Invoke-C2dEventsExist {
     $events = @(Get-ResguardEvents -Since $Ctx.ReportStart)
     $measurements = @{ event_count = $events.Count }
     $status = 'fail'
-    $reason = '启动以来没有读到 ProviderName=ResGuard 的事件（注册或写入失败，证据见 evidence/events.txt 与 evidence/events-diag.txt）'
+    $reason = '启动以来没有读到 ProviderName=ResGuard 的事件（注册或写入失败，证据见 evidence/events-diag.txt）'
     $evidence = @($Ctx.Evidence)
     if ($events.Count -ge 1) {
         $status = 'pass'
@@ -633,6 +643,14 @@ function Invoke-ServiceChecksSelfTests {
     $tooLate = $boot.AddMinutes(3)
     & $assert '开机条件: 进程启动晚于开机 2 分钟窗' (-not (Test-BootConditions -ServiceExists $true -StartMode 'Auto' -IsRunning $true -ProcessStartTime $tooLate -LastBootTime $boot))
 
+    # Filter-ResguardEvents：只留 ProviderName=ResGuard；缺属性对象剔除不炸（严格模式直取属性会抛——第九轮 CI 抓的是查询层，这里锁过滤层）
+    $rgEvent = [pscustomobject]@{ ProviderName = 'ResGuard'; Id = 0 }
+    $otherEvent = [pscustomobject]@{ ProviderName = 'SomethingElse'; Id = 1 }
+    $noPropEvent = [pscustomobject]@{ Id = 2 }
+    $filtered = Filter-ResguardEvents -Events @($rgEvent, $otherEvent, $noPropEvent)
+    & $assert '事件过滤: 只留 ResGuard' (@($filtered).Count -eq 1 -and @($filtered)[0].Id -eq 0)
+    & $assert '事件过滤: 空列表给空' (@(Filter-ResguardEvents -Events @()).Count -eq 0)
+
     return $results
 }
 
@@ -641,6 +659,7 @@ Export-ModuleMember -Function @(
     'Test-EventMessageClean',
     'Test-BootConditions',
     'Get-ResguardEvents',
+    'Filter-ResguardEvents',
     'Get-ChildPipeNames',
     'Collect-ServiceEvidence',
     'Collect-EventDiagnostics',
