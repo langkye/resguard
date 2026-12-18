@@ -32,15 +32,18 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
 if ($SelfTest) {
-    # SelfTest.ps1 自己 exit：0=全绿，1=有红（5.1 下 exit 会带出整个进程）
-    & (Join-Path $PSScriptRoot 'lib\SelfTest.ps1')
+    # SelfTest.ps1 把结果码当返回值给出（0=全绿，1=有红；5.1 里子脚本的 exit 只退自己、控制权会返回，
+    # 所以这里必须捕获并自己 exit——ci.yml 的 run 行用 -File 调本脚本，-File 顶层 exit = 进程退出码）
+    $selfTestExit = & (Join-Path $PSScriptRoot 'lib\SelfTest.ps1')
+    exit $selfTestExit
 }
 
 # ---------- 模块导入 ----------
 # 5.1 的 Import-Module 没有 -Path：路径走位置参数（第二轮 CI 抓到，与 SelfTest.ps1 同一条规则）
+# -DisableNameChecking：Log-/Block-/Collect-/Quote- 等自用动词不进审批表，WARNING 是噪音
 $libDir = Join-Path $PSScriptRoot 'lib'
 foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Object Name)) {
-    Import-Module $moduleFile.FullName -Force
+    Import-Module $moduleFile.FullName -Force -DisableNameChecking
 }
 
 # ---------- 小工具 ----------
@@ -82,31 +85,35 @@ function Block-Check {
 }
 
 function Get-CheckMeta {
-    # id → (title, specRef) 速查：blocked 补记用
+    # id → (title, specRef, tier) 速查：blocked 补记用。tier 是规格 §3 里该检查的固定标注
+    # （§4.1 checks[].tier 只认 ci|real；运行模式另存 harness.tier，两者不能混——第五轮 CI 抓到 'full' 进了 Add-Result）
     return @{
-        'C1a' = @('系统管道在服务 RUNNING 时存在 + ACL 采证', 'windows-step1 §4 / C1a')
-        'C1b' = @('status 拿到应答且 os=windows', 'windows-step1 §11 / C1b')
-        'C1c' = @('第二账号实例隔离（独立管道+独立配置）', 'windows-step1 §11 / C1c')
-        'C1d' = @('第二账号无实例时 status 清晰报错', 'windows-step1 §11 / C1d')
-        'C2a' = @('服务安装：退出 0、Auto、LocalSystem、binPath 带对配置', 'windows-step1 §11 / C2a')
-        'C2b' = @('服务启动：Running 且进程映像是被测 exe', 'windows-step1 §11 / C2b')
-        'C2c' = @('系统管道应答且实例存活', 'windows-step1 §11 / C2c')
-        'C2d' = @('Event Log 里有 ResGuard 事件', 'windows-step1 §11 / C2d')
-        'C2e' = @('事件消息语言中立可读（无本地化样板文）', 'windows-step1 §11 / C2e')
-        'C2f' = @('http off 写回服务配置且不越界用户/系统配置', 'windows-step1 §11 / C2f')
-        'C2g' = @('服务停止：CLI 退出 0、Stopped、系统管道消失', 'windows-step1 §11 / C2g')
-        'C2h' = @('服务卸载：退出 0 且服务消失', 'windows-step1 §11 / C2h')
-        'C2i' = @('服务进程被杀后故障恢复自动拉回', 'windows-step1 §11 / C2i')
-        'C3a' = @('CPU 总量对照（负载相）', 'windows-step1 §11 / C3a')
-        'C3b' = @('逐核负载对照', 'windows-step1 §11 / C3b')
-        'C3c' = @('内存字段对照', 'windows-step1 §11 / C3c')
-        'C3d' = @('页面文件对照', 'windows-step1 §11 / C3d')
-        'C4a' = @('status 文本输出关键字段齐全', 'windows-step1 §11 / C4a')
-        'C4b' = @('status --json 解析与只读 platform 字段', 'windows-step1 §11 / C4b')
-        'C4c' = @('网页经服务实例 HTTP（CSP、api/status、静态资源）', 'windows-step1 §11 / C4c')
-        'C5a' = @('原子写 sharing violation 实况', 'windows-step1 §11 / C5a')
-        'C5b' = @('服务账户 store 默认路径', 'windows-step1 §11 / C5b')
-        'C5c' = @('服务经 %ProgramData% 找系统级配置', 'windows-step1 §11 / C5c')
+        'C0b' = @('版本探测', 'C0b', 'ci')
+        'C0c' = @('sidecar 完整性（哈希核对）', 'C0c', 'ci')
+        'C0d' = @('环境前置（管理员/会话/控制台）', 'C0d', 'ci')
+        'C1a' = @('系统管道在服务 RUNNING 时存在 + ACL 采证', 'windows-step1 §4 / C1a', 'ci')
+        'C1b' = @('status 拿到应答且 os=windows', 'windows-step1 §11 / C1b', 'ci')
+        'C1c' = @('第二账号实例隔离（独立管道+独立配置）', 'windows-step1 §11 / C1c', 'real')
+        'C1d' = @('第二账号无实例时 status 清晰报错', 'windows-step1 §11 / C1d', 'real')
+        'C2a' = @('服务安装：退出 0、Auto、LocalSystem、binPath 带对配置', 'windows-step1 §11 / C2a', 'ci')
+        'C2b' = @('服务启动：Running 且进程映像是被测 exe', 'windows-step1 §11 / C2b', 'ci')
+        'C2c' = @('系统管道应答且实例存活', 'windows-step1 §11 / C2c', 'ci')
+        'C2d' = @('Event Log 里有 ResGuard 事件', 'windows-step1 §11 / C2d', 'ci')
+        'C2e' = @('事件消息语言中立可读（无本地化样板文）', 'windows-step1 §11 / C2e', 'ci')
+        'C2f' = @('http off 写回服务配置且不越界用户/系统配置', 'windows-step1 §11 / C2f', 'ci')
+        'C2g' = @('服务停止：CLI 退出 0、Stopped、系统管道消失', 'windows-step1 §11 / C2g', 'ci')
+        'C2h' = @('服务卸载：退出 0 且服务消失', 'windows-step1 §11 / C2h', 'ci')
+        'C2i' = @('服务进程被杀后故障恢复自动拉回', 'windows-step1 §11 / C2i', 'ci')
+        'C3a' = @('CPU 总量对照（负载相）', 'windows-step1 §11 / C3a', 'ci')
+        'C3b' = @('逐核负载对照', 'windows-step1 §11 / C3b', 'ci')
+        'C3c' = @('内存字段对照', 'windows-step1 §11 / C3c', 'ci')
+        'C3d' = @('页面文件对照', 'windows-step1 §11 / C3d', 'ci')
+        'C4a' = @('status 文本输出关键字段齐全', 'windows-step1 §11 / C4a', 'ci')
+        'C4b' = @('status --json 解析与只读 platform 字段', 'windows-step1 §11 / C4b', 'ci')
+        'C4c' = @('网页经服务实例 HTTP（CSP、api/status、静态资源）', 'windows-step1 §11 / C4c', 'ci')
+        'C5a' = @('原子写 sharing violation 实况', 'windows-step1 §11 / C5a', 'ci')
+        'C5b' = @('服务账户 store 默认路径', 'windows-step1 §11 / C5b', 'ci')
+        'C5c' = @('服务经 %ProgramData% 找系统级配置', 'windows-step1 §11 / C5c', 'ci')
     }
 }
 
@@ -160,7 +167,6 @@ $ctx = @{
     EvidenceDir = $ws.Evidence
     HttpPort = $port
     State = $state
-    Tier = $Tier
     Evidence = @('evidence/')
     ReportStart = $reportStart
     SecondAccount = $SecondAccount
@@ -263,7 +269,7 @@ try {
             Log-Step '拓扑：非管理员 → 前台 daemon'
             foreach ($id in @('C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C1a', 'C5b', 'C5c')) {
                 $meta = $checkMeta[$id]
-                Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason '需要管理员（服务拓扑）'
+                Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason '需要管理员（服务拓扑）'
             }
             $stderrFile = Join-Path $ws.Root 'daemon.stderr.txt'
             $foregroundProc = Start-ForegroundDaemon -ExePath $resolvedExe -ConfigPath $ws.ConfigPath -StderrFile $stderrFile
@@ -272,7 +278,7 @@ try {
             if (-not $up.Ok) {
                 foreach ($id in @('C1b', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a')) {
                     $meta = $checkMeta[$id]
-                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason '前台 daemon 20 秒内没起来（见 harness-config 与 daemon.stderr）'
+                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason '前台 daemon 20 秒内没起来（见 harness-config 与 daemon.stderr）'
                 }
             }
             else {
@@ -289,7 +295,7 @@ try {
                 # §7.1 护栏：不覆盖用户安装
                 foreach ($id in @('C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C1a', 'C5b', 'C5c')) {
                     $meta = $checkMeta[$id]
-                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason 'SCM 已有 resguard 服务（§7.1 护栏：不覆盖用户安装）'
+                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason 'SCM 已有 resguard 服务（§7.1 护栏：不覆盖用户安装）'
                 }
                 # 前台 daemon 兜底跑互不干扰的检查
                 $stderrFile = Join-Path $ws.Root 'daemon.stderr.txt'
@@ -305,7 +311,7 @@ try {
                 else {
                     foreach ($id in @('C1b', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a')) {
                         $meta = $checkMeta[$id]
-                        Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason '前台 daemon 20 秒内没起来'
+                        Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason '前台 daemon 20 秒内没起来'
                     }
                 }
             }
@@ -352,7 +358,7 @@ try {
 }
 catch {
     Log-Step ("编排异常：{0}" -f $_.Exception.Message)
-    Add-Result -State $state -Id 'H1' -Title 'harness 自身异常' -SpecRef '§7' -Tier $Tier -Status 'fail' -Reason $_.Exception.Message -Detail ($_.ScriptStackTrace + '')
+    Add-Result -State $state -Id 'H1' -Title 'harness 自身异常' -SpecRef '§7' -Tier 'ci' -Status 'fail' -Reason $_.Exception.Message -Detail ($_.ScriptStackTrace + '')
 }
 finally {
     if ($foregroundProc) { Stop-Daemon -Process $foregroundProc }

@@ -111,13 +111,15 @@ jobs:
             resguard-windows-amd64.exe
             resguard-windows-amd64.exe.sha256
       # 条目 17：验证程序自测（PowerShell 5.1；D1/D10）
+      # 用 -File 调：shell: powershell 的 dot-source 包装下，子脚本的 exit 只退自己、进程退出码永远是 0；
+      # -File 把脚本 exit 变成进程退出码（文档保证），外层再接 $LASTEXITCODE（原生命令语义，同样文档保证）
       - name: Verify harness self-test
         shell: powershell
-        run: .\scripts\windows-verify\verify.ps1 -SelfTest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-verify\verify.ps1 -SelfTest; exit $LASTEXITCODE
       # 条目 17：ci 冒烟（服务拓扑全链路；C2e 属 D4 预期失败，E-145 裁定前进 KnownFail）
       - name: Verify harness ci smoke
         shell: powershell
-        run: .\scripts\windows-verify\verify.ps1 -Tier ci -Mode Report -Exe resguard-windows-amd64.exe -Commit $env:GITHUB_SHA -OutputDir "$env:RUNNER_TEMP\resguard-verify" -KnownFail C2e
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-verify\verify.ps1 -Tier ci -Mode Report -Exe resguard-windows-amd64.exe -Commit $env:GITHUB_SHA -OutputDir "$env:RUNNER_TEMP\resguard-verify" -KnownFail C2e; exit $LASTEXITCODE
       # 条目 17：样例报告 artifact（失败也要传——排查就靠它）
       - name: Upload verify report
         if: always()
@@ -134,4 +136,4 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify harness self-test (fast lane)
         shell: powershell
-        run: .\scripts\windows-verify\verify.ps1 -SelfTest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-verify\verify.ps1 -SelfTest; exit $LASTEXITCODE
