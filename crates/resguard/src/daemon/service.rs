@@ -53,8 +53,17 @@ pub fn handle(action: ServiceAction) -> ExitCode {
     }
 }
 
-fn service_error(error: Error) -> String {
-    format!("服务操作失败：{error}")
+/// 服务操作报错必须可诊断：windows-service 的 Display 只有一句
+/// 「IO error in winapi call」，OS 层原因挂在 `source()` 链上——不拼出来，
+/// CI 与真机都只能瞎猜是哪一步、什么权限问题。step 标明是哪一步 SCM 调用。
+fn service_error(step: &str, error: Error) -> String {
+    let mut message = format!("服务操作失败（{step}）：{error}");
+    let mut cause = std::error::Error::source(&error);
+    while let Some(error) = cause {
+        message.push_str(&format!("：{error}"));
+        cause = error.source();
+    }
+    message
 }
 
 /// 预检配置（规格 D12）：默认 `%ProgramData%\resguard\config.toml`；读文件 → 解析
@@ -105,13 +114,13 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
         None::<&str>,
         ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
     )
-    .map_err(service_error)?;
+    .map_err(|error| service_error("打开服务控制管理器", error))?;
     let created = manager
         .create_service(
             &info,
             ServiceAccess::QUERY_STATUS | ServiceAccess::CHANGE_CONFIG,
         )
-        .map_err(service_error)?;
+        .map_err(|error| service_error("创建服务", error))?;
     // 3. failure actions（对齐 systemd Restart=always/RestartSec=2，规格 D10）
     created
         .update_failure_actions(ServiceFailureActions {
@@ -123,7 +132,7 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
                 delay: RESTART_DELAY,
             }]),
         })
-        .map_err(service_error)?;
+        .map_err(|error| service_error("更新故障恢复动作", error))?;
     eprintln!(
         "resguard: 服务已安装（{SERVICE_NAME}，启动类型：自动，可执行文件 {}，配置 {}）",
         executable.display(),
@@ -134,11 +143,13 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
 
 fn uninstall() -> Result<(), String> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .map_err(service_error)?;
+        .map_err(|error| service_error("打开服务控制管理器", error))?;
     let service = manager
         .open_service(SERVICE_NAME, ServiceAccess::DELETE)
-        .map_err(service_error)?;
-    service.delete().map_err(service_error)?;
+        .map_err(|error| service_error("打开服务", error))?;
+    service
+        .delete()
+        .map_err(|error| service_error("标记删除", error))?;
     // SCM 的删除是标记删除：正在运行的实例停止后才真正消失
     eprintln!("resguard: 服务已卸载（标记删除；正在运行的实例停止后真正消失）");
     Ok(())
@@ -146,30 +157,36 @@ fn uninstall() -> Result<(), String> {
 
 fn start() -> Result<(), String> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .map_err(service_error)?;
+        .map_err(|error| service_error("打开服务控制管理器", error))?;
     let service = manager
         .open_service(SERVICE_NAME, ServiceAccess::START)
-        .map_err(service_error)?;
+        .map_err(|error| service_error("打开服务", error))?;
     let arguments: [&str; 0] = [];
-    service.start(&arguments).map_err(service_error)?;
+    service
+        .start(&arguments)
+        .map_err(|error| service_error("启动服务", error))?;
     eprintln!("resguard: 服务已启动（{SERVICE_NAME}）");
     Ok(())
 }
 
 fn stop() -> Result<(), String> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .map_err(service_error)?;
+        .map_err(|error| service_error("打开服务控制管理器", error))?;
     let service = manager
         .open_service(
             SERVICE_NAME,
             ServiceAccess::STOP | ServiceAccess::QUERY_STATUS,
         )
-        .map_err(service_error)?;
-    service.stop().map_err(service_error)?;
+        .map_err(|error| service_error("打开服务", error))?;
+    service
+        .stop()
+        .map_err(|error| service_error("请求停止", error))?;
     // 等它真的停下来（对齐 TimeoutStopSec=10）
     let deadline = std::time::Instant::now() + STOP_WAIT;
     loop {
-        let status = service.query_status().map_err(service_error)?;
+        let status = service
+            .query_status()
+            .map_err(|error| service_error("查询状态", error))?;
         if status.current_state == ServiceState::Stopped {
             eprintln!("resguard: 服务已停止（{SERVICE_NAME}）");
             return Ok(());
@@ -297,5 +314,16 @@ mod tests {
         let path = dir.path().join("nope.toml");
         let error = check_config(Some(&path)).unwrap_err();
         assert!(error.contains("读不了配置文件"), "{error}");
+    }
+
+    #[test]
+    fn service_error_surfaces_the_step_and_the_os_cause() {
+        // windows-service 的 Display 只有一句「IO error in winapi call」；报错必须
+        // 带上步骤名和 source 链里的 OS 层原因，否则 CI/真机都没法定位
+        let error = Error::Winapi(std::io::Error::from_raw_os_error(5));
+        let message = service_error("创建服务", error);
+        assert!(message.contains("服务操作失败（创建服务）"), "{message}");
+        assert!(message.contains("IO error in winapi call"), "{message}");
+        assert!(message.contains("os error 5"), "{message}");
     }
 }
