@@ -7,7 +7,7 @@ Set-StrictMode -Version 2.0
 
 function Get-DefaultStorePath {
     # 纯函数：服务（LocalSystem，LOCALAPPDATA 缺失退 %ProgramData%）的默认 store 路径
-    param([Parameter(Mandatory)][string]$ProgramDataDir)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$ProgramDataDir)
     if (-not $ProgramDataDir) { return $null }
     return (Join-Path $ProgramDataDir 'resguard\history.db')
 }
