@@ -334,7 +334,8 @@ function Invoke-ReportSelfTests {
     Add-EvidenceToCheck -State $state -Id 'C2a' -Files @()
     & $assert 'evidence 归属: 空清单不动' (@($state.Checks[1].evidence).Count -eq 2)
     Add-EvidenceToCheck -State $state -Id 'N9' -Files @('evidence/x.txt')
-    & $assert 'evidence 归属: 行不存在不建行不炸' (@($state.Checks).Count -eq 2)
+    # @($state.Checks) 直接套数组子表达式在 5.1 对 List[object] 抛 ArgumentException（run 50328219654/50332540251）——行数取 List 本身的 .Count
+    & $assert 'evidence 归属: 行不存在不建行不炸' ($state.Checks.Count -eq 2)
     # started_at/duration_ms：给了 StartedAt 记录、没给留空（§4.1）
     & $assert 'timing: 给了 StartedAt 记录' (($null -ne $state.Checks[0].started_at) -and ($state.Checks[0].duration_ms -ge 0))
     & $assert 'timing: 没给留空' (($null -eq $state.Checks[1].started_at) -and ($null -eq $state.Checks[1].duration_ms))
