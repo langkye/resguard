@@ -358,12 +358,13 @@ mod windows_tests {
         assert_eq!(system, format!("\\\\.\\pipe\\{base}"));
         if let Ok(user) = windows_only::user_pipe_name() {
             assert!(user.len() <= 256, "管道名上限 256（规格 §4）：{user}");
-            // 按字符串比前缀：`Path::starts_with` 是按路径分量比较的，这里不适用
+            // 按字符串比前缀：`Path::starts_with` 是按路径分量比较的，这里不适用。
+            // 用户管道 = 系统管道 + `-` + SID（`resguard-<SID>`），系统管道与 SID 之间有分隔符
             assert!(
-                user.starts_with(&system),
-                "用户管道是系统管道加 SID 后缀：{user}"
+                user.strip_prefix(&system)
+                    .is_some_and(|rest| rest.starts_with('-')),
+                "用户管道是系统管道加 `-SID`：{user}"
             );
-            assert!(user.ends_with('-'), "{user}");
         }
     }
 

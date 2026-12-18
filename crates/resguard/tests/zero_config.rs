@@ -53,7 +53,7 @@ fn startup_says_which_config_file_it_uses() {
 fn write_quiet_config_text(dir: &std::path::Path) -> String {
     format!(
         "[store]\npath = \"{}\"\n[api]\nhttp_enabled = false\n{}",
-        dir.join("history.db").display(),
+        support::toml_path(&dir.join("history.db")),
         QUIET
     )
 }
@@ -267,10 +267,29 @@ fn the_shipped_dev_config_parses_and_keeps_the_quiet_defaults() {
 fn the_shipped_example_template_parses_with_the_documented_defaults() {
     let text = std::fs::read_to_string(repo_root().join("conf/resguard.example.toml"))
         .expect("仓库应自带 conf/resguard.example.toml（部署模板）");
+    // 模板即 README「配置」一节的默认值：7788、~ 开头路径。维持开关按平台规则分支：
+    // unix 全开着合法；Windows 第一步整体拒启（规格 §7/D2），关掉后其余默认值仍与文档一致
+    #[cfg(unix)]
     let config = resguard_core::config::parse(&text).unwrap();
-    // 模板即 README「配置」一节的默认值：全开着、7788、~ 开头路径
-    assert!(config.control.enabled);
-    assert!(config.memory.enabled);
+    #[cfg(windows)]
+    let refused =
+        resguard_core::config::parse(&text).expect_err("Windows 上模板默认维持开着必须拒启");
+    #[cfg(windows)]
+    assert_eq!(refused.field, "control.enabled", "{refused}");
+    // 模板里恰好只有 [control]/[memory] 两个 `enabled = true` 行；关掉后即为本平台的合法配置
+    #[cfg(windows)]
+    let config =
+        resguard_core::config::parse(&text.replace("enabled = true", "enabled = false")).unwrap();
     assert_eq!(config.api.http_listen, "127.0.0.1:7788");
     assert_eq!(config.store.path, "~/.local/share/resguard/history.db");
+    #[cfg(unix)]
+    assert!(
+        config.control.enabled && config.memory.enabled,
+        "模板全开着"
+    );
+    #[cfg(windows)]
+    assert!(
+        !config.control.enabled && !config.memory.enabled,
+        "关掉后才合法"
+    );
 }

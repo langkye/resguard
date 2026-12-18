@@ -86,7 +86,7 @@ impl Daemon {
         let dir = tempfile::tempdir().unwrap();
         let text = format!(
             "[store]\npath = \"{}\"\n{api}{}",
-            dir.path().join("history.db").display(),
+            toml_path(&dir.path().join("history.db")),
             sections
         );
         std::fs::write(dir.path().join("config.toml"), text).unwrap();
@@ -373,6 +373,12 @@ pub fn cli(runtime_dir: &Path, args: &[&str]) -> Output {
         .expect("启动 resguard")
 }
 
+/// 本机路径写进 TOML 基本字符串：Windows 的 `\` 是转义序列，统一用 `/` 形式
+/// （两平台的文件系统与 SQLite 都认正斜杠）。
+pub fn toml_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 /// 连上 HTTP 发一个不带正文的请求，读回整个应答（状态码、响应头、正文）。
 /// 读超时 2 秒；连不上、超时或应答不完整都是 `None`。
 pub fn http_request(listen: &str, method: &str, path: &str) -> Option<http1::Message> {
@@ -411,7 +417,7 @@ impl StandaloneConfig {
             &path,
             format!(
                 "[store]\npath = \"{}\"\n{sections}",
-                dir.path().join("history.db").display()
+                toml_path(&dir.path().join("history.db"))
             ),
         )
         .unwrap();

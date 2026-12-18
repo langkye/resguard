@@ -67,7 +67,8 @@ mod tests {
 
     #[test]
     fn changing_the_listen_address_or_database_path_needs_a_restart() {
-        let base = crate::config::parse("").unwrap();
+        // 夹具过 `q`（Windows 上空配置被平台规则拒，规格 §7；unix 原样）
+        let base = crate::config::parse(&crate::config::q("")).unwrap();
         assert!(restart_required(&base, &base).is_empty());
         let mut moved = base.clone();
         moved.api.http_listen = "127.0.0.1:7789".into();

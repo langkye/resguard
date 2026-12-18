@@ -196,6 +196,7 @@ fn write_temporary(_path: &Path, temporary: &Path, bytes: &[u8]) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::fixture::q;
     use toml_edit::value;
 
     /// 一份带注释、带空行的配置。写回之后，除了改的那个值，别的一个字符都不能变。
@@ -215,9 +216,9 @@ mod tests {
 
     #[test]
     fn a_changed_value_keeps_comments_spacing_and_order() {
-        let (_dir, path) = file(CONFIG);
+        let (_dir, path) = file(&q(CONFIG));
         let written = update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
-        let expected = "# ResGuard 配置\n\n[control]\nenabled = true\ntarget_cpu = 45.0  # 整机目标\ndeadband = 5.0\n\n[api]\nhttp_enabled = true\n";
+        let expected = q("# ResGuard 配置\n\n[control]\nenabled = true\ntarget_cpu = 45.0  # 整机目标\ndeadband = 5.0\n\n[api]\nhttp_enabled = true\n");
         assert_eq!(read(&path), expected, "行尾注释留在原位，别的一个字符不变");
         assert_eq!(
             written.as_deref(),
@@ -256,21 +257,37 @@ mod tests {
 
     #[test]
     fn a_new_key_joins_its_table_and_a_missing_table_is_created_at_the_end() {
-        let (_dir, path) = file("[store]\nretention_days = 7\n");
+        let (_dir, path) = file(&q("[store]\nretention_days = 7\n"));
         update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
         assert_eq!(
             read(&path),
-            "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\n",
-            "缺的表追加在文件末尾，前面空一行"
+            q("[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\n"),
+            "缺的键接在表的末尾（unix 上 [control] 整表是缺的，追加在文件末尾）"
         );
         update(&path, |doc| put(doc, "control", "deadband", value(2.5))).unwrap();
         assert_eq!(
             read(&path),
-            "[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\ndeadband = 2.5\n",
+            q("[store]\nretention_days = 7\n\n[control]\ntarget_cpu = 45.0\ndeadband = 2.5\n"),
             "缺的键接在表的末尾"
         );
     }
 
+    /// 「缺的表」在 Windows 上由 `q` 预先补齐（两个维持表必须存在，规格 §7），
+    /// 这里用 `[api]` 单独验证追加语义。
+    #[test]
+    fn a_missing_table_is_created_at_the_end() {
+        let (_dir, path) = file(&q("[store]\nretention_days = 7\n"));
+        update(&path, |doc| put(doc, "api", "http_enabled", value(false))).unwrap();
+        #[cfg(unix)]
+        let expected = "[store]\nretention_days = 7\n\n[api]\nhttp_enabled = false\n";
+        #[cfg(windows)]
+        let expected = "[store]\nretention_days = 7\n\n[control]\nenabled = false\n\n[memory]\nenabled = false\n\n[api]\nhttp_enabled = false\n";
+        assert_eq!(read(&path), expected, "缺的表追加在文件末尾，前面空一行");
+    }
+
+    // 无配置文件时的写回只写改动键：Windows 上缺维持开关过不了校验；而本平台的守护进程
+    // 必须带着合法配置才能启动（规格 §7/D2），该场景实际不可达——unix 专项
+    #[cfg(unix)]
     #[test]
     fn a_missing_file_is_created_with_just_the_change() {
         let dir = tempfile::tempdir().unwrap();
@@ -288,9 +305,33 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    /// Windows 上从零建文件必须把两个维持开关都写上（规格 §7），其余语义同上条。
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_file_is_created_with_just_the_change_and_both_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        update(&path, |doc| {
+            put(doc, "control", "enabled", value(false));
+            put(doc, "memory", "enabled", value(false));
+            put(doc, "api", "http_enabled", value(false));
+        })
+        .unwrap();
+        assert_eq!(
+            read(&path),
+            "[control]\nenabled = false\n\n[memory]\nenabled = false\n\n[api]\nhttp_enabled = false\n"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn an_inline_table_is_edited_in_place() {
+        // 行内表没法用 `q` 平台化（没有表头）：两平台各给一份合法夹具（Windows 还差 [memory]，规格 §7）
+        #[cfg(unix)]
         let (_dir, path) = file("control = { enabled = true, target_cpu = 30.0 }\n");
+        #[cfg(windows)]
+        let (_dir, path) =
+            file("control = { enabled = false, target_cpu = 30.0 }\n\n[memory]\nenabled = false\n");
         update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
         assert_eq!(
             config::parse(&read(&path)).unwrap().control.target_cpu,
@@ -303,14 +344,14 @@ mod tests {
     #[test]
     fn text_that_would_not_validate_is_never_written() {
         // 磁盘上的文件已经不合法了（死区 25 超出范围），只是还没重载到：改完的文本过不了校验，原文件一个字节不动
-        let (_dir, path) = file("[control]\ndeadband = 25.0\n");
+        let (_dir, path) = file(&q("[control]\ndeadband = 25.0\n"));
         let error =
             update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap_err();
         assert!(
             matches!(&error, WriteError::Invalid(e) if e.field == "control.deadband"),
             "{error}"
         );
-        assert_eq!(read(&path), "[control]\ndeadband = 25.0\n");
+        assert_eq!(read(&path), q("[control]\ndeadband = 25.0\n"));
     }
 
     #[test]
@@ -328,14 +369,14 @@ mod tests {
 
     #[test]
     fn a_write_that_fails_is_reported_and_the_file_is_left_untouched() {
-        let (_dir, path) = file(CONFIG);
+        let (_dir, path) = file(&q(CONFIG));
         // 临时文件的位置被一个目录占着：谁来写都写不进去，root 也一样
         std::fs::create_dir_all(temporary_path(&path)).unwrap();
         assert!(matches!(
             update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))),
             Err(WriteError::Write(_))
         ));
-        assert_eq!(read(&path), CONFIG);
+        assert_eq!(read(&path), q(CONFIG));
     }
 
     // POSIX mode 位专项（Windows 没有 mode 位）
@@ -372,14 +413,14 @@ mod tests {
 
     #[test]
     fn fractional_values_are_written_the_short_way_round() {
-        let (_dir, path) = file("[control]\ntarget_cpu = 30.0\n");
+        let (_dir, path) = file(&q("[control]\ntarget_cpu = 30.0\n"));
         update(&path, |doc| {
             put(doc, "control", "target_cpu", value(f64_for_toml(33.3)))
         })
         .unwrap();
         assert_eq!(
             read(&path),
-            "[control]\ntarget_cpu = 33.3\n",
+            q("[control]\ntarget_cpu = 33.3\n"),
             "不是 33.29999923706055"
         );
     }

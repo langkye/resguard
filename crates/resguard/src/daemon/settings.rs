@@ -332,16 +332,19 @@ fn write_all(doc: &mut DocumentMut, pending: Overrides) {
 mod tests {
     use super::*;
     use crate::daemon::config_write::temporary_path;
+    use crate::daemon::fixture::q;
 
     /// 一份带注释的配置：`[control]` 里只有目标，`[api]` 里只有 HTTP 开关。
     const CONFIG: &str = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0  # 整机目标\n\n[api]\nhttp_enabled = true\n";
 
     /// 把 `text` 写进临时目录里的 `config.toml`，生效配置指着它。
+    /// `text` 先过 `q`（Windows 上两个维持开关按平台规则关着，规格 §7；unix 原样）。
     fn on_disk(text: &str) -> (tempfile::TempDir, Settings) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, text).unwrap();
-        let settings = Settings::new(config::parse(text).unwrap(), Some(path), 8);
+        let text = q(text);
+        std::fs::write(&path, &text).unwrap();
+        let settings = Settings::new(config::parse(&text).unwrap(), Some(path), 8);
         (dir, settings)
     }
 
@@ -408,7 +411,8 @@ mod tests {
         assert_eq!(
             settings.cpu(),
             CpuConfig {
-                enabled: true,
+                // unix：README 默认维持开着；Windows 第一步：夹具按平台规则关着（规格 §7）
+                enabled: !cfg!(windows),
                 target: 30.0,
                 deadband: 5.0,
                 max_workers: 8
@@ -427,7 +431,7 @@ mod tests {
             target_cpu: Patch::Set(Some(45.0)),
         };
         let written = settings.set_control(&patch).unwrap();
-        let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = true\n";
+        let expected = q("# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = true\n");
         assert_eq!(read(&settings), expected, "只换了值，注释和排版原样保留");
         assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
         // 写进去的内容由调用方当一次配置重载交回来（Task 31）
@@ -449,12 +453,15 @@ mod tests {
             target_cpu: Patch::Set(Some(30.0)),
         };
         assert_eq!(settings.set_control(&patch).unwrap(), WriteBack::Unchanged);
-        assert_eq!(read(&settings), CONFIG);
+        assert_eq!(read(&settings), q(CONFIG));
     }
 
     /// 在既有 `CONFIG` 的基础上加 `[memory]` 节。
     const CONFIG_M: &str = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\n";
 
+    // Windows 上 memory.enabled 只能是 false，「开着→关」造不出来（规格 §7）；
+    // 挂起覆盖的机制由 target_percent 专项覆盖
+    #[cfg(unix)]
     #[test]
     fn a_memory_switch_is_written_to_the_file_keeping_comments_and_a_reload_picks_it_up() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
@@ -464,7 +471,7 @@ mod tests {
                 target_percent: Patch::Keep,
             })
             .unwrap();
-        let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = false\n";
+        let expected = q("# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = false\n");
         assert_eq!(read(&settings), expected, "只换了值，注释与排版原样保留");
         assert_eq!(written, WriteBack::Saved(expected.as_bytes().to_vec()));
         assert!(settings
@@ -473,21 +480,47 @@ mod tests {
         assert!(!settings.memory().enabled, "写回了文件：生效值与文件一致");
     }
 
+    /// Windows 第一步：API 把维持打开会被拒（校验单一来源，规格 §7）——unix 上「开着→关」
+    /// 有专项（上面那条），本平台验证反方向。
+    #[cfg(windows)]
+    #[test]
+    fn turning_maintenance_on_is_refused_by_the_platform_rule() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Set(Some(true)),
+                target_cpu: Patch::Keep,
+            })
+            .unwrap_err();
+        assert_eq!(error.field, "control.enabled");
+        let error = settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(true)),
+                target_percent: Patch::Keep,
+            })
+            .unwrap_err();
+        assert_eq!(error.field, "memory.enabled");
+        assert_eq!(read(&settings), q(CONFIG_M), "被拒的请求不碰文件");
+    }
+
     #[test]
     fn a_memory_switch_equal_to_the_file_writes_nothing() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
         assert_eq!(
             settings
                 .set_memory(&MemoryPatch {
-                    enabled: Patch::Set(Some(true)),
+                    // 与文件等值（两个平台上文件里的开关值不同，规格 §7）
+                    enabled: Patch::Set(Some(settings.memory().enabled)),
                     target_percent: Patch::Keep,
                 })
                 .unwrap(),
             WriteBack::Unchanged
         );
-        assert_eq!(read(&settings), CONFIG_M);
+        assert_eq!(read(&settings), q(CONFIG_M));
     }
 
+    // 同上：Windows 造不出「开着」的文件值，挂起覆盖走 target_percent 专项
+    #[cfg(unix)]
     #[test]
     fn a_failed_memory_write_stays_in_memory_until_cleared() {
         let (dir, mut settings) = on_disk(CONFIG_M);
@@ -510,6 +543,8 @@ mod tests {
         drop(dir);
     }
 
+    // 同上：Windows 造不出「开着」的文件值，让位/保留语义由 target_percent 专项覆盖
+    #[cfg(unix)]
     #[test]
     fn a_reload_that_touches_memory_enabled_yields_and_one_that_does_not_keeps_it() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
@@ -540,7 +575,7 @@ mod tests {
                 target_percent: Patch::Set(Some(45.0)),
             })
             .unwrap();
-        let expected = "# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\ntarget_percent = 45.0\n";
+        let expected = q("# ResGuard 配置\n\n[control]\ntarget_cpu = 30.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\ntarget_percent = 45.0\n");
         assert_eq!(
             read(&settings),
             expected,
@@ -565,7 +600,7 @@ mod tests {
                 .unwrap(),
             WriteBack::Unchanged
         );
-        assert_eq!(read(&settings), CONFIG_M);
+        assert_eq!(read(&settings), q(CONFIG_M));
     }
 
     #[test]
@@ -593,7 +628,7 @@ mod tests {
         assert_eq!(error.field, "memory.target_percent");
         assert_eq!(settings.memory().target_percent, 40.0);
         assert_eq!(settings.overrides(), Overrides::default());
-        assert_eq!(read(&settings), CONFIG_M, "被拒的请求不碰文件");
+        assert_eq!(read(&settings), q(CONFIG_M), "被拒的请求不碰文件");
     }
 
     #[test]
@@ -635,15 +670,15 @@ mod tests {
                 target_percent: Patch::Set(Some(45.0)),
             })
             .unwrap();
-        let untouched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\ntarget_percent = 40.0\n";
-        settings.reload(config::parse(untouched).unwrap());
+        let untouched = q("# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\ntarget_percent = 40.0\n");
+        settings.reload(config::parse(&untouched).unwrap());
         assert_eq!(
             settings.memory().target_percent,
             45.0,
             "文件没动 target_percent：保留"
         );
-        let touched = "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\ntarget_percent = 50.0\n";
-        settings.reload(config::parse(touched).unwrap());
+        let touched = q("# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0\n\n[api]\nhttp_enabled = true\n\n[memory]\nenabled = true\ntarget_percent = 50.0\n");
+        settings.reload(config::parse(&touched).unwrap());
         assert_eq!(
             settings.memory().target_percent,
             50.0,
@@ -671,7 +706,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.field, "control.deadband");
         assert_eq!(settings.overrides(), Overrides::default());
-        assert_eq!(read(&settings), CONFIG, "被拒的请求不碰文件");
+        assert_eq!(read(&settings), q(CONFIG), "被拒的请求不碰文件");
     }
 
     #[test]
@@ -828,7 +863,7 @@ mod tests {
             (45.0, true),
             "写不进去：修改只在内存里生效"
         );
-        assert_eq!(read(&settings), CONFIG);
+        assert_eq!(read(&settings), q(CONFIG));
         // null：放弃这份修改，回到文件里的值。没有要写的了，不再去碰文件
         let patch = ControlPatch {
             enabled: Patch::Keep,
@@ -859,7 +894,7 @@ mod tests {
             }),
             WriteBack::Saved(_)
         ));
-        assert_eq!(read(&settings), "# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = false\n");
+        assert_eq!(read(&settings), q("# ResGuard 配置\n\n[control]\ntarget_cpu = 45.0  # 整机目标\n\n[api]\nhttp_enabled = false\n"));
         // 重载之后都写进去了，没有留在内存里的修改
         settings.reload(config::parse(&read(&settings)).unwrap());
         assert!(!settings.control_overridden() && !settings.http_overridden());
@@ -875,20 +910,23 @@ mod tests {
         };
         settings.set_control(&patch).unwrap();
         // 重载没有动这个键（文件里还是 30）：内存里的修改留着
-        settings.reload(config::parse("[store]\nretention_days = 3\n").unwrap());
+        settings.reload(config::parse(&q("[store]\nretention_days = 3\n")).unwrap());
         assert_eq!(
             (settings.cpu().target, settings.control_overridden()),
             (45.0, true)
         );
         assert_eq!(settings.config.store.retention_days, 3, "重载本身生效");
         // 别人在文件里改了同一个键：以文件为准
-        settings.reload(config::parse("[control]\ntarget_cpu = 50.0\n").unwrap());
+        settings.reload(config::parse(&q("[control]\ntarget_cpu = 50.0\n")).unwrap());
         assert_eq!(
             (settings.cpu().target, settings.control_overridden()),
             (50.0, false)
         );
     }
 
+    // 无配置文件时的写回从空文档开始只写改动键：在 Windows 上缺维持开关必然过不了校验，
+    // 而本平台的守护进程必须带着合法配置才能启动（规格 §7/D2），该场景实际不可达——unix 专项
+    #[cfg(unix)]
     #[test]
     fn a_missing_file_is_created_and_an_explicit_worker_cap_wins_over_the_core_count() {
         let dir = tempfile::tempdir().unwrap();
@@ -913,6 +951,31 @@ mod tests {
         assert_eq!(settings.config.store.retention_days, 3);
     }
 
+    /// Windows 上「显式 worker 上限覆盖核数默认」的语义单独验证（重载路径平台中立）。
+    #[cfg(windows)]
+    #[test]
+    fn an_explicit_worker_cap_wins_over_the_core_count_after_a_reload() {
+        let mut settings = Settings::new(
+            config::parse(&q(
+                "[control]\nmax_workers = 2\n[store]\nretention_days = 3\n",
+            ))
+            .unwrap(),
+            None,
+            8,
+        );
+        settings.reload(
+            config::parse(&q(
+                "[control]\nmax_workers = 2\n[store]\nretention_days = 3\n",
+            ))
+            .unwrap(),
+        );
+        assert_eq!(
+            settings.cpu().max_workers,
+            2,
+            "显式配置优先于跟随核数的默认值"
+        );
+    }
+
     #[test]
     fn without_a_config_file_to_write_to_a_change_only_lives_in_memory() {
         // 启动时哪里都没有配置文件，环境里也没有可以新建它的位置（Task 33 给不出写回的目标）
@@ -933,15 +996,16 @@ mod tests {
     #[test]
     fn reload_reports_fields_that_need_a_restart_and_keeps_their_old_values() {
         let (_dir, mut settings) = on_disk(CONFIG);
-        let restart = settings.reload(config::parse("[api]\nhttp_listen = \"127.0.0.1:7789\"\n[store]\npath = \"/var/lib/resguard/history.db\"\n").unwrap());
+        let restart = settings.reload(config::parse(&q("[api]\nhttp_listen = \"127.0.0.1:7789\"\n[store]\npath = \"/var/lib/resguard/history.db\"\n")).unwrap());
         assert_eq!(restart, vec!["store.path", "api.http_listen"]);
         assert_eq!(
             settings.config.api.http_listen, "127.0.0.1:7788",
             "监听地址没变：新值要重启才生效"
         );
+        // 预期值与默认配置同源（store.path 的默认值按平台分叉，规格 D9）
         assert_eq!(
             settings.config.store.path,
-            "~/.local/share/resguard/history.db"
+            config::Config::default().store.path
         );
     }
 
@@ -953,6 +1017,6 @@ mod tests {
             target_cpu: Patch::Set(Some(33.3)),
         };
         settings.set_control(&patch).unwrap();
-        assert_eq!(read(&settings), "[control]\ntarget_cpu = 33.3\n");
+        assert_eq!(read(&settings), q("[control]\ntarget_cpu = 33.3\n"));
     }
 }

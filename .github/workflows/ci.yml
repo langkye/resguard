@@ -83,7 +83,8 @@ jobs:
         with:
           components: clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # --no-fail-fast：一个 run 暴露所有测试二进制的失败（fix 轮只盯 windows 作业）
+      - run: cargo test --workspace --no-fail-fast
       - run: cargo build --release
       - name: Rename artifact
         shell: bash

@@ -21,7 +21,7 @@
 ## 1. 目标与构建（设计点 1）
 
 - **目标三元组**：`x86_64-pc-windows-msvc`（MSVC 工具链，runner 自带；不走 GNU）。基线即 Windows 10+ / Server 2016+。
-- **开发期冒烟（Mac）**：`rustup target add x86_64-pc-windows-msvc` 后 `cargo check --target x86_64-pc-windows-msvc` 只查不链，可做快速校验。**未验证项**：`libsqlite3-sys` 等 `-sys` 构建脚本需要宿主 C 编译器产出 COFF——`zig cc -target x86_64-windows-msvc` 已探针可编译出 COFF，但作为构建脚本在 `cargo check --target` 下实跑**未验证**；若不可行，Mac 冒烟退化到纯 Rust 层不可用，开发回路以 CI Windows runner 为主（用户已定此为主）。
+- **开发期冒烟（Mac，已验证）**：`rustup target add x86_64-pc-windows-msvc` 后，给 `cc` crate 指向只创建空产物的桩 `clang`/`ar`（`CC_x86_64_pc_windows_msvc`/`AR_x86_64_pc_windows_msvc` 环境变量，仓库外准备），`cargo check/clippy --target x86_64-pc-windows-msvc --workspace --all-targets` 即可全目标类型检查——`-sys` 构建脚本不链接，假产物无碍（结论已回填，勘误 E-133；与 CI clippy 步对拍等价）。不带桩的裸 `cargo check` 会在 `-sys` 构建脚本处失败。类型检查与 lint 本机闭环，测试执行仍只能上 CI Windows runner（用户已定 CI 为主）。
 - **正式构建**：CI 新增 Windows 作业（`windows-latest`）跑 `cargo build --release --target x86_64-pc-windows-msvc`。产物命名与 Linux 对齐：**`resguard-windows-amd64.exe`**；随 CI 上传 artifact（真机复核需要），**不发布**（releases 仍是阶段 8 的事）。`scripts/build-static.sh` 与 zig 不用于 Windows（那是 musl 静态链方案）。
 - **CI 作业分工**：lint（fmt）、覆盖率（llvm-cov）、容器 e2e 留在 Linux 作业不变；新增 Windows 作业跑 build + clippy + test。`scripts/check-ci.sh` 检查的九条命令都在 Linux 作业里，脚本不动。
 - 新增依赖（`[target.'cfg(windows)'.dependencies]`，均需授权，见 §12）：

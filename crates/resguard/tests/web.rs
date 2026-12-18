@@ -142,7 +142,7 @@ fn every_file_the_page_reaches_for_is_served_over_http() {
 fn favicon_paths_serve_the_source_bytes_with_icon_types() {
     let listen = free_address();
     let daemon = Daemon::start_with_http(QUIET, &listen);
-    let output = run(&daemon.root, &["http", "on"]);
+    let output = run(&daemon, &["http", "on"]);
     assert!(
         output.status.success(),
         "{}",

@@ -523,6 +523,117 @@ pub fn expand_path(raw: &str, home: Option<&std::ffi::OsStr>) -> Option<PathBuf>
     Some(path)
 }
 
+/// 平台化测试夹具（仅测试编译）：Windows 第一步要求两个维持开关都关着（规格 §7），
+/// `q` 把夹具文本里 `[control]`/`[memory]` 的 enabled 整理成 false（已有的开关行改掉、
+/// 缺的在表头后补上、缺的表补在文末），其余文本原样；unix 原样返回。
+/// 与 `resguard` crate 的 `daemon::fixture::q` 是同一套变换（跨 crate 各持一份测试件）。
+#[cfg(test)]
+pub(crate) fn q(text: &str) -> String {
+    #[cfg(windows)]
+    {
+        maintenance_off(text)
+    }
+    #[cfg(not(windows))]
+    {
+        text.to_owned()
+    }
+}
+
+/// 变换本体（Windows 编译；unix 上夹具本来就合法，`q` 不经过它）。
+#[cfg(all(test, windows))]
+fn maintenance_off(text: &str) -> String {
+    // 预扫：两个维持表是否出现、是否已有 enabled 行（有就不在表头再补，避免重复键）
+    let mut control_seen = false;
+    let mut memory_seen = false;
+    let mut control_has = false;
+    let mut memory_has = false;
+    let mut section = "";
+    for line in text.lines() {
+        match line.trim() {
+            "[control]" => {
+                control_seen = true;
+                section = "control";
+            }
+            "[memory]" => {
+                memory_seen = true;
+                section = "memory";
+            }
+            _ if line.trim_start().starts_with('[') => section = "",
+            _ => {}
+        }
+        if matches!(section, "control" | "memory")
+            && line.contains('=')
+            && line
+                .trim()
+                .split('=')
+                .next()
+                .is_some_and(|key| key.trim() == "enabled")
+        {
+            if section == "control" {
+                control_has = true;
+            } else {
+                memory_has = true;
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(text.len() + 48);
+    section = "";
+    for line in text.lines() {
+        match line.trim() {
+            "[control]" => {
+                section = "control";
+                out.push_str(line);
+                out.push('\n');
+                if !control_has {
+                    out.push_str("enabled = false\n");
+                }
+                continue;
+            }
+            "[memory]" => {
+                section = "memory";
+                out.push_str(line);
+                out.push('\n');
+                if !memory_has {
+                    out.push_str("enabled = false\n");
+                }
+                continue;
+            }
+            _ if line.trim_start().starts_with('[') => section = "",
+            _ => {}
+        }
+        if matches!(section, "control" | "memory")
+            && line.contains('=')
+            && line
+                .trim()
+                .split('=')
+                .next()
+                .is_some_and(|key| key.trim() == "enabled")
+        {
+            out.push_str("enabled = false\n");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+
+    // 缺的表补在文末（前面空一行，与 toml_edit 追加新表的排版一致）
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for (header, seen) in [("[control]", control_seen), ("[memory]", memory_seen)] {
+        if seen {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(header);
+        out.push_str("\nenabled = false\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,9 +694,36 @@ http_listen = "127.0.0.1:7788"
         parse(text).expect_err("应被拒绝")
     }
 
+    // unix：空文件给 README 默认值（维持开着是合法的）。Windows 分支见下一条
+    #[cfg(not(windows))]
     #[test]
     fn an_empty_file_gives_the_readme_defaults() {
         assert_eq!(parse("").unwrap(), Config::default());
+    }
+
+    /// Windows 第一步：空文件给 README 默认值，而默认维持开着 → 平台规则整体拒启（规格 §7/D2）；
+    /// 开关关掉后其余默认值仍须与文档一致。
+    #[cfg(windows)]
+    #[test]
+    fn an_empty_file_is_refused_and_agrees_with_the_documented_defaults_once_off() {
+        assert_eq!(err("").field, "control.enabled");
+        let config = parse(&q("")).unwrap();
+        assert_eq!(
+            config.control,
+            ControlSection {
+                enabled: false,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            config.memory,
+            MemorySection {
+                enabled: false,
+                ..Default::default()
+            }
+        );
+        assert_eq!(config.store, StoreSection::default());
+        assert_eq!(config.api, ApiSection::default());
     }
 
     // Windows 第一步不做负载维持（规格 §7）：只在本平台编译（红绿见 Windows CI 作业）
@@ -617,9 +755,22 @@ http_listen = "127.0.0.1:7788"
         assert!(validate(&config).is_ok(), "关着就合法");
     }
 
+    // unix：README 示例与默认值一致（维持开着合法）。Windows 分支见下一条
+    #[cfg(not(windows))]
     #[test]
     fn the_readme_example_parses_to_the_same_defaults() {
         assert_eq!(parse(README).unwrap(), Config::default());
+    }
+
+    /// Windows：README（维持开着）按平台规则拒启；开关关掉后其余默认值与 README 一致。
+    #[cfg(windows)]
+    #[test]
+    fn the_readme_example_is_refused_and_agrees_with_the_defaults_once_off() {
+        assert_eq!(err(README).field, "control.enabled");
+        let mut expected = Config::default();
+        expected.control.enabled = false;
+        expected.memory.enabled = false;
+        assert_eq!(parse(&q(README)).unwrap(), expected);
     }
 
     #[test]
@@ -651,7 +802,7 @@ http_listen = "127.0.0.1:7788"
             ("[store]\nretention_days = 0\n", "store.retention_days"),
             ("[store]\nretention_days = 4000\n", "store.retention_days"),
         ] {
-            assert_eq!(err(text).field, field, "{text}");
+            assert_eq!(err(&q(text)).field, field, "{text}");
         }
     }
 
@@ -659,24 +810,24 @@ http_listen = "127.0.0.1:7788"
     fn deadband_must_fit_inside_the_scale_on_both_sides() {
         // 死区上下界都要落在 0–100 内
         assert_eq!(
-            err("[control]\ntarget_cpu = 4.0\n").field,
+            err(&q("[control]\ntarget_cpu = 4.0\n")).field,
             "control.deadband"
         );
         assert_eq!(
-            err("[control]\ntarget_cpu = 96.0\n").field,
+            err(&q("[control]\ntarget_cpu = 96.0\n")).field,
             "control.deadband"
         );
-        parse("[control]\ntarget_cpu = 6.0\n").unwrap();
+        parse(&q("[control]\ntarget_cpu = 6.0\n")).unwrap();
     }
 
     #[test]
     fn memory_target_must_leave_headroom_above_the_safety_floor() {
         // 85 + 12 + 8 > 100：内存到达目标时 MemAvailable 会贴着底线
         assert_eq!(
-            err("[memory]\ntarget_percent = 85.0\n").field,
+            err(&q("[memory]\ntarget_percent = 85.0\n")).field,
             "memory.target_percent"
         );
-        parse("[memory]\ntarget_percent = 80.0\n").unwrap();
+        parse(&q("[memory]\ntarget_percent = 80.0\n")).unwrap();
     }
 
     #[test]
@@ -756,42 +907,45 @@ http_listen = "127.0.0.1:7788"
     #[test]
     fn nan_and_infinity_are_rejected() {
         assert_eq!(
-            err("[control]\ntarget_cpu = nan\n").field,
+            err(&q("[control]\ntarget_cpu = nan\n")).field,
             "control.target_cpu"
         );
-        assert_eq!(err("[control]\ndeadband = inf\n").field, "control.deadband");
+        assert_eq!(
+            err(&q("[control]\ndeadband = inf\n")).field,
+            "control.deadband"
+        );
     }
 
     #[test]
     fn http_must_listen_on_loopback_with_a_real_port() {
         // 「配置 0.0.0.0 直接拒绝启动」（设计规格 §5.1）
         assert_eq!(
-            err("[api]\nhttp_listen = \"0.0.0.0:7788\"\n").field,
+            err(&q("[api]\nhttp_listen = \"0.0.0.0:7788\"\n")).field,
             "api.http_listen"
         );
         assert_eq!(
-            err("[api]\nhttp_listen = \"192.168.1.2:7788\"\n").field,
+            err(&q("[api]\nhttp_listen = \"192.168.1.2:7788\"\n")).field,
             "api.http_listen"
         );
         assert_eq!(
-            err("[api]\nhttp_listen = \"127.0.0.1:0\"\n").field,
+            err(&q("[api]\nhttp_listen = \"127.0.0.1:0\"\n")).field,
             "api.http_listen"
         );
         assert_eq!(
-            err("[api]\nhttp_listen = \"localhost:7788\"\n").field,
+            err(&q("[api]\nhttp_listen = \"localhost:7788\"\n")).field,
             "api.http_listen"
         );
-        parse("[api]\nhttp_listen = \"[::1]:7788\"\n").unwrap();
+        parse(&q("[api]\nhttp_listen = \"[::1]:7788\"\n")).unwrap();
     }
 
     #[test]
     fn store_path_may_be_absolute_tilde_or_relative_but_not_empty() {
         // 相对路径放行（2026-12-17 零配置直启）：基准 = 提供它的配置文件所在目录（launch 展开）
-        parse("[store]\npath = \"../var/data/history.db\"\n").unwrap();
-        parse("[store]\npath = \"var/data/history.db\"\n").unwrap();
-        parse("[store]\npath = \"/var/lib/resguard/history.db\"\n").unwrap();
+        parse(&q("[store]\npath = \"../var/data/history.db\"\n")).unwrap();
+        parse(&q("[store]\npath = \"var/data/history.db\"\n")).unwrap();
+        parse(&q("[store]\npath = \"/var/lib/resguard/history.db\"\n")).unwrap();
         // 空串仍然拒绝
-        assert_eq!(err("[store]\npath = \"\"\n").field, "store.path");
+        assert_eq!(err(&q("[store]\npath = \"\"\n")).field, "store.path");
     }
 
     #[test]

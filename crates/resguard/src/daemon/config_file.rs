@@ -385,6 +385,7 @@ pub fn describe_source(explicit: bool, found: Option<&Path>, env: &Env) -> &'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::fixture::q;
     use resguard_core::config;
 
     const VALID: &str = "[control]\ntarget_cpu = 30\n";
@@ -457,13 +458,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = env_in(dir.path());
         let explicit = dir.path().join("mine.toml");
-        write(&explicit, VALID);
+        let valid = q(VALID);
+        write(&explicit, &valid);
         assert_eq!(
             resolve(Some(&explicit), &env),
             Ok(Source::File {
                 path: explicit.clone(),
-                bytes: VALID.as_bytes().to_vec(),
-                config: config::parse(VALID).unwrap()
+                bytes: valid.as_bytes().to_vec(),
+                config: config::parse(&valid).unwrap()
             })
         );
         // 指定的路径不存在：报错，不悄悄退回默认位置
@@ -511,8 +513,8 @@ mod tests {
         // 仓库根与中间目录各放一份模板：最近的一份赢；命中的那份先复制出同目录的运行时副本再改用副本
         let outer = workspace.join(PROJECT_CONFIG);
         let inner = workspace.join("crates/x").join(PROJECT_CONFIG);
-        write(&outer, "[control]\ntarget_cpu = 10\n");
-        write(&inner, "[control]\ntarget_cpu = 20\n");
+        write(&outer, &q("[control]\ntarget_cpu = 10\n"));
+        write(&inner, &q("[control]\ntarget_cpu = 20\n"));
 
         // cwd 在 crates/x/src：先命中 crates/x 的那份，用的是它的副本
         let env = Env {
@@ -558,7 +560,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut env = env_in(dir.path());
         let project = dir.path().join("workspace").join(PROJECT_CONFIG);
-        write(&project, "[control]\ntarget_cpu = 150\n");
+        write(&project, &q("[control]\ntarget_cpu = 150\n"));
         write(&home_config(&env), "[control]\ntarget_cpu = 20\n");
         env.cwd = Some(dir.path().join("workspace/src"));
         let error = resolve(None, &env).unwrap_err();
@@ -626,18 +628,19 @@ mod tests {
     fn the_project_template_is_copied_and_the_copy_is_used() {
         let dir = tempfile::tempdir().unwrap();
         let template = dir.path().join(PROJECT_CONFIG);
-        write(&template, VALID);
+        let valid = q(VALID);
+        write(&template, &valid);
         let env = env_with_cwd(dir.path(), dir.path().join("src"));
         let copy = runtime_copy(&template);
         assert_eq!(path_of(&resolve(None, &env)), copy, "应改用刚生成的副本");
         assert_eq!(
             std::fs::read_to_string(&copy).unwrap(),
-            VALID,
+            valid,
             "副本是模板的字节级复制"
         );
         assert_eq!(
             std::fs::read_to_string(&template).unwrap(),
-            VALID,
+            valid,
             "模板原样保留"
         );
     }
@@ -646,14 +649,14 @@ mod tests {
     fn an_existing_runtime_copy_wins_over_the_template() {
         let dir = tempfile::tempdir().unwrap();
         let template = dir.path().join(PROJECT_CONFIG);
-        write(&template, "[control]\ntarget_cpu = 30\n");
+        write(&template, &q("[control]\ntarget_cpu = 30\n"));
         let copy = runtime_copy(&template);
-        write(&copy, "[control]\ntarget_cpu = 45\n");
+        write(&copy, &q("[control]\ntarget_cpu = 45\n"));
         let env = env_with_cwd(dir.path(), dir.path().join("src"));
         assert_eq!(path_of(&resolve(None, &env)), copy);
         assert_eq!(
             std::fs::read_to_string(&template).unwrap(),
-            "[control]\ntarget_cpu = 30\n",
+            q("[control]\ntarget_cpu = 30\n"),
             "模板不被碰"
         );
     }
@@ -663,7 +666,7 @@ mod tests {
         // 实现前后这条都成立（今天就不合法即拒）；守的是「不留下坏副本」这个新约束
         let dir = tempfile::tempdir().unwrap();
         let template = dir.path().join(PROJECT_CONFIG);
-        write(&template, "[control]\ntarget_cpu = 150\n");
+        write(&template, &q("[control]\ntarget_cpu = 150\n"));
         let env = env_with_cwd(dir.path(), dir.path().join("src"));
         let error = resolve(None, &env).unwrap_err();
         assert_eq!(error.path, template);
@@ -715,13 +718,13 @@ mod tests {
             "[control]\ntarget_cpu = 90\n",
         );
         let inner_template = workspace.join("crates/x").join(PROJECT_CONFIG);
-        write(&inner_template, "[control]\ntarget_cpu = 20\n");
+        write(&inner_template, &q("[control]\ntarget_cpu = 20\n"));
         let env = env_with_cwd(dir.path(), workspace.join("crates/x/src"));
         let inner_copy = runtime_copy(&inner_template);
         assert_eq!(path_of(&resolve(None, &env)), inner_copy);
         assert_eq!(
             std::fs::read_to_string(&inner_copy).unwrap(),
-            "[control]\ntarget_cpu = 20\n",
+            q("[control]\ntarget_cpu = 20\n"),
             "副本从同目录模板派生"
         );
     }

@@ -481,10 +481,42 @@ mod tests {
 
     #[test]
     fn relative_store_paths_resolve_against_the_config_files_directory() {
-        assert_eq!(
-            resolve_store_path("/tmp/a.db", None, None).unwrap(),
-            PathBuf::from("/tmp/a.db")
-        );
+        // 绝对路径基准按平台各给一个真实形态的例子（`/repo` 在 Windows 上不是绝对路径）
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                resolve_store_path("/tmp/a.db", None, None).unwrap(),
+                PathBuf::from("/tmp/a.db")
+            );
+            // join 保留 `..`，由文件系统解释（不做 canonicalize：库文件可能尚不存在）
+            assert_eq!(
+                resolve_store_path(
+                    "../var/data/history.db",
+                    Some(Path::new("/repo/conf/resguard.toml")),
+                    None
+                )
+                .unwrap(),
+                PathBuf::from("/repo/conf/../var/data/history.db")
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                resolve_store_path("C:\\tmp\\a.db", None, None).unwrap(),
+                PathBuf::from("C:\\tmp\\a.db")
+            );
+            assert_eq!(
+                resolve_store_path(
+                    "../var/data/history.db",
+                    Some(Path::new("C:\\repo\\conf\\resguard.toml")),
+                    None
+                )
+                .unwrap(),
+                PathBuf::from("C:\\repo\\conf\\..\\var\\data\\history.db")
+            );
+        }
+        // `~` 展开按平台各给一个真实形态的家目录（Windows 上 `/home/u/x.db` 不是绝对路径）
+        #[cfg(unix)]
         assert_eq!(
             resolve_store_path("~/x.db", None, Some(std::ffi::OsStr::new("/home/u"))).unwrap(),
             PathBuf::from("/home/u/x.db")
@@ -498,6 +530,11 @@ mod tests {
             )
             .unwrap(),
             PathBuf::from("/repo/var/data/history.db")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            resolve_store_path("~/x.db", None, Some(std::ffi::OsStr::new("C:\\Users\\u"))).unwrap(),
+            PathBuf::from("C:\\Users\\u\\x.db")
         );
         assert!(
             resolve_store_path("x.db", None, None).is_err(),

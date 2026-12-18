@@ -4,6 +4,9 @@ pub mod config_file;
 pub mod config_write;
 pub mod core;
 pub mod instance;
+/// 平台化测试夹具（Windows 第一步的「维持必须关」规则，规格 §7）。
+#[cfg(test)]
+mod fixture;
 pub mod launch;
 pub mod lock;
 pub mod log;
