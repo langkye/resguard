@@ -88,8 +88,19 @@ function Get-DaemonSampleSeries {
 }
 
 function Get-CimMeanBusy {
-    # 两原始计数器端点 → busy%（$null 穿透）
+    # 两原始计数器端点 → busy%（$null 穿透）。属性缺失时把对象现有属性清单带进异常：
+    # Server 2025 (26100) 的 Win32_PerfRawData_PerfOS_Processor 实例没有 PercentProcessorTime_Base
+    #（第八轮 CI 实测）——不带清单就只能瞎猜这个 OS 差异
     param($Prev, $Cur)
+    foreach ($endpoint in @(@('Prev', $Prev), @('Cur', $Cur))) {
+        if ($null -eq $endpoint[1]) { throw "计数器端点 $($endpoint[0]) 为空（实例没取到？）" }
+        foreach ($prop in @('PercentProcessorTime', 'PercentProcessorTime_Base')) {
+            if (-not $endpoint[1].PSObject.Properties[$prop]) {
+                $present = ($endpoint[1].PSObject.Properties.Name -join ', ')
+                throw "计数器对象缺属性 $prop（端点 $($endpoint[0])；现有属性：$present）"
+            }
+        }
+    }
     return Get-CpuBusyPercent -RawPrev $Prev.PercentProcessorTime -RawCur $Cur.PercentProcessorTime -BasePrev $Prev.PercentProcessorTime_Base -BaseCur $Cur.PercentProcessorTime_Base
 }
 
@@ -139,20 +150,27 @@ function Invoke-C3Group {
     catch {
         Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier 'ci' -Status 'fail' -Reason "采样执行失败：$($_.Exception.Message)" -Evidence $Ctx.Evidence
         Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier 'ci' -Status 'fail' -Reason '依赖 C3a 的采样流程' -Evidence $Ctx.Evidence
-        Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier 'ci' -Status 'fail' -Reason '依赖同一采样流程' -Evidence $Ctx.Evidence
-        Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier 'ci' -Status 'fail' -Reason '依赖同一采样流程' -Evidence $Ctx.Evidence
-        return
     }
 
-    # ---- 内存（成对两次）----
-    Invoke-C3cMemory -Ctx $Ctx -ExePath $Ctx.ExePath
-    # ---- 页面文件（成对两次）----
-    Invoke-C3dPagefile -Ctx $Ctx -ExePath $Ctx.ExePath
+    # ---- 内存/页面文件：独立成对采样，CPU 相失败不连坐（第八轮 CI 抓到的级联）----
+    try {
+        Invoke-C3cMemory -Ctx $Ctx -ExePath $Ctx.ExePath
+    }
+    catch {
+        Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier 'ci' -Status 'fail' -Reason "采样执行失败：$($_.Exception.Message)" -Evidence $Ctx.Evidence
+    }
+    try {
+        Invoke-C3dPagefile -Ctx $Ctx -ExePath $Ctx.ExePath
+    }
+    catch {
+        Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier 'ci' -Status 'fail' -Reason "采样执行失败：$($_.Exception.Message)" -Evidence $Ctx.Evidence
+    }
 }
 
 function Invoke-C3aCpuTotal {
     # C3a：负载相 daemon cpu_total 均值 vs 计数器 busy 均值，|差| ≤ 5 pp
     param([Parameter(Mandatory)]$Ctx, $RefBusy, $DaemonMean, $IdleDaemonMean)
+    $checkStartedAt = Get-Date
     $measurements = @{
         reference_busy_percent = $RefBusy
         daemon_cpu_total_mean = $DaemonMean
@@ -168,12 +186,13 @@ function Invoke-C3aCpuTotal {
         $measurements.abs_diff_pp = [math]::Round($diff, 2)
         if ($diff -le 5.0) { $status = 'pass' } else { $reason = ("绝对差 {0} pp 超 5 pp（daemon 均值 {1} vs 参考 {2}）" -f $measurements.abs_diff_pp, [math]::Round($DaemonMean, 2), $RefBusy) }
     }
-    Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C3bPerCore {
     # C3b：逐核 daemon 均值 vs 计数器 busy，平均绝对差 ≤ 8 pp
     param([Parameter(Mandatory)]$Ctx, $RefCores, $LoadSamples, [int]$LogicalProcessors)
+    $checkStartedAt = Get-Date
     $coreCount = 0
     $daemonCoreMeans = @()
     if ($LoadSamples.Count -gt 0 -and $LoadSamples[0].snapshot.cpu_cores) {
@@ -201,12 +220,13 @@ function Invoke-C3bPerCore {
         elseif ($meanAbsDiff -le 8.0) { $status = 'pass' }
         else { $reason = "逐核平均绝对差 $($measurements.mean_abs_diff_pp) pp 超 8 pp" }
     }
-    Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C3cMemory {
     # C3c：daemon mem_total/mem_available vs Win32_OperatingSystem（KB→字节），成对两轮
     param([Parameter(Mandatory)]$Ctx, [Parameter(Mandatory)][string]$ExePath)
+    $checkStartedAt = Get-Date
     $os1 = Get-CimInstance -ClassName Win32_OperatingSystem
     $st1 = Read-StatusJson -ExePath $ExePath
     Start-Sleep -Seconds 2
@@ -246,12 +266,13 @@ function Invoke-C3cMemory {
         }
         else { $status = 'pass' }
     }
-    Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C3dPagefile {
     # C3d：daemon swap_total/swap_used vs ΣWin32_PageFileUsage（MB→字节），成对两轮
     param([Parameter(Mandatory)]$Ctx, [Parameter(Mandatory)][string]$ExePath)
+    $checkStartedAt = Get-Date
     $pf1 = @(Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction SilentlyContinue)
     $st1 = Read-StatusJson -ExePath $ExePath
     Start-Sleep -Seconds 2
@@ -299,7 +320,7 @@ function Invoke-C3dPagefile {
         }
         else { $status = 'pass' }
     }
-    Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-SamplingChecksSelfTests {
@@ -334,6 +355,18 @@ function Invoke-SamplingChecksSelfTests {
     & $assert '平均绝对差: (10,20)/(12,18) → 2' ((Compute-MeanAbsDiff -Left @(10, 20) -Right @(12, 18)) -eq 2.0)
     & $assert '平均绝对差: 不齐返回 null' ($null -eq (Compute-MeanAbsDiff -Left @(1) -Right @(1, 2)))
     & $assert '平均绝对差: 空返回 null' ($null -eq (Compute-MeanAbsDiff -Left @() -Right @()))
+
+    # Get-CimMeanBusy：全属性对象走公式；缺属性抛错且异常里带现有属性清单（第八轮 CI：Server 2025 缺 _Base）
+    $fullPrev = [pscustomobject]@{ PercentProcessorTime = 1000.0; PercentProcessorTime_Base = 1000.0 }
+    $fullCur = [pscustomobject]@{ PercentProcessorTime = 1100.0; PercentProcessorTime_Base = 2000.0 }
+    & $assert 'CIM busy: 全属性对象 90%' ((Get-CimMeanBusy -Prev $fullPrev -Cur $fullCur) -eq 90.0)
+    $missingBase = [pscustomobject]@{ PercentProcessorTime = 1000.0 }
+    $threwMissing = ''
+    try { [void](Get-CimMeanBusy -Prev $missingBase -Cur $fullCur) } catch { $threwMissing = $_.Exception.Message }
+    & $assert 'CIM busy: 缺属性抛错带属性清单' ($threwMissing.Contains('PercentProcessorTime_Base') -and $threwMissing.Contains('PercentProcessorTime'))
+    $threwNull = ''
+    try { [void](Get-CimMeanBusy -Prev $null -Cur $fullCur) } catch { $threwNull = $_.Exception.Message }
+    & $assert 'CIM busy: 空端点抛错' ($threwNull.Contains('为空'))
 
     return $results
 }
