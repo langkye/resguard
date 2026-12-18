@@ -12,7 +12,7 @@ $totalFail = 0
 $failedNames = New-Object System.Collections.Generic.List[string]
 
 foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Object Name)) {
-    Import-Module $moduleFile.FullName -PassThru -Force | Out-Null
+    $module = Import-Module $moduleFile.FullName -PassThru -Force
     $entryPoints = @($module.ExportedCommands.Keys | Where-Object { $_ -like 'Invoke-*SelfTests' } | Sort-Object)
     foreach ($entryPoint in $entryPoints) {
         foreach ($result in (& $entryPoint)) {
