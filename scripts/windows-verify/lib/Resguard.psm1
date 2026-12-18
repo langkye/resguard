@@ -158,7 +158,7 @@ function Invoke-ResguardSelfTests {
     $marker = New-MarkerConfig -TargetCpu 44
     & $assert '标记配置: target_cpu=44' ($marker.Contains('target_cpu = 44'))
     & $assert '标记配置: http 关' ($marker.Contains('http_enabled = false'))
-    & $assert '标记配置: 双开关 false' (([regex]::Matches($marker, 'enabled = false')).Count -eq 2)
+    & $assert '标记配置: 双开关 false' (([regex]::Matches($marker, '(?m)^[ \t]*enabled = false[ \t]*$')).Count -eq 2)
 
     # Read-StatusJson：好 JSON / 退出码非零 / 坏 JSON 三路
     # .cmd 不能被 CreateProcess 直接执行，统一经 cmd.exe /c 包（ProbeArguments 测试缝）

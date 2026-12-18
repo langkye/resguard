@@ -107,16 +107,20 @@ function Write-EvidenceFile {
     $truncated = $false
     if ($originalBytes -gt $MaxBytes) {
         $truncated = $true
-        # 二分找不超限的最大字符数，再回退不完整的代理对
+        # 截断注记算进预算：落盘总字节 ≤ MaxBytes（第六轮 CI 抓到：先裁到上限再补注记，文件必然超限）
+        $suffix = ("`n...[已截断，原始 {0} 字节]" -f $originalBytes)
+        $suffixBytes = $utf8.GetByteCount($suffix)
+        if ($suffixBytes -ge $MaxBytes) { $suffix = ''; $budget = $MaxBytes } else { $budget = $MaxBytes - $suffixBytes }
+        # 二分找不超预算的最大字符数，再回退不完整的代理对
         $low = 1
         $high = $Text.Length
         while ($low -lt $high) {
             $mid = [int](($low + $high + 1) / 2)
-            if ($utf8.GetByteCount($Text.Substring(0, $mid)) -le $MaxBytes) { $low = $mid } else { $high = $mid - 1 }
+            if ($utf8.GetByteCount($Text.Substring(0, $mid)) -le $budget) { $low = $mid } else { $high = $mid - 1 }
         }
         $keep = $low
         while ($keep -gt 0 -and [char]::IsHighSurrogate($Text[$keep - 1])) { $keep-- }
-        $Text = $Text.Substring(0, $keep) + ("`n...[已截断，原始 {0} 字节]" -f $originalBytes)
+        $Text = $Text.Substring(0, $keep) + $suffix
     }
     [System.IO.File]::WriteAllText($Path, $Text, $utf8)
     return [pscustomobject]@{ File = $Path; Bytes = $originalBytes; Truncated = $truncated }

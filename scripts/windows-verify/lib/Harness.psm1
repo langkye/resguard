@@ -180,7 +180,9 @@ function Invoke-HarnessSelfTests {
         & $assert '登记表: 清后为空' ((Get-RegistryCount) -eq 0)
         & $assert '登记表: 登记过的目录已删' (-not (Test-Path -LiteralPath $registered))
         & $assert '登记表: 未登记的文件不动' (Test-Path -LiteralPath $kept)
-        & $assert '登记表: 对不存在路径幂等' ($null -ne (Cleanup-Registry))
+        # 幂等：空表再清一次不抛、表仍空（Cleanup-Registry 契约是不向管道发射东西，不能用返回值判）
+        Cleanup-Registry
+        & $assert '登记表: 对不存在路径幂等' ((Get-RegistryCount) -eq 0)
     }
     finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
