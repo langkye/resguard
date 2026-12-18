@@ -1,15 +1,20 @@
 ﻿# C5 文件与账户环境检查组（规格 §3 C5）：
 # C5a 原子写 sharing violation 实况（锁文件→写回失败→overridden/文件不变/事件→解锁→落盘）；
-# C5b 服务账户 store 默认路径（harness 配置不含 [store] → %ProgramData%\resguard\history.db）；
+# C5b 服务账户 store 默认路径（产品契约 config_file.rs：LOCALAPPDATA 优先，缺失退 %ProgramData%；
+#   LocalSystem 环境实测带 LOCALAPPDATA=systemprofile 的 AppData\Local——systemprofile 主、
+#   %ProgramData% 兜底，勘误 E-148）；
 # C5c 服务经 %ProgramData% 找系统级配置（仅当系统配置不存在时：标记 37 + 不带 --config 安装）；
 # C5d 服务账户环境原始取证（仅 C5b/C5c fail 时跑，不参与判定）。
 Set-StrictMode -Version 2.0
 
-function Get-DefaultStorePath {
-    # 纯函数：服务（LocalSystem，LOCALAPPDATA 缺失退 %ProgramData%）的默认 store 路径
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$ProgramDataDir)
-    if (-not $ProgramDataDir) { return $null }
-    return (Join-Path $ProgramDataDir 'resguard\history.db')
+function Get-DefaultStoreCandidates {
+    # 纯函数：默认 store 候选落点，按产品契约排序（config_file.rs:47-48——LOCALAPPDATA 优先，
+    # 缺失退 %ProgramData%）。systemprofile 在前：LocalSystem 的环境实测带 LOCALAPPDATA（E-148）。
+    param([string]$SystemRoot, [string]$ProgramDataDir)
+    $candidates = @()
+    if ($SystemRoot) { $candidates += ,@('systemprofile_localappdata', (Join-Path $SystemRoot 'System32\config\systemprofile\AppData\Local\resguard\history.db')) }
+    if ($ProgramDataDir) { $candidates += ,@('programdata', (Join-Path $ProgramDataDir 'resguard\history.db')) }
+    return $candidates
 }
 
 function Test-ConfigHasHttpEnabled {
@@ -165,50 +170,50 @@ function Invoke-C5aWriteBackLock {
 }
 
 function Invoke-C5bServiceStoreDefault {
-    # C5b：harness 配置不含 [store] path → 服务实例默认 store 落 %ProgramData%\resguard\history.db
-    # 且 store_degraded==false。预检快照决定收尾是否登记清理。
-    # fail 时顺带记候选落点（systemprofile 的 LOCALAPPDATA、harness 进程的 LOCALAPPDATA）：
-    # 落点由 daemon 进程环境决定（D9 注释假定服务下 LOCALAPPDATA 缺失退 %ProgramData%，
-    # 若 SYSTEM 环境实际带 LOCALAPPDATA 就落 systemprofile——C5d 的 system-env.txt 裁决）
+    # C5b：harness 配置不含 [store] path → 服务实例默认 store 按产品契约落
+    # LOCALAPPDATA（LocalSystem=systemprofile）或 %ProgramData%（缺失兜底），且 store_degraded==false。
+    # 任一候选出现即过（E-148：原「只认 %ProgramData%」的期望错了——CI 实测 LocalSystem 带 LOCALAPPDATA）。
+    # fail 时记全部候选的存在性。
     param([Parameter(Mandatory)]$Ctx)
     $checkStartedAt = Get-Date
-    $storePath = Get-DefaultStorePath -ProgramDataDir $env:ProgramData
-    $walPath = "$storePath-wal"
-    $shmPath = "$storePath-shm"
+    $candidates = @(Get-DefaultStoreCandidates -SystemRoot $env:SystemRoot -ProgramDataDir $env:ProgramData)
     $status = 'fail'
     $reason = ''
-    $measurements = @{ store_path = $storePath; existed_before_run = $Ctx.StoreExistedBefore }
-    if (-not $storePath) {
-        $reason = '%ProgramData% 没设：默认 store 没有地方落（规格 §6：不猜路径）'
+    $measurements = @{ existed_before_run = $Ctx.StoreExistedBefore }
+    $matchedPath = $null
+    if ($candidates.Count -eq 0) {
+        $measurements.store_path = $null
+        $reason = 'SystemRoot 与 ProgramData 都没设：默认 store 没有地方落（规格 §6：不猜路径）'
     }
     else {
+        foreach ($candidate in $candidates) { $measurements["store_path_$($candidate[0])"] = $candidate[1] }
+        $degraded = $null
+        $deadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $deadline) {
+            foreach ($candidate in $candidates) {
+                if (Test-Path -LiteralPath $candidate[1]) { $matchedPath = $candidate[1]; $measurements.store_matched = $candidate[0]; break }
+            }
+            if ($matchedPath) { break }
+            Start-Sleep -Milliseconds 1000
+        }
+        $measurements.store_exists = [bool]$matchedPath
         $live = Read-StatusJson -ExePath $Ctx.ExePath
         $degraded = Get-StoreDegradedFromStatus -Status $live.Status
         $measurements.store_degraded = $degraded
-        $exists = $false
-        $deadline = (Get-Date).AddSeconds(15)
-        while ((Get-Date) -lt $deadline) {
-            if (Test-Path -LiteralPath $storePath) { $exists = $true; break }
-            Start-Sleep -Milliseconds 1000
-        }
-        $measurements.store_exists = $exists
-        if (-not $exists) {
-            $reason = "服务跑起来了但默认 store 没出现：$storePath"
-            $candidates = @()
-            if ($env:SystemRoot) { $candidates += ,@('systemprofile_localappdata', (Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\resguard\history.db')) }
-            if ($env:LOCALAPPDATA) { $candidates += ,@('admin_ctx_localappdata', (Join-Path $env:LOCALAPPDATA 'resguard\history.db')) }
+        if (-not $matchedPath) {
             foreach ($candidate in $candidates) {
                 $measurements["exists_$($candidate[0])"] = (Test-Path -LiteralPath $candidate[1])
             }
+            $reason = "服务跑起来了但默认 store 没出现（候选：$(($candidates | ForEach-Object { $_[1] }) -join ' | ')）"
         }
         elseif ($degraded -ne $false) { $reason = "store_degraded 是 $degraded，期望 false" }
         else { $status = 'pass' }
     }
-    if ((-not $Ctx.StoreExistedBefore) -and $storePath) {
+    if ((-not $Ctx.StoreExistedBefore) -and $matchedPath) {
         # 本次运行前不存在：收尾清掉（登记）
-        Register-CreatedPath -Path $walPath
-        Register-CreatedPath -Path $shmPath
-        Register-CreatedPath -Path $storePath
+        Register-CreatedPath -Path "$matchedPath-wal"
+        Register-CreatedPath -Path "$matchedPath-shm"
+        Register-CreatedPath -Path $matchedPath
     }
     Add-Result -State $Ctx.State -Id 'C5b' -Title '服务账户 store 默认路径' -SpecRef 'windows-step1 §11 / C5b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
@@ -343,10 +348,13 @@ function Invoke-FilesChecksSelfTests {
         $results.Add([pscustomobject]@{ Name = $Name; Pass = [bool]$Condition; Detail = $Detail })
     }
 
-    # Get-DefaultStorePath：%ProgramData% 拼接、空值给空
-    $store = Get-DefaultStorePath -ProgramDataDir 'C:\ProgramData'
-    & $assert '默认 store: 路径拼接' ($store -eq 'C:\ProgramData\resguard\history.db')
-    & $assert '默认 store: 空 ProgramData 给空' ($null -eq (Get-DefaultStorePath -ProgramDataDir ''))
+    # Get-DefaultStoreCandidates：契约排序（systemprofile 主、ProgramData 兜底，E-148）、缺根裁剪
+    $cands = Get-DefaultStoreCandidates -SystemRoot 'C:\Windows' -ProgramDataDir 'C:\ProgramData'
+    & $assert 'store 候选: 两个候选 systemprofile 在前' (@($cands).Count -eq 2 -and @($cands)[0][0] -eq 'systemprofile_localappdata' -and @($cands)[1][0] -eq 'programdata')
+    & $assert 'store 候选: systemprofile 路径拼接' (@($cands)[0][1] -eq 'C:\Windows\System32\config\systemprofile\AppData\Local\resguard\history.db')
+    & $assert 'store 候选: ProgramData 路径拼接' (@($cands)[1][1] -eq 'C:\ProgramData\resguard\history.db')
+    & $assert 'store 候选: 缺 SystemRoot 只剩 ProgramData' (@(Get-DefaultStoreCandidates -SystemRoot '' -ProgramDataDir 'C:\ProgramData').Count -eq 1)
+    & $assert 'store 候选: 两个都缺给空' (@(Get-DefaultStoreCandidates -SystemRoot '' -ProgramDataDir '').Count -eq 0)
 
     # Test-ConfigHasHttpEnabled：true/false/找不到
     & $assert 'http_enabled: true 判 true' ((Test-ConfigHasHttpEnabled -Text "http_enabled = true`n") -eq $true)
@@ -362,7 +370,7 @@ function Invoke-FilesChecksSelfTests {
 }
 
 Export-ModuleMember -Function @(
-    'Get-DefaultStorePath',
+    'Get-DefaultStoreCandidates',
     'Test-ConfigHasHttpEnabled',
     'Get-StoreDegradedFromStatus',
     'Wait-HttpEnabled',

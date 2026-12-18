@@ -159,11 +159,12 @@ $state = New-ReportState -Mode $Mode -Tier $Tier
 $state.Harness.started_at = (Format-UtcIso8601 -Time $reportStart)
 $emitted = 0
 
-# 预检快照（C5b/C5c 清理判定、§7.1 护栏）
+# 预检快照（C5b/C5c 清理判定、§7.1 护栏）——store 存在性按全部候选路径判（E-148：不止 %ProgramData%）
 $systemConfigBefore = (Test-Path -LiteralPath (Join-Path $env:ProgramData 'resguard\config.toml'))
-$storePathBefore = Get-DefaultStorePath -ProgramDataDir $env:ProgramData
 $storeExistedBefore = $false
-if ($storePathBefore -and (Test-Path -LiteralPath $storePathBefore)) { $storeExistedBefore = $true }
+foreach ($candidate in (Get-DefaultStoreCandidates -SystemRoot $env:SystemRoot -ProgramDataDir $env:ProgramData)) {
+    if (Test-Path -LiteralPath $candidate[1]) { $storeExistedBefore = $true }
+}
 $serviceExistedBefore = [bool](Get-ResguardService)
 Log-Step ("快照：system_config={0} store={1} service_existed={2}" -f $systemConfigBefore, $storeExistedBefore, $serviceExistedBefore)
 
