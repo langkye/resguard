@@ -1,0 +1,294 @@
+﻿# 结果模型与产物渲染（规格 §4/§5）。
+# 纯函数（可被 SelfTest 覆盖）：Get-Verdict、Test-SkipBlockedReasonRequired、Format-UtcIso8601、
+# Get-SummaryCounts；带副作用：New-ReportState、Add-Result、Write-EvidenceFile、Save-*。
+Set-StrictMode -Version 2.0
+
+# 证据文件截断上限（D7：单文件 256 KB）
+$script:MaxEvidenceBytes = 262144
+
+function Format-UtcIso8601 {
+    param([datetime]$Time)
+    return $Time.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+function Test-SkipBlockedReasonRequired {
+    param([string]$Status, [string]$Reason)
+    if ($Status -eq 'skip' -or $Status -eq 'blocked') {
+        return -not [string]::IsNullOrWhiteSpace($Reason)
+    }
+    return $true
+}
+
+function Get-Verdict {
+    param([string[]]$Statuses)
+    $anyFail = $false
+    $anyPass = $false
+    $anySkipBlocked = $false
+    foreach ($status in $Statuses) {
+        if ($status -eq 'fail') { $anyFail = $true }
+        elseif ($status -eq 'pass') { $anyPass = $true }
+        elseif ($status -eq 'skip' -or $status -eq 'blocked') { $anySkipBlocked = $true }
+    }
+    if ($anyFail) { return 'fail' }
+    if ($anyPass -and -not $anySkipBlocked) { return 'pass' }
+    if ($anyPass) { return 'pass_with_skips' }
+    return 'inconclusive'
+}
+
+function New-ReportState {
+    param([string]$Mode = 'Report', [string]$Tier = 'full')
+    return [pscustomobject]@{
+        Harness = [ordered]@{
+            name = 'resguard-windows-verify'
+            version = '1.0.0'
+            mode = $Mode.ToLowerInvariant()
+            tier = $Tier
+            started_at = $null
+            finished_at = $null
+            duration_s = 0
+        }
+        Environment = [ordered]@{}
+        Subject = [ordered]@{}
+        Checks = New-Object System.Collections.Generic.List[object]
+        ManualChecks = New-Object System.Collections.Generic.List[object]
+        EvidenceIndex = New-Object System.Collections.Generic.List[object]
+    }
+}
+
+function Add-Result {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)][string]$Id,
+        [Parameter(Mandatory)][string]$Title,
+        [string]$SpecRef = '',
+        [Parameter(Mandatory)][ValidateSet('ci', 'real', 'real-manual')][string]$Tier,
+        [Parameter(Mandatory)][ValidateSet('pass', 'fail', 'skip', 'blocked')][string]$Status,
+        [string]$Reason = '',
+        [string]$Detail = '',
+        [hashtable]$Measurements,
+        [string[]]$Evidence
+    )
+    if (-not (Test-SkipBlockedReasonRequired -Status $Status -Reason $Reason)) {
+        throw ("检查 {0} 的 {1} 结果必须写明原因" -f $Id, $Status)
+    }
+    if ($null -eq $Measurements) { $Measurements = @{} }
+    if ($null -eq $Evidence) { $Evidence = @() }
+    $State.Checks.Add([ordered]@{
+        id = $Id
+        title = $Title
+        spec_ref = $SpecRef
+        tier = $Tier
+        status = $Status
+        reason = $Reason
+        detail = $Detail
+        measurements = [ordered]@{}
+        evidence = @()
+    })
+    $entry = $State.Checks[$State.Checks.Count - 1]
+    foreach ($key in $Measurements.Keys) { $entry.measurements[$key] = $Measurements[$key] }
+    $entry.evidence = @($Evidence)
+}
+
+function Write-EvidenceFile {
+    # 写 UTF-8（无 BOM）文本证据；超限截头并记 truncation 标记（D7）
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [int]$MaxBytes = 0
+    )
+    if ($MaxBytes -le 0) { $MaxBytes = $script:MaxEvidenceBytes }
+    $directory = Split-Path -Parent $Path
+    if ($directory -and -not (Test-Path -LiteralPath $directory)) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $originalBytes = $utf8.GetByteCount($Text)
+    $truncated = $false
+    if ($originalBytes -gt $MaxBytes) {
+        $truncated = $true
+        # 二分找不超限的最大字符数，再回退不完整的代理对
+        $low = 1
+        $high = $Text.Length
+        while ($low -lt $high) {
+            $mid = [int](($low + $high + 1) / 2)
+            if ($utf8.GetByteCount($Text.Substring(0, $mid)) -le $MaxBytes) { $low = $mid } else { $high = $mid - 1 }
+        }
+        $keep = $low
+        while ($keep -gt 0 -and [char]::IsHighSurrogate($Text[$keep - 1])) { $keep-- }
+        $Text = $Text.Substring(0, $keep) + ("`n...[已截断，原始 {0} 字节]" -f $originalBytes)
+    }
+    [System.IO.File]::WriteAllText($Path, $Text, $utf8)
+    return [pscustomobject]@{ File = $Path; Bytes = $originalBytes; Truncated = $truncated }
+}
+
+function Get-SummaryCounts {
+    param([Parameter(Mandatory)]$State)
+    $statuses = @($State.Checks | ForEach-Object { $_.status })
+    $countOf = { param($value) @($statuses | Where-Object { $_ -eq $value }).Count }
+    return [ordered]@{
+        total = $statuses.Count
+        pass = & $countOf 'pass'
+        fail = & $countOf 'fail'
+        skip = & $countOf 'skip'
+        blocked = & $countOf 'blocked'
+        verdict = (Get-Verdict -Statuses $statuses)
+    }
+}
+
+function ConvertTo-ReportJson {
+    # 组装最终可序列化报告对象（§4.1 逐字段）
+    param([Parameter(Mandatory)]$State)
+    $finished = Get-Date
+    $State.Harness.finished_at = (Format-UtcIso8601 -Time $finished)
+    if ($State.Harness.started_at) {
+        $start = [datetime]::Parse($State.Harness.started_at, [System.Globalization.CultureInfo]::InvariantCulture)
+        $State.Harness.duration_s = [int]($finished.ToUniversalTime() - $start.ToUniversalTime()).TotalSeconds
+    }
+    return [ordered]@{
+        schema_version = 1
+        harness = $State.Harness
+        environment = $State.Environment
+        subject = $State.Subject
+        summary = (Get-SummaryCounts -State $State)
+        checks = $State.Checks
+        manual_checks = $State.ManualChecks
+        evidence_index = $State.EvidenceIndex
+    }
+}
+
+function Save-ReportJson {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Path)
+    $report = ConvertTo-ReportJson -State $State
+    $json = ConvertTo-Json -InputObject $report -Depth 10
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $json, $utf8)
+    return $report
+}
+
+function Save-ReportMd {
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Path)
+    $summary = Get-SummaryCounts -State $State
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('# ResGuard Windows 真机验证报告')
+    $lines.Add('')
+    $lines.Add(('- 判定：**{0}**' -f $summary.verdict))
+    $lines.Add(('- 计：{0} 项（pass {1} / fail {2} / skip {3} / blocked {4}）' -f $summary.total, $summary.pass, $summary.fail, $summary.skip, $summary.blocked))
+    $lines.Add(('- harness：{0} v{1}（mode {2} / tier {3}）' -f $State.Harness.name, $State.Harness.version, $State.Harness.mode, $State.Harness.tier))
+    $lines.Add('')
+    $lines.Add('## 检查明细')
+    $lines.Add('')
+    $lines.Add('| id | tier | 状态 | 检查项 | 原因/详情 |')
+    $lines.Add('|---|---|---|---|---|')
+    foreach ($check in $State.Checks) {
+        $note = $check.reason
+        if (-not $note) { $note = $check.detail }
+        $note = ($note -replace '\|', '／' -replace "`r?`n", ' ')
+        $lines.Add(('| {0} | {1} | {2} | {3} | {4} |' -f $check.id, $check.tier, $check.status, $check.title, $note))
+    }
+    $lines.Add('')
+    $lines.Add('## 失败与未判定项详情')
+    foreach ($check in $State.Checks) {
+        if ($check.status -eq 'pass') { continue }
+        $lines.Add('')
+        $lines.Add(('### {0}（{1}）' -f $check.id, $check.status))
+        if ($check.reason) { $lines.Add(('- 原因：{0}' -f $check.reason)) }
+        if ($check.detail) { $lines.Add(('- 详情：{0}' -f $check.detail)) }
+        if ($check.evidence.Count -gt 0) { $lines.Add(('- 证据：{0}' -f ($check.evidence -join ', '))) }
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, ($lines -join "`n") + "`n", $utf8)
+}
+
+function Save-ManualChecksMd {
+    # manual_checks 固定写入；有 real-manual 检查时提示人工执行（规格 §4.1）
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Path)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('# 人工检查项')
+    $lines.Add('')
+    if ($State.ManualChecks.Count -eq 0) {
+        $lines.Add('（本次运行无人工检查项。）')
+    }
+    else {
+        foreach ($item in $State.ManualChecks) {
+            $lines.Add(('## {0} {1}' -f $item.id, $item.title))
+            $lines.Add('')
+            $lines.Add($item.how_to)
+            $lines.Add('')
+        }
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, ($lines -join "`n") + "`n", $utf8)
+}
+
+function Invoke-ReportSelfTests {
+    # SelfTest 断言（规格 §4 判定矩阵、skip/blocked 必须带原因、截断标记、UTC 格式）
+    $results = New-Object System.Collections.Generic.List[object]
+    $assert = {
+        param($Name, $Condition, $Detail)
+        $results.Add([pscustomobject]@{ Name = $Name; Pass = [bool]$Condition; Detail = $Detail })
+    }
+
+    # 判定矩阵（规格 §4.2）
+    & $assert 'verdict: 任一 fail 即 fail' ((Get-Verdict -Statuses @('pass', 'fail', 'pass')) -eq 'fail')
+    & $assert 'verdict: 全 pass 即 pass' ((Get-Verdict -Statuses @('pass', 'pass')) -eq 'pass')
+    & $assert 'verdict: pass + skip/blocked = pass_with_skips' ((Get-Verdict -Statuses @('pass', 'skip', 'blocked')) -eq 'pass_with_skips')
+    & $assert 'verdict: 无 pass 无 fail = inconclusive' ((Get-Verdict -Statuses @('skip', 'blocked')) -eq 'inconclusive')
+    & $assert 'verdict: 空 = inconclusive' ((Get-Verdict -Statuses @()) -eq 'inconclusive')
+    & $assert 'verdict: fail 优先于 skip/blocked' ((Get-Verdict -Statuses @('fail', 'skip')) -eq 'fail')
+
+    # skip/blocked 必须带原因
+    & $assert 'skip 无原因被拒' (-not (Test-SkipBlockedReasonRequired -Status 'skip' -Reason ''))
+    & $assert 'blocked 空白原因被拒' (-not (Test-SkipBlockedReasonRequired -Status 'blocked' -Reason '  '))
+    & $assert 'blocked 有原因放行' (Test-SkipBlockedReasonRequired -Status 'blocked' -Reason '需管理员')
+    & $assert 'pass 不要求原因' (Test-SkipBlockedReasonRequired -Status 'pass' -Reason '')
+
+    # Add-Result：组装与护栏
+    $state = New-ReportState -Mode 'Report' -Tier 'ci'
+    Add-Result -State $state -Id 'C0a' -Title 'exe 指纹' -SpecRef 'C0a' -Tier 'ci' -Status 'pass' -Measurements @{ sha256 = 'ab12' } -Evidence @('evidence/c0a.txt')
+    Add-Result -State $state -Id 'C2a' -Title '安装' -SpecRef 'C2a' -Tier 'ci' -Status 'skip' -Reason '服务组被挡'
+    $summary = Get-SummaryCounts -State $state
+    & $assert 'summary 统计正确' ($summary.total -eq 2 -and $summary.pass -eq 1 -and $summary.skip -eq 1)
+    & $assert 'summary verdict 正确' ($summary.verdict -eq 'pass_with_skips')
+    & $assert 'measurements 落位' ($state.Checks[0].measurements.sha256 -eq 'ab12')
+    & $assert 'evidence 落位' ($state.Checks[0].evidence[0] -eq 'evidence/c0a.txt')
+    $rejected = $false
+    try { Add-Result -State $state -Id 'X9' -Title 'x' -Tier 'ci' -Status 'blocked' -Reason '' } catch { $rejected = $true }
+    & $assert 'Add-Result blocked 无原因抛错' $rejected
+
+    # Write-EvidenceFile：截断与标记
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('rg-verify-selftest-{0}.txt' -f [guid]::NewGuid().ToString('N'))
+    try {
+        $big = ('x' * 700) + "`n" + ('y' * 700)
+        $written = Write-EvidenceFile -Path $tmp -Text $big -MaxBytes 512
+        $content = [System.IO.File]::ReadAllText($tmp)
+        & $assert '证据超限被截断' ($written.Truncated -and $written.Bytes -eq 1401)
+        & $assert '截断后不超上限' ([System.IO.File]::ReadAllBytes($tmp).Length -le 512)
+        & $assert '截断标记在文中' ($content.Contains('[已截断'))
+        $small = Write-EvidenceFile -Path $tmp -Text 'abc' -MaxBytes 512
+        & $assert '小文件不截断' (-not $small.Truncated)
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+
+    # UTC ISO8601
+    $stamp = Format-UtcIso8601 -Time ([datetime]::new(2026, 12, 18, 9, 30, 0, [datetimekind]::Utc))
+    & $assert 'UTC ISO8601 格式' ($stamp -eq '2026-12-18T09:30:00Z')
+
+    return $results
+}
+
+Export-ModuleMember -Function @(
+    'Format-UtcIso8601',
+    'Test-SkipBlockedReasonRequired',
+    'Get-Verdict',
+    'New-ReportState',
+    'Add-Result',
+    'Write-EvidenceFile',
+    'Get-SummaryCounts',
+    'ConvertTo-ReportJson',
+    'Save-ReportJson',
+    'Save-ReportMd',
+    'Save-ManualChecksMd',
+    'Invoke-ReportSelfTests'
+)
