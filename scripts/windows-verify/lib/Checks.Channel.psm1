@@ -169,6 +169,7 @@ function Invoke-C1aSystemPipeAcl {
     # C1a（规格 §3 C1 行，D3）：系统管道在服务 RUNNING 时存在（判定面）；ACL 只采证不判死——
     # SDDL 形状（Test-SystemPipeSddl）进 measurements/evidence 供人工复核。
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $svc = Get-ResguardService
     $serviceRunning = ($svc -and $svc.State -eq 'Running')
     if (-not $serviceRunning) {
@@ -193,15 +194,16 @@ function Invoke-C1aSystemPipeAcl {
         }
     }
     if ($names.Count -eq 0) {
-        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'fail' -Reason '服务 RUNNING 但 \\.\pipe\resguard 不在管道列表' -Measurements $measurements -Evidence $evidence
+        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'fail' -Reason '服务 RUNNING 但 \\.\pipe\resguard 不在管道列表' -Measurements $measurements -Evidence $evidence -StartedAt $checkStartedAt
         return
     }
-    Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'pass' -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'pass' -Measurements $measurements -Evidence $evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C1bOwnStatus {
     # C1b：当前用户 status --json → Ok 且 platform.os=windows（服务拓扑走系统管道，前台拓扑走自己的管道）
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $answer = Wait-PipeAnswer -ExePath $Ctx.ExePath -TimeoutSeconds 20
     $measurements = @{ ok = $answer.Ok }
     $status = 'fail'
@@ -211,7 +213,7 @@ function Invoke-C1bOwnStatus {
         if ($answer.Status.platform.os -ieq 'windows') { $status = 'pass'; $reason = '' }
         else { $reason = "platform.os 是 $($answer.Status.platform.os)，期望 windows" }
     }
-    Add-Result -State $Ctx.State -Id 'C1b' -Title 'status 拿到应答且 os=windows' -SpecRef 'windows-step1 §11 / C1b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C1b' -Title 'status 拿到应答且 os=windows' -SpecRef 'windows-step1 §11 / C1b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C1cSecondUserIsolation {
