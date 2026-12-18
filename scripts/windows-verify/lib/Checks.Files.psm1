@@ -46,13 +46,17 @@ function Wait-HttpEnabled {
 
 function Invoke-C5aWriteBackLock {
     # C5a：占住配置文件（FileShare.Read）→ http off → 不悬挂、退出 0、内存生效（http.enabled=false
-    # + overridden=true）、文件字节不变、/api/events 有 error 事件（文案含「写回配置文件失败」）；
-    # 释放 → http on → 落盘 http_enabled=true、overridden 清。全程 ≤30 秒不悬挂。
+    # + overridden=true）、文件字节不变；释放 → http on → 落盘 http_enabled=true、overridden 清、
+    # 监听恢复 → /api/events 有 error 事件（文案含「写回配置文件失败」）。全程 ≤30 秒不悬挂。
+    # 事件查询必须在监听恢复之后：锁相里 http off 已把监听停了，那时查 /api/events 必然连不上
+    #（第八轮 CI 抓到：events_has_write_error 恒假，事件其实已经写进 store）。
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $measurements = @{}
     $status = 'fail'
     $reason = ''
     $evidence = @($Ctx.Evidence)
+    $base = "http://127.0.0.1:$($Ctx.HttpPort)"
     $fileStream = $null
     try {
         # 基线：先 http on，把状态拨到「文件与内存一致、开着」
@@ -92,19 +96,10 @@ function Invoke-C5aWriteBackLock {
             $measurements.locked_http_overridden = $live.Status.http.overridden
             $after = Get-ConfigFingerprint -Path $Ctx.ConfigPath
             $measurements.file_unchanged = ($after -eq $before)
-            $eventsBody = ''
-            $events = Invoke-HttpApi -Url "http://127.0.0.1:$($Ctx.HttpPort)/api/events"
-            if ($events.Ok) { $eventsBody = $events.Body }
-            $measurements.events_has_write_error = ($eventsBody -match '写回配置文件失败')
-            if ($Ctx.EvidenceDir) {
-                Write-EvidenceFile -Path (Join-Path $Ctx.EvidenceDir 'events-c5a.txt') -Text $eventsBody | Out-Null
-                $evidence = @($Ctx.Evidence) + @('evidence/events-c5a.txt')
-            }
             if (-not $live.Ok) { $reason = '锁文件时 status 拿不到应答' }
             elseif ($live.Status.http.enabled -ne $false) { $reason = '锁文件时修改没有在内存里生效（http.enabled 应为 false）' }
             elseif ($live.Status.http.overridden -ne $true) { $reason = '写回失败但 http.overridden 没置 true' }
             elseif ($after -ne $before) { $reason = '锁着文件居然文件字节变了' }
-            elseif (-not $measurements.events_has_write_error) { $reason = '/api/events 里没有「写回配置文件失败」error 事件' }
             else {
                 # 释放句柄 → 再写回 → 落盘 + overridden 清
                 $fileStream.Dispose()
@@ -119,7 +114,35 @@ function Invoke-C5aWriteBackLock {
                 elseif (-not $writtenBack) { $reason = '解锁后 10 秒文件没写回 http_enabled = true' }
                 elseif (-not $clean.Ok) { $reason = '解锁后 status 拿不到应答' }
                 elseif ($clean.Status.http.overridden -ne $false) { $reason = '落盘后 http.overridden 没清回 false' }
-                else { $status = 'pass' }
+                else {
+                    # 等监听恢复（有界），再查事件：写回失败的 error 事件应还在 store 里
+                    $listenerUp = $false
+                    $listenerDeadline = (Get-Date).AddSeconds(10)
+                    while ((Get-Date) -lt $listenerDeadline) {
+                        $probe = Invoke-HttpApi -Url "$base/api/status"
+                        if ($probe.Ok) { $listenerUp = $true; break }
+                        Start-Sleep -Milliseconds 500
+                    }
+                    $measurements.listener_recovered = $listenerUp
+                    $eventsBody = ''
+                    if ($listenerUp) {
+                        $events = Invoke-HttpApi -Url "$base/api/events"
+                        $measurements.events_ok = $events.Ok
+                        if ($events.Ok) { $eventsBody = $events.Body }
+                        $measurements.events_has_write_error = ($eventsBody -match '写回配置文件失败')
+                    }
+                    else {
+                        $measurements.events_ok = $false
+                        $measurements.events_has_write_error = $false
+                        $reason = '解锁后 10 秒 HTTP 监听没恢复，/api/events 查不了'
+                    }
+                    if ($Ctx.EvidenceDir) {
+                        Write-EvidenceFile -Path (Join-Path $Ctx.EvidenceDir 'events-c5a.txt') -Text $eventsBody | Out-Null
+                        $evidence = @($Ctx.Evidence) + @('evidence/events-c5a.txt')
+                    }
+                    if ($listenerUp -and -not $measurements.events_has_write_error) { $reason = '/api/events 里没有「写回配置文件失败」error 事件（监听恢复后查询，见 evidence/events-c5a.txt）' }
+                    elseif ($listenerUp) { $status = 'pass' }
+                }
             }
         }
     }
@@ -138,13 +161,17 @@ function Invoke-C5aWriteBackLock {
             catch { }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C5bServiceStoreDefault {
     # C5b：harness 配置不含 [store] path → 服务实例默认 store 落 %ProgramData%\resguard\history.db
     # 且 store_degraded==false。预检快照决定收尾是否登记清理。
+    # fail 时顺带记候选落点（systemprofile 的 LOCALAPPDATA、harness 进程的 LOCALAPPDATA）：
+    # 落点由 daemon 进程环境决定（D9 注释假定服务下 LOCALAPPDATA 缺失退 %ProgramData%，
+    # 若 SYSTEM 环境实际带 LOCALAPPDATA 就落 systemprofile——C5d 的 system-env.txt 裁决）
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $storePath = Get-DefaultStorePath -ProgramDataDir $env:ProgramData
     $walPath = "$storePath-wal"
     $shmPath = "$storePath-shm"
@@ -165,7 +192,15 @@ function Invoke-C5bServiceStoreDefault {
             Start-Sleep -Milliseconds 1000
         }
         $measurements.store_exists = $exists
-        if (-not $exists) { $reason = "服务跑起来了但默认 store 没出现：$storePath" }
+        if (-not $exists) {
+            $reason = "服务跑起来了但默认 store 没出现：$storePath"
+            $candidates = @()
+            if ($env:SystemRoot) { $candidates += ,@('systemprofile_localappdata', (Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\resguard\history.db')) }
+            if ($env:LOCALAPPDATA) { $candidates += ,@('admin_ctx_localappdata', (Join-Path $env:LOCALAPPDATA 'resguard\history.db')) }
+            foreach ($candidate in $candidates) {
+                $measurements["exists_$($candidate[0])"] = (Test-Path -LiteralPath $candidate[1])
+            }
+        }
         elseif ($degraded -ne $false) { $reason = "store_degraded 是 $degraded，期望 false" }
         else { $status = 'pass' }
     }
@@ -175,7 +210,7 @@ function Invoke-C5bServiceStoreDefault {
         Register-CreatedPath -Path $shmPath
         Register-CreatedPath -Path $storePath
     }
-    Add-Result -State $Ctx.State -Id 'C5b' -Title '服务账户 store 默认路径' -SpecRef 'windows-step1 §11 / C5b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C5b' -Title '服务账户 store 默认路径' -SpecRef 'windows-step1 §11 / C5b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C5cSystemConfigMarker {
@@ -183,14 +218,15 @@ function Invoke-C5cSystemConfigMarker {
     # --config 安装 → service start → status 报 37（证明安装预检的 ProgramData 解析与默认路径契约）。
     # 已存在 → skip（不改用户的真实配置、也不拿它跑）。结束删标记文件并还原服务状态。
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $systemConfig = Join-Path $env:ProgramData 'resguard\config.toml'
     $measurements = @{ system_config = $systemConfig }
     if (-not $env:ProgramData) {
-        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status 'skip' -Reason '%ProgramData% 没设' -Measurements $measurements -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status 'skip' -Reason '%ProgramData% 没设' -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
         return
     }
     if (Test-Path -LiteralPath $systemConfig) {
-        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status 'skip' -Reason '系统级配置已存在：不改用户的真实配置、也不拿它跑' -Measurements $measurements -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status 'skip' -Reason '系统级配置已存在：不改用户的真实配置、也不拿它跑' -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
         return
     }
     $status = 'fail'
@@ -255,7 +291,7 @@ function Invoke-C5cSystemConfigMarker {
         }
         catch { }
     }
-    Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C5dSystemEnvEvidence {
