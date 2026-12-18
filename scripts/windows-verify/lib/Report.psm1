@@ -121,6 +121,22 @@ function Add-Result {
     $entry.evidence = @($Evidence)
 }
 
+function Add-EvidenceToCheck {
+    # 采集器写的证据文件归属到既有检查行（条目 20 第 D 项：检查行 evidence 列具体文件名，
+    # 不再泛写 evidence/）。采集发生在检查行落位之后（C2 窗口快照/收尾快照），由编排侧把
+    # 采集器返回的文件名追加到对应行。只追加不覆盖；行不存在或清单为空则不动。
+    param(
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)][string]$Id,
+        [AllowEmptyCollection()][string[]]$Files
+    )
+    $row = @(@($State.Checks | Where-Object { $_.id -eq $Id }) | Select-Object -First 1)
+    if (-not $row) { return }
+    $files = @(@($Files) | Where-Object { $_ })
+    if ($files.Count -eq 0) { return }
+    $row.evidence = @(@($row.evidence | Where-Object { $_ }) + $files)
+}
+
 function Write-EvidenceFile {
     # 写 UTF-8（无 BOM）文本证据；超限截头并记 truncation 标记（D7）
     param(
@@ -297,6 +313,13 @@ function Invoke-ReportSelfTests {
     & $assert 'summary verdict 正确' ($summary.verdict -eq 'pass_with_skips')
     & $assert 'measurements 落位' ($state.Checks[0].measurements.sha256 -eq 'ab12')
     & $assert 'evidence 落位' ($state.Checks[0].evidence[0] -eq 'evidence/c0a.txt')
+    # Add-EvidenceToCheck：采集器证据归属到检查行（条目 20 第 D 项）
+    Add-EvidenceToCheck -State $state -Id 'C2a' -Files @('evidence/final-sc.txt', 'evidence/final-events.txt')
+    & $assert 'evidence 归属: 追加不覆盖' ((@($state.Checks | Where-Object { $_.id -eq 'C2a' })[0].evidence).Count -eq 2 -and (@($state.Checks | Where-Object { $_.id -eq 'C2a' })[0].evidence)[0] -eq 'evidence/final-sc.txt')
+    Add-EvidenceToCheck -State $state -Id 'C2a' -Files @()
+    & $assert 'evidence 归属: 空清单不动' ((@($state.Checks | Where-Object { $_.id -eq 'C2a' })[0].evidence).Count -eq 2)
+    Add-EvidenceToCheck -State $state -Id 'N9' -Files @('evidence/x.txt')
+    & $assert 'evidence 归属: 行不存在不建行不炸' (@($state.Checks).Count -eq 2)
     # started_at/duration_ms：给了 StartedAt 记录、没给留空（§4.1）
     & $assert 'timing: 给了 StartedAt 记录' (($null -ne $state.Checks[0].started_at) -and ($state.Checks[0].duration_ms -ge 0))
     & $assert 'timing: 没给留空' (($null -eq $state.Checks[1].started_at) -and ($null -eq $state.Checks[1].duration_ms))
@@ -357,6 +380,7 @@ Export-ModuleMember -Function @(
     'Get-Verdict',
     'New-ReportState',
     'Add-Result',
+    'Add-EvidenceToCheck',
     'Write-EvidenceFile',
     'Get-EvidenceTruncationMap',
     'Get-SummaryCounts',

@@ -162,6 +162,7 @@ function Invoke-C5aWriteBackLock {
                 $configDir = Split-Path -Parent $Ctx.ConfigPath
                 $listing = @(Get-ChildItem -LiteralPath $configDir -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
                 Write-EvidenceFile -Path (Join-Path $Ctx.EvidenceDir 'config-dir-listing.txt') -Text ($listing -join "`n") | Out-Null
+                $evidence = @($evidence) + @('evidence/config-dir-listing.txt')
             }
             catch { }
         }

@@ -181,7 +181,9 @@ $ctx = @{
     EvidenceDir = $evidenceDir
     HttpPort = $port
     State = $state
-    Evidence = @('evidence/')
+    # 条目 20 第 D 项：不再泛写 'evidence/' 占位——检查行 evidence 只列具体文件名
+    #（检查内写证据的自己带名单，采集器写的由编排侧 Add-EvidenceToCheck 归属）
+    Evidence = @()
     ReportStart = $reportStart
     SecondAccount = $SecondAccount
     Credential = $null
@@ -365,7 +367,9 @@ try {
                 Invoke-C2dEventsExist -Ctx $ctx
                 Invoke-C2eEventMessageClean -Ctx $ctx
                 # C2 窗口取证（服务活着时）：事件/管道/进程/sc 快照（第八轮前根本没人调它，evidence 是空的）
-                [void](Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'c2e')
+                $c2eEvidence = Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'c2e'
+                # 快照归属到 C2e 行（条目 20 第 D 项：检查行 evidence 列具体文件名）
+                Add-EvidenceToCheck -State $state -Id 'C2e' -Files $c2eEvidence
                 # 服务活着 + HTTP 还开着（harness 配置 http_enabled=true）的窗口：C1/C3/C4/C5a/C5b
                 Invoke-C1aSystemPipeAcl -Ctx $ctx
                 Invoke-C1bOwnStatus -Ctx $ctx
@@ -381,8 +385,10 @@ try {
                 Invoke-C2hUninstall -Ctx $ctx
                 # 服务不在窗口：C5c（自带安装/卸载），C5d 条件
                 Invoke-C5cSystemConfigMarker -Ctx $ctx
-                # 收尾取证：停止/卸载/C5c 之后的最终 SCM 状态
-                [void](Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'final')
+                # 收尾取证：停止/卸载/C5c 之后的最终 SCM 状态；快照归属到 C2h/C5c（条目 20 第 D 项）
+                $finalEvidence = Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'final'
+                Add-EvidenceToCheck -State $state -Id 'C2h' -Files $finalEvidence
+                Add-EvidenceToCheck -State $state -Id 'C5c' -Files $finalEvidence
                 $bFailed = @($state.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
                 $cFailed = @($state.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
                 if ($bFailed -or $cFailed) {
@@ -427,31 +433,40 @@ finally {
 }
 
 # ---------- 报告与产物 ----------
+# harness.log 在索引定稿前写完（判定/新失败/已知集日志先行）——索引记录的字节数才与落盘一致（条目 20 第 B 项）
 Emit-PendingChecks -State $state -Emitted ([ref]$emitted)
+$summaryNow = Get-SummaryCounts -State $state
 if ($Mode -eq 'Direct') {
-    $summaryNow = Get-SummaryCounts -State $state
     Write-Output (ConvertTo-JsonlEvent -Object ([ordered]@{ type = 'verdict'; verdict = $summaryNow.verdict; summary = $summaryNow }))
 }
+Log-Step ("判定：{0}" -f $summaryNow.verdict)
 
-$report = Save-ReportJson -State $state -Path (Join-Path $OutputDir 'report.json')
+# 退出码判定提前算好、日志先落盘（§4.2 + D4 实现注记）；exit 本体在产物齐套之后
+$knownIds = @()
+if ($KnownFail) {
+    $knownIds = @($KnownFail -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+$unknownFails = @($state.Checks | Where-Object { $_.status -eq 'fail' -and $knownIds -notcontains $_.id })
+if ($unknownFails.Count -gt 0) {
+    Log-Step ("新失败：{0}" -f (($unknownFails | ForEach-Object { $_.id }) -join ', '))
+}
+elseif ($summaryNow.verdict -eq 'fail') {
+    Log-Step ("失败全在已知集（{0}）：退出码按 0" -f ($knownIds -join ', '))
+}
+
 Save-ReportMd -State $state -Path (Join-Path $OutputDir 'report.md')
 Save-ManualChecksMd -State $state -Path (Join-Path $OutputDir 'manual-checks.md')
-Log-Step ("判定：{0}" -f $report.summary.verdict)
 
-# zip（<5 MB 期望；超限记进 evidence_index 注记，不判）
+# evidence_index（§4.1：file/bytes/truncated——第八轮前字段名是 path、没有 truncated）。
+# report.json 与 zip 不入索引：索引本身在 report.json 里，写索引必改其字节数（自指不可自洽）；
+# zip 又含 report.json，同理。§4.1 样例本就只列 evidence/* 文件。system-env-raw.tmp 防御性排除
+# （C5d 的原始转储不该存在，见 Checks.Files.psm1）。
 $zipName = "resguard-windows-verify-{0}.zip" -f (Get-Date -Format 'yyyyMMdd-HHmmss')
-$zipPath = Join-Path $OutputDir $zipName
-try {
-    Compress-Archive -Path (Join-Path $OutputDir 'report.json'), (Join-Path $OutputDir 'report.md'), (Join-Path $OutputDir 'manual-checks.md'), (Join-Path $OutputDir 'manual-config.toml'), (Join-Path $OutputDir 'evidence') -DestinationPath $zipPath -Force
-}
-catch {
-    Log-Step ("zip 失败：{0}" -f $_.Exception.Message)
-}
-
-# evidence_index（§4.1：file/bytes/truncated——第八轮前字段名是 path、没有 truncated）
 $indexEntries = @()
 $truncMap = Get-EvidenceTruncationMap
+$excludedFromIndex = @('report.json', $zipName, 'system-env-raw.tmp')
 foreach ($file in (Get-ChildItem -Path $OutputDir -File -ErrorAction SilentlyContinue)) {
+    if ($excludedFromIndex -contains $file.Name) { continue }
     $indexEntries += [ordered]@{ file = $file.Name; bytes = $file.Length; truncated = $false }
 }
 if (Test-Path -LiteralPath $evidenceDir) {
@@ -463,22 +478,23 @@ if (Test-Path -LiteralPath $evidenceDir) {
 }
 $state.EvidenceIndex.Clear()
 foreach ($entry in $indexEntries) { $state.EvidenceIndex.Add($entry) }
-# 重新落一次 json（evidence_index 已补全）
+
+# report.json 只写一次（带终版索引）——zip 打的就是这一份，不再出现 zip 内旧版无索引 report.json 的不一致
 [void](Save-ReportJson -State $state -Path (Join-Path $OutputDir 'report.json'))
 
+# zip（<5 MB 期望；超限记进 evidence_index 注记，不判）。失败只上控制台：harness.log 已定稿，
+# 索引之后不再写入（条目 20 第 B 项）
+$zipPath = Join-Path $OutputDir $zipName
+try {
+    Compress-Archive -Path (Join-Path $OutputDir 'report.json'), (Join-Path $OutputDir 'report.md'), (Join-Path $OutputDir 'manual-checks.md'), (Join-Path $OutputDir 'manual-config.toml'), (Join-Path $OutputDir 'evidence') -DestinationPath $zipPath -Force
+}
+catch {
+    Write-Host ("zip 失败：{0}" -f $_.Exception.Message)
+}
+
 # ---------- 退出码（§4.2 + D4 实现注记） ----------
-$verdict = $report.summary.verdict
-if ($verdict -eq 'inconclusive') { exit 2 }
-$knownIds = @()
-if ($KnownFail) {
-    $knownIds = @($KnownFail -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-}
-$unknownFails = @($state.Checks | Where-Object { $_.status -eq 'fail' -and $knownIds -notcontains $_.id })
+if ($summaryNow.verdict -eq 'inconclusive') { exit 2 }
 if ($unknownFails.Count -gt 0) {
-    Log-Step ("新失败：{0}" -f (($unknownFails | ForEach-Object { $_.id }) -join ', '))
     exit 1
-}
-if ($verdict -eq 'fail') {
-    Log-Step ("失败全在已知集（{0}）：退出码按 0" -f ($knownIds -join ', '))
 }
 exit 0

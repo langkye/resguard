@@ -449,6 +449,7 @@ function Invoke-C2gStop {
     $measurements = @{ exit_code = $raw.ExitCode }
     $status = 'fail'
     $reason = ''
+    $evidence = @()
     if ($raw.ExitCode -ne 0) {
         $reason = "service stop 退出码 $($raw.ExitCode)（期望 0）"
         $measurements.stderr = $raw.Stderr.Trim()
@@ -485,6 +486,7 @@ function Invoke-C2gStop {
         }
         if ($Ctx.EvidenceDir) {
             Write-EvidenceFile -Path (Join-Path $Ctx.EvidenceDir 'c2g-stop-diag.txt') -Text ($diagLines -join "`n") | Out-Null
+            $evidence = @('evidence/c2g-stop-diag.txt')
         }
     }
     else {
@@ -511,7 +513,7 @@ function Invoke-C2gStop {
             else { $status = 'pass' }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2g' -Title '服务停止：CLI 退出 0、Stopped、系统管道消失' -SpecRef 'windows-step1 §11 / C2g' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
+    Add-Result -State $Ctx.State -Id 'C2g' -Title '服务停止：CLI 退出 0、Stopped、系统管道消失' -SpecRef 'windows-step1 §11 / C2g' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C2hUninstall {
