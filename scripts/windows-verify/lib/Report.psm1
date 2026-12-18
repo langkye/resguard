@@ -194,7 +194,7 @@ function Save-ReportMd {
         $lines.Add(('### {0}（{1}）' -f $check.id, $check.status))
         if ($check.reason) { $lines.Add(('- 原因：{0}' -f $check.reason)) }
         if ($check.detail) { $lines.Add(('- 详情：{0}' -f $check.detail)) }
-        if ($check.evidence.Count -gt 0) { $lines.Add(('- 证据：{0}' -f ($check.evidence -join ', '))) }
+        if (@($check.evidence).Count -gt 0) { $lines.Add(('- 证据：{0}' -f (@($check.evidence) -join ', '))) }
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($Path, ($lines -join "`n") + "`n", $utf8)

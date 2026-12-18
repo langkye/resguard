@@ -156,10 +156,10 @@ function Invoke-PanelChecksSelfTests {
     $html = '<link rel="icon" href="data:,"><link href="/vendor/uplot.min.css" rel="stylesheet"><link href="/style.css" rel="stylesheet">' +
         '<script src="https://cdn.example.com/x.js"></script><script src="/vendor/uplot.iife.min.js"></script>' +
         '<script type="module" src="/app.mjs"></script><a href="#top">top</a><a href="//example.com/x">ext</a>'
-    $paths = Get-AssetPaths -Html $html
+    $paths = @(Get-AssetPaths -Html $html)
     & $assert '资产路径: 4 条本站引用' ($paths.Count -eq 4 -and $paths[0] -eq '/vendor/uplot.min.css' -and $paths[3] -eq '/app.mjs')
     & $assert '资产路径: data:/https/#/// 全跳过' (-not (@($paths | Where-Object { $_ -match '^(https?:|data:|//|#)' })).Count)
-    & $assert '资产路径: 空 HTML 给空' ((Get-AssetPaths -Html '').Count -eq 0)
+    & $assert '资产路径: 空 HTML 给空' (@(Get-AssetPaths -Html '').Count -eq 0)
 
     # Test-CspHeader：常量一致/不一致
     & $assert 'CSP: 与常量一致判过' (Test-CspHeader -Header "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")

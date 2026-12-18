@@ -332,8 +332,8 @@ try {
                 Invoke-C2hUninstall -Ctx $ctx
                 # 服务不在窗口：C5c（自带安装/卸载），C5d 条件
                 Invoke-C5cSystemConfigMarker -Ctx $ctx
-                $bFailed = ($state.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
-                $cFailed = ($state.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
+                $bFailed = @($state.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
+                $cFailed = @($state.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
                 if ($bFailed -or $cFailed) {
                     Invoke-C5dSystemEnvEvidence -Ctx $ctx
                 }

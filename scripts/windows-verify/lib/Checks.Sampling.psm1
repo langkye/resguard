@@ -114,10 +114,10 @@ function Invoke-C3Group {
         try {
             Start-Sleep -Seconds 3
             $loadStart = Get-RawCounterSample -Instance '_Total'
-            $loadCoreStart = Get-CoreCounterInstances -All (Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Processor)
+            $loadCoreStart = @(Get-CoreCounterInstances -All (Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Processor))
             $loadSamples = @(Get-DaemonSampleSeries -ExePath $Ctx.ExePath -Seconds 14)
             $loadEnd = Get-RawCounterSample -Instance '_Total'
-            $loadCoreEnd = Get-CoreCounterInstances -All (Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Processor)
+            $loadCoreEnd = @(Get-CoreCounterInstances -All (Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Processor))
             $totalRefLoad = Get-CimMeanBusy -Prev $loadStart -Cur $loadEnd
             $coreRefsLoad = @()
             for ($i = 0; $i -lt $loadCoreStart.Count; $i++) {

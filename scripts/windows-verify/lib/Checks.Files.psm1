@@ -293,8 +293,8 @@ function Invoke-C5Group {
     Invoke-C5aWriteBackLock -Ctx $Ctx
     Invoke-C5bServiceStoreDefault -Ctx $Ctx
     Invoke-C5cSystemConfigMarker -Ctx $Ctx
-    $bFailed = ($Ctx.State.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
-    $cFailed = ($Ctx.State.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
+    $bFailed = @($Ctx.State.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
+    $cFailed = @($Ctx.State.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
     if ($bFailed -or $cFailed) {
         Invoke-C5dSystemEnvEvidence -Ctx $Ctx
     }
