@@ -619,20 +619,23 @@ mod windows_tests {
     use super::*;
 
     /// 服务停止通道发一次「请退出」，`next_signal` 在超时内给出 Stop。
+    /// 按 service_main 的真实顺序测（CI run 50290560071 实证的产品 bug）：先取 sender
+    ///（注册 SCM 停止处理器）再进 daemon 的 `Signals::install`。旧测试反着装（install 先行），
+    /// 恰好把 OnceLock 孤儿通道 bug 掩盖掉了——生产里停止信号发得进来才算数。
     #[test]
-    fn service_stop_wakes_the_signal_source_up() {
+    fn service_stop_reaches_the_signal_source_when_sender_taken_before_install() {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
             .block_on(async {
-                let mut signals = Signals::install().unwrap();
                 let sender = service_stop_sender();
+                let mut signals = Signals::install().unwrap();
                 sender.send(()).unwrap();
                 let event =
                     tokio::time::timeout(Duration::from_millis(100), next_signal(&mut signals))
                         .await
-                        .expect("服务停止应触发信号源");
+                        .expect("服务停止应触发信号源（sender 先于 install 的生产顺序）");
                 assert!(matches!(event, SignalEvent::Stop), "{event:?}");
             });
     }
