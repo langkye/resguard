@@ -192,6 +192,7 @@ resguard service start      # 启动（另有 stop / uninstall）
 - 安装前预检：配置文件必须存在且合法；开着负载维持的配置会被拒绝安装（Windows 第一步不支持）。
 - 服务以本地系统身份运行，本地通道是 `\\.\pipe\resguard`；日志写 Windows Event Log（源 `ResGuard`），不再打到 stderr。
 - 故障恢复：进程异常退出 2 秒后自动重启（对齐 systemd `Restart=always` / `RestartSec=2`）。
+- 运行时修改写回配置文件与 unix 是同一套「写临时文件再改名」的原子写；Windows 没有 POSIX mode 位，替换后的文件继承所在目录的 ACL（unix 上照搬原文件的 mode 位）。
 - `resguard service run` 是服务内部入口，不手动调用。
 
 ## 当前边界（如实标注）
