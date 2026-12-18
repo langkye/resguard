@@ -129,6 +129,28 @@ function Stop-BusyLoops {
     $script:BusyProcesses.Clear()
 }
 
+function Get-FreeLoopbackPort {
+    # D8：20000–40000 随机挑一个回环端口，绑定成功（=空闲）即返回并释放。
+    # 释放到 daemon 绑定之间有竞态窗口，接受（随机空间大，撞上重挑一次的概率极低）。
+    param([int]$Min = 20000, [int]$Max = 40000)
+    for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        $candidate = Get-Random -Minimum $Min -Maximum $Max
+        $listener = $null
+        try {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+            $listener.Start()
+            return $candidate
+        }
+        catch {
+            # 被占用：换一个再挑
+        }
+        finally {
+            if ($listener) { try { $listener.Stop() } catch { } }
+        }
+    }
+    throw '找不到空闲回环端口（20000–40000 试了 50 次）'
+}
+
 function Invoke-HarnessSelfTests {
     $results = New-Object System.Collections.Generic.List[object]
     $assert = {
@@ -173,6 +195,7 @@ Export-ModuleMember -Function @(
     'Get-RegistryCount',
     'Write-Utf8NoBomFile',
     'New-HarnessWorkspace',
+    'Get-FreeLoopbackPort',
     'Get-ResguardService',
     'Assert-NoExistingService',
     'Start-ForegroundDaemon',

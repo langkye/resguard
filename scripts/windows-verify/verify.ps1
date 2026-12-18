@@ -1,14 +1,15 @@
-﻿# ResGuard Windows 真机验证程序（条目 17）：入口与参数面。
+﻿# ResGuard Windows 真机验证程序（条目 17）：入口与编排。
 # 设计规格：docs/superpowers/specs/2026-12-18-windows-verify-harness-design.md
-# 本文件做参数解析与模式分派；检查编排主流程在 Task 8 落地。
+# 拓扑与顺序（规格 §7）：管理员=服务拓扑（C2a–C2f → C1a/C1b/C3/C4/C5a/C5b → C2i → C2g → C2h →
+# C5c → C5d 条件）；非管理员=前台 daemon 拓扑（C1b/C3/C4/C5a，服务组 blocked）。
 [CmdletBinding()]
 param(
     # 被测 resguard.exe；不给则从脚本目录/父目录/PATH 探测（规格 §2）
     [string]$Exe,
-    # ci=CI 冒烟子集；full=当前环境能跑的全部
+    # ci=CI 冒烟（环境自动决定 skip）；full=真机全量。tier 记入报告元数据
     [ValidateSet('ci', 'full')]
     [string]$Tier = 'full',
-    # 跨会话检查的第二本地账号（可选；不给→相关项 skip）
+    # 跨会话检查的第二本地账号（可选；不给→C1c/C1d skip）
     [string]$SecondAccount,
     # commit 指纹兜底来源（sidecar 缺席时用）
     [string]$Commit,
@@ -35,6 +36,390 @@ if ($SelfTest) {
     & (Join-Path $PSScriptRoot 'lib\SelfTest.ps1')
 }
 
-# 以下编排主流程在 Task 8 落地；骨架阶段到此为止。
-Write-Host 'resguard-windows-verify: 编排主流程尚未接入（Task 8）。'
-exit 2
+# ---------- 模块导入 ----------
+$libDir = Join-Path $PSScriptRoot 'lib'
+foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Object Name)) {
+    Import-Module -Path $moduleFile.FullName -Force
+}
+
+# ---------- 小工具 ----------
+$script:LogFile = $null
+function Log-Step {
+    param([string]$Message)
+    $line = ("[{0}] {1}" -f (Format-UtcIso8601 -Time (Get-Date)), $Message)
+    Write-Host $line
+    if ($script:LogFile) {
+        try { Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 } catch { }
+    }
+}
+
+function ConvertTo-JsonlEvent {
+    # Direct 模式：一行 JSON 事件
+    param([Parameter(Mandatory)]$Object)
+    return ((ConvertTo-Json -InputObject $Object -Depth 10 -Compress))
+}
+
+function Emit-PendingChecks {
+    # Direct 模式逐检查发 JSONL；Report 模式只推进度日志
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][ref]$Emitted)
+    while ($Emitted.Value -lt $State.Checks.Count) {
+        $check = $State.Checks[$Emitted.Value]
+        if ($Mode -eq 'Direct') {
+            Write-Output (ConvertTo-JsonlEvent -Object ([ordered]@{ type = 'check'; check = $check }))
+        }
+        else {
+            Log-Step ("{0} → {1}{2}" -f $check.id, $check.status, $(if ($check.reason) { "（$($check.reason)）" } else { '' }))
+        }
+        $Emitted.Value++
+    }
+}
+
+function Block-Check {
+    # 依存失败时把一个检查记 blocked（不跑）
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$SpecRef, [string]$Tier, [Parameter(Mandatory)][string]$Reason, [string[]]$Evidence = @())
+    Add-Result -State $State -Id $Id -Title $Title -SpecRef $SpecRef -Tier $Tier -Status 'blocked' -Reason $Reason -Evidence $Evidence
+}
+
+function Get-CheckMeta {
+    # id → (title, specRef) 速查：blocked 补记用
+    return @{
+        'C1a' = @('系统管道在服务 RUNNING 时存在 + ACL 采证', 'windows-step1 §4 / C1a')
+        'C1b' = @('status 拿到应答且 os=windows', 'windows-step1 §11 / C1b')
+        'C1c' = @('第二账号实例隔离（独立管道+独立配置）', 'windows-step1 §11 / C1c')
+        'C1d' = @('第二账号无实例时 status 清晰报错', 'windows-step1 §11 / C1d')
+        'C2a' = @('服务安装：退出 0、Auto、LocalSystem、binPath 带对配置', 'windows-step1 §11 / C2a')
+        'C2b' = @('服务启动：Running 且进程映像是被测 exe', 'windows-step1 §11 / C2b')
+        'C2c' = @('系统管道应答且实例存活', 'windows-step1 §11 / C2c')
+        'C2d' = @('Event Log 里有 ResGuard 事件', 'windows-step1 §11 / C2d')
+        'C2e' = @('事件消息语言中立可读（无本地化样板文）', 'windows-step1 §11 / C2e')
+        'C2f' = @('http off 写回服务配置且不越界用户/系统配置', 'windows-step1 §11 / C2f')
+        'C2g' = @('服务停止：CLI 退出 0、Stopped、系统管道消失', 'windows-step1 §11 / C2g')
+        'C2h' = @('服务卸载：退出 0 且服务消失', 'windows-step1 §11 / C2h')
+        'C2i' = @('服务进程被杀后故障恢复自动拉回', 'windows-step1 §11 / C2i')
+        'C3a' = @('CPU 总量对照（负载相）', 'windows-step1 §11 / C3a')
+        'C3b' = @('逐核负载对照', 'windows-step1 §11 / C3b')
+        'C3c' = @('内存字段对照', 'windows-step1 §11 / C3c')
+        'C3d' = @('页面文件对照', 'windows-step1 §11 / C3d')
+        'C4a' = @('status 文本输出关键字段齐全', 'windows-step1 §11 / C4a')
+        'C4b' = @('status --json 解析与只读 platform 字段', 'windows-step1 §11 / C4b')
+        'C4c' = @('网页经服务实例 HTTP（CSP、api/status、静态资源）', 'windows-step1 §11 / C4c')
+        'C5a' = @('原子写 sharing violation 实况', 'windows-step1 §11 / C5a')
+        'C5b' = @('服务账户 store 默认路径', 'windows-step1 §11 / C5b')
+        'C5c' = @('服务经 %ProgramData% 找系统级配置', 'windows-step1 §11 / C5c')
+    }
+}
+
+function Add-ManualChecks {
+    # 人工检查项（real-manual）：C1e/C3e/C4d/C4e，写 manual_checks + manual-checks.md
+    param([Parameter(Mandatory)]$State)
+    $state.ManualChecks.Add([ordered]@{
+        id = 'C1e'; title = '第二账号真实交互登录跑 status'
+        how_to = '用第二个本地账号真实登录（RDP 或切换用户），跑 resguard status：应答来自该账号自己的实例（resguard-<SID> 管道），文案清晰。'
+    })
+    $state.ManualChecks.Add([ordered]@{
+        id = 'C3e'; title = '任务管理器 CPU 口径人工对照'
+        how_to = '负载相期间开任务管理器：注意其 CPU% 是 utility 口径、含周期性系统活动，轻载下与采样值有出入属正常；记录两者数量级一致即可。'
+    })
+    $state.ManualChecks.Add([ordered]@{
+        id = 'C4d'; title = '网页视觉核对（浏览器）'
+        how_to = '浏览器打开报告里的 http://127.0.0.1:<端口>/：瓦片/图表渲染、三组开关各带「Windows 第一步：负载维持不可用」标记、F12 控制台无报错。'
+    })
+    $state.ManualChecks.Add([ordered]@{
+        id = 'C4e'; title = 'TUI 在 Windows 终端'
+        how_to = 'Windows 终端跑 resguard tui：布局正常、中文不乱码、q 退出后终端状态还原（清屏/光标恢复）。CI 已有管道拒绝用例兜底。'
+    })
+}
+
+# ---------- 报告目录与工作区 ----------
+$reportStart = Get-Date
+if (-not $OutputDir) {
+    $OutputDir = Join-Path $env:TEMP ("resguard-verify-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+}
+New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+$script:LogFile = Join-Path $OutputDir 'harness.log'
+Log-Step ("harness 启动（tier={0} mode={1}）" -f $Tier, $Mode)
+
+$state = New-ReportState -Mode $Mode -Tier $Tier
+$state.Harness.started_at = (Format-UtcIso8601 -Time $reportStart)
+$emitted = 0
+
+# 预检快照（C5b/C5c 清理判定、§7.1 护栏）
+$systemConfigBefore = (Test-Path -LiteralPath (Join-Path $env:ProgramData 'resguard\config.toml'))
+$storePathBefore = Get-DefaultStorePath -ProgramDataDir $env:ProgramData
+$storeExistedBefore = $false
+if ($storePathBefore -and (Test-Path -LiteralPath $storePathBefore)) { $storeExistedBefore = $true }
+$serviceExistedBefore = [bool](Get-ResguardService)
+Log-Step ("快照：system_config={0} store={1} service_existed={2}" -f $systemConfigBefore, $storeExistedBefore, $serviceExistedBefore)
+
+$port = Get-FreeLoopbackPort
+$ws = New-HarnessWorkspace -Root (Join-Path $OutputDir 'workspace') -HttpPort $port
+$ctx = @{
+    ExePath = ''
+    ConfigPath = $ws.ConfigPath
+    EvidenceDir = $ws.Evidence
+    HttpPort = $port
+    State = $state
+    Tier = $Tier
+    Evidence = @('evidence/')
+    ReportStart = $reportStart
+    SecondAccount = $SecondAccount
+    Credential = $null
+    MarkerDir = $ws.Root
+    StoreExistedBefore = $storeExistedBefore
+}
+
+$foregroundProc = $null
+$serviceTouched = $false
+
+try {
+    # ---------- C0 ----------
+    Log-Step 'C0：被测物与环境'
+    $resolvedExe = $Exe
+    if (-not $resolvedExe) {
+        $candidates = @(
+            (Join-Path $PSScriptRoot 'resguard.exe'),
+            (Join-Path (Split-Path -Parent $PSScriptRoot) 'resguard.exe'),
+            (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'resguard.exe')
+        )
+        foreach ($candidate in $candidates) {
+            if (Test-Path -LiteralPath $candidate) { $resolvedExe = $candidate; break }
+        }
+        if (-not $resolvedExe) {
+            $fromPath = Get-Command 'resguard.exe' -ErrorAction SilentlyContinue
+            if ($fromPath) { $resolvedExe = $fromPath.Source }
+        }
+    }
+    $ctx.ExePath = $resolvedExe
+    $checkMeta = Get-CheckMeta
+
+    $exeOk = $false
+    $sha256 = $null
+    if ($resolvedExe -and (Test-Path -LiteralPath $resolvedExe)) {
+        $exeOk = $true
+        $sha256 = Get-ExeSha256 -ExePath $resolvedExe
+        Add-Result -State $state -Id 'C0a' -Title 'exe 存在并记 SHA-256' -SpecRef 'C0a' -Tier 'ci' -Status 'pass' -Measurements @{ sha256 = $sha256; exe_path = $resolvedExe }
+    }
+    else {
+        Add-Result -State $state -Id 'C0a' -Title 'exe 存在并记 SHA-256' -SpecRef 'C0a' -Tier 'ci' -Status 'fail' -Reason ('找不到被测 exe（给了 "{0}"；探测过脚本目录/父目录/PATH）' -f $Exe)
+    }
+
+    if (-not $exeOk) {
+        # 没有被测物：其余全部 blocked，直接出报告
+        foreach ($id in @('C0b', 'C0c', 'C0d', 'C1a', 'C1b', 'C1c', 'C1d', 'C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a', 'C5b', 'C5c')) {
+            $meta = $checkMeta[$id]
+            Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier 'ci' -Reason '没有被测 exe（C0a 失败）'
+        }
+    }
+    else {
+        # C0b 版本探测
+        $probe = Invoke-VersionProbe -ExePath $resolvedExe
+        $versionOk = ($probe.exit_code -eq 0 -and $probe.output -match '^resguard\s+\d+\.\d+\.\d+')
+        Add-Result -State $state -Id 'C0b' -Title '版本探测' -SpecRef 'C0b' -Tier 'ci' -Status $(if ($versionOk) { 'pass' } else { 'fail' }) -Reason $(if ($versionOk) { '' } else { "退出码 $($probe.exit_code)，输出「$($probe.output)」" }) -Measurements @{ exit_code = $probe.exit_code; output = $probe.output }
+
+        # C0c sidecar 完整性
+        $commitInfo = Resolve-CommitSource -ExePath $resolvedExe -CommitParameter $Commit
+        if ($commitInfo.source -eq 'sidecar') {
+            $computed = Get-ExeSha256 -ExePath $resolvedExe
+            $match = ($computed -eq $commitInfo.sha256)
+            Add-Result -State $state -Id 'C0c' -Title 'sidecar 完整性（哈希核对）' -SpecRef 'C0c' -Tier 'ci' -Status $(if ($match) { 'pass' } else { 'fail' }) -Reason $(if ($match) { '' } else { 'sidecar 登记哈希与实测不一致：分发完整性问题' }) -Measurements @{ sidecar_sha256 = $commitInfo.sha256; computed_sha256 = $computed; commit = $commitInfo.commit; source = $commitInfo.source }
+        }
+        else {
+            Add-Result -State $state -Id 'C0c' -Title 'sidecar 完整性（哈希核对）' -SpecRef 'C0c' -Tier 'ci' -Status 'skip' -Reason $(if ($commitInfo.source -eq 'parameter') { "sidecar 不在（$($resolvedExe).sha256）；commit 取自 -Commit 参数" } else { "sidecar 不在且未给 -Commit：commit 源 none" }) -Measurements @{ source = $commitInfo.source; commit = $commitInfo.commit }
+        }
+
+        # C0d 环境前置（只记录不判）
+        $isAdmin = Test-IsAdmin
+        $session = Get-SessionInfo
+        $psVersion = Get-PowerShellVersion
+        $osFp = Get-OsFingerprint
+        Add-Result -State $state -Id 'C0d' -Title '环境前置（管理员/会话/控制台）' -SpecRef 'C0d' -Tier 'ci' -Status 'pass' -Measurements @{ is_admin = $isAdmin; session_id = $session.session_id; is_interactive = $session.is_interactive; console_input_redirected = $session.console_input_redirected }
+
+        # subject/environment 落位
+        $state.Subject = [ordered]@{ commit = $commitInfo.commit; commit_source = $commitInfo.source; sha256 = $sha256; version_output = $probe.output; exe_path = $resolvedExe }
+        $state.Environment = [ordered]@{
+            os = $osFp
+            powershell = $psVersion
+            is_admin = $isAdmin
+            session_id = $session.session_id
+            is_interactive = $session.is_interactive
+            service_existed_before = $serviceExistedBefore
+            system_config_existed_before = $systemConfigBefore
+            store_existed_before = $storeExistedBefore
+        }
+
+        # ---------- 口令（唯一入口；Direct/非交互不给） ----------
+        if ($SecondAccount -and $Mode -eq 'Report' -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+            $ctx.Credential = Get-CredentialFromConsole -AccountName $SecondAccount
+        }
+
+        if ($BootCheck) {
+            # ---------- C2j（开机自启两步法第二步） ----------
+            Log-Step '-BootCheck：只查开机自启条件'
+            Invoke-BootConditionsCheck -Ctx $ctx
+        }
+        elseif (-not $isAdmin) {
+            # ---------- 前台 daemon 拓扑（非管理员） ----------
+            Log-Step '拓扑：非管理员 → 前台 daemon'
+            foreach ($id in @('C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C1a', 'C5b', 'C5c')) {
+                $meta = $checkMeta[$id]
+                Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason '需要管理员（服务拓扑）'
+            }
+            $stderrFile = Join-Path $ws.Root 'daemon.stderr.txt'
+            $foregroundProc = Start-ForegroundDaemon -ExePath $resolvedExe -ConfigPath $ws.ConfigPath -StderrFile $stderrFile
+            Start-Sleep -Seconds 3
+            $up = Wait-PipeAnswer -ExePath $resolvedExe -TimeoutSeconds 20
+            if (-not $up.Ok) {
+                foreach ($id in @('C1b', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a')) {
+                    $meta = $checkMeta[$id]
+                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason '前台 daemon 20 秒内没起来（见 harness-config 与 daemon.stderr）'
+                }
+            }
+            else {
+                Invoke-C1bOwnStatus -Ctx $ctx
+                Invoke-C3Group -Ctx $ctx
+                Invoke-C4Group -Ctx $ctx
+                Invoke-C5aWriteBackLock -Ctx $ctx
+            }
+        }
+        else {
+            # ---------- 服务拓扑（管理员） ----------
+            Log-Step '拓扑：管理员 → 服务生命周期'
+            if ($serviceExistedBefore) {
+                # §7.1 护栏：不覆盖用户安装
+                foreach ($id in @('C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C1a', 'C5b', 'C5c')) {
+                    $meta = $checkMeta[$id]
+                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason 'SCM 已有 resguard 服务（§7.1 护栏：不覆盖用户安装）'
+                }
+                # 前台 daemon 兜底跑互不干扰的检查
+                $stderrFile = Join-Path $ws.Root 'daemon.stderr.txt'
+                $foregroundProc = Start-ForegroundDaemon -ExePath $resolvedExe -ConfigPath $ws.ConfigPath -StderrFile $stderrFile
+                Start-Sleep -Seconds 3
+                $up = Wait-PipeAnswer -ExePath $resolvedExe -TimeoutSeconds 20
+                if ($up.Ok) {
+                    Invoke-C1bOwnStatus -Ctx $ctx
+                    Invoke-C3Group -Ctx $ctx
+                    Invoke-C4Group -Ctx $ctx
+                    Invoke-C5aWriteBackLock -Ctx $ctx
+                }
+                else {
+                    foreach ($id in @('C1b', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a')) {
+                        $meta = $checkMeta[$id]
+                        Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $Tier -Reason '前台 daemon 20 秒内没起来'
+                    }
+                }
+            }
+            else {
+                $serviceTouched = $true
+                Invoke-C2aInstall -Ctx $ctx
+                Emit-PendingChecks -State $state -Emitted ([ref]$emitted)
+                Invoke-C2bStart -Ctx $ctx
+                Invoke-C2cPipeAnswer -Ctx $ctx
+                Invoke-C2dEventsExist -Ctx $ctx
+                Invoke-C2eEventMessageClean -Ctx $ctx
+                # 服务活着 + HTTP 还开着（harness 配置 http_enabled=true）的窗口：C1/C3/C4/C5a/C5b
+                Invoke-C1aSystemPipeAcl -Ctx $ctx
+                Invoke-C1bOwnStatus -Ctx $ctx
+                Invoke-C4Group -Ctx $ctx
+                Invoke-C3Group -Ctx $ctx
+                Invoke-C5aWriteBackLock -Ctx $ctx
+                Invoke-C5bServiceStoreDefault -Ctx $ctx
+                # C2f（先 on 再 off，结束时 http 关）：放这里避免把 C4c 的 HTTP 断在前头
+                Invoke-C2fHttpWriteBack -Ctx $ctx
+                # 故障恢复 → 停止 → 卸载
+                Invoke-C2iRecovery -Ctx $ctx
+                Invoke-C2gStop -Ctx $ctx
+                Invoke-C2hUninstall -Ctx $ctx
+                # 服务不在窗口：C5c（自带安装/卸载），C5d 条件
+                Invoke-C5cSystemConfigMarker -Ctx $ctx
+                $bFailed = ($state.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
+                $cFailed = ($state.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
+                if ($bFailed -or $cFailed) {
+                    Invoke-C5dSystemEnvEvidence -Ctx $ctx
+                }
+            }
+        }
+
+        # 跨会话 C1c/C1d（两拓扑都试；无账号/非交互自动 skip）
+        if (-not $BootCheck) {
+            Invoke-C1cSecondUserIsolation -Ctx $ctx
+            Invoke-C1dSecondUserNoDaemon -Ctx $ctx
+        }
+    }
+
+    # ---------- 人工检查项 ----------
+    Add-ManualChecks -State $state
+}
+catch {
+    Log-Step ("编排异常：{0}" -f $_.Exception.Message)
+    Add-Result -State $state -Id 'H1' -Title 'harness 自身异常' -SpecRef '§7' -Tier $Tier -Status 'fail' -Reason $_.Exception.Message -Detail ($_.ScriptStackTrace + '')
+}
+finally {
+    if ($foregroundProc) { Stop-Daemon -Process $foregroundProc }
+    Stop-BusyLoops
+    if ($serviceTouched) {
+        # 服务组中途断掉时兜底还原
+        try {
+            if (Get-ResguardService) {
+                [void](Invoke-Resguard -ExePath $ctx.ExePath -Arguments @('service', 'stop') -TimeoutSeconds 40)
+                [void](Invoke-Resguard -ExePath $ctx.ExePath -Arguments @('service', 'uninstall') -TimeoutSeconds 30)
+            }
+        }
+        catch { }
+    }
+    if (-not $KeepFiles) { Cleanup-Registry }
+}
+
+# ---------- 报告与产物 ----------
+Emit-PendingChecks -State $state -Emitted ([ref]$emitted)
+if ($Mode -eq 'Direct') {
+    $summaryNow = Get-SummaryCounts -State $state
+    Write-Output (ConvertTo-JsonlEvent -Object ([ordered]@{ type = 'verdict'; verdict = $summaryNow.verdict; summary = $summaryNow }))
+}
+
+$report = Save-ReportJson -State $state -Path (Join-Path $OutputDir 'report.json')
+Save-ReportMd -State $state -Path (Join-Path $OutputDir 'report.md')
+Save-ManualChecksMd -State $state -Path (Join-Path $OutputDir 'manual-checks.md')
+Log-Step ("判定：{0}" -f $report.summary.verdict)
+
+# zip（<5 MB 期望；超限记进 evidence_index 注记，不判）
+$zipName = "resguard-windows-verify-{0}.zip" -f (Get-Date -Format 'yyyyMMdd-HHmmss')
+$zipPath = Join-Path $OutputDir $zipName
+try {
+    Compress-Archive -Path (Join-Path $OutputDir 'report.json'), (Join-Path $OutputDir 'report.md'), (Join-Path $OutputDir 'manual-checks.md'), (Join-Path $OutputDir 'evidence') -DestinationPath $zipPath -Force
+}
+catch {
+    Log-Step ("zip 失败：{0}" -f $_.Exception.Message)
+}
+
+# evidence_index
+$indexEntries = @()
+foreach ($file in (Get-ChildItem -Path $OutputDir -File -ErrorAction SilentlyContinue)) {
+    $indexEntries += [ordered]@{ path = $file.Name; bytes = $file.Length }
+}
+$evidenceDirFull = Join-Path $OutputDir 'evidence'
+if (Test-Path -LiteralPath $evidenceDirFull) {
+    foreach ($file in (Get-ChildItem -Path $evidenceDirFull -File -ErrorAction SilentlyContinue)) {
+        $indexEntries += [ordered]@{ path = "evidence/$($file.Name)"; bytes = $file.Length }
+    }
+}
+$state.EvidenceIndex.Clear()
+foreach ($entry in $indexEntries) { $state.EvidenceIndex.Add($entry) }
+# 重新落一次 json（evidence_index 已补全）
+[void](Save-ReportJson -State $state -Path (Join-Path $OutputDir 'report.json'))
+
+# ---------- 退出码（§4.2 + D4 实现注记） ----------
+$verdict = $report.summary.verdict
+if ($verdict -eq 'inconclusive') { exit 2 }
+$knownIds = @()
+if ($KnownFail) {
+    $knownIds = @($KnownFail -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+$unknownFails = @($state.Checks | Where-Object { $_.status -eq 'fail' -and $knownIds -notcontains $_.id })
+if ($unknownFails.Count -gt 0) {
+    Log-Step ("新失败：{0}" -f (($unknownFails | ForEach-Object { $_.id }) -join ', '))
+    exit 1
+}
+if ($verdict -eq 'fail') {
+    Log-Step ("失败全在已知集（{0}）：退出码按 0" -f ($knownIds -join ', '))
+}
+exit 0
