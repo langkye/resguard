@@ -16,17 +16,37 @@ foreach ($moduleFile in (Get-ChildItem -Path $libDir -Filter '*.psm1' | Sort-Obj
     $module = Import-Module $moduleFile.FullName -PassThru -Force -DisableNameChecking
     $entryPoints = @($module.ExportedCommands.Keys | Where-Object { $_ -like 'Invoke-*SelfTests' } | Sort-Object)
     foreach ($entryPoint in $entryPoints) {
-        foreach ($result in (& $entryPoint)) {
-            if ($result.Pass) {
-                $totalPass++
-            }
-            else {
-                $totalFail++
-                $failedNames.Add($result.Name)
-                Write-Host ("FAIL  {0}" -f $result.Name)
-                if ($result.PSObject.Properties['Detail'] -and $result.Detail) {
-                    Write-Host ("      {0}" -f $result.Detail)
+        try {
+            foreach ($result in (& $entryPoint)) {
+                if ($result.Pass) {
+                    $totalPass++
                 }
+                else {
+                    $totalFail++
+                    $failedNames.Add($result.Name)
+                    Write-Host ("FAIL  {0}" -f $result.Name)
+                    if ($result.PSObject.Properties['Detail'] -and $result.Detail) {
+                        Write-Host ("      {0}" -f $result.Detail)
+                    }
+                }
+            }
+        }
+        catch {
+            # 异常同样计红：打出出错位置与调用栈，再继续跑后面的入口。此前遇异常一声不响地中止，
+            # 只剩一行归到 verify.ps1 的报错、没有文件行号（run 50324907240/50328219654 两次定位全靠猜）
+            $totalFail++
+            $failedNames.Add(("{0} 抛异常" -f $entryPoint))
+            Write-Host ("FAIL  {0} 抛异常：{1}" -f $entryPoint, $_.Exception.Message)
+            if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+                Write-Host ("      {0}" -f ($_.InvocationInfo.PositionMessage -replace "`r?`n", ' '))
+            }
+            if ($_.ScriptStackTrace) {
+                Write-Host ("      {0}" -f ($_.ScriptStackTrace -replace "`r?`n", ' | '))
+            }
+            $inner = $_.Exception.InnerException
+            while ($inner) {
+                Write-Host ("      inner: {0}: {1}" -f $inner.GetType().FullName, $inner.Message)
+                $inner = $inner.InnerException
             }
         }
     }
