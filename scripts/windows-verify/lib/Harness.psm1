@@ -45,20 +45,17 @@ function Write-Utf8NoBomFile {
 }
 
 function New-HarnessWorkspace {
-    # 工作区：<root>/evidence + harness-config.toml；root 记入清理登记
+    # 工作区：harness-config.toml + 登记清理；evidence 在 OutputDir 顶层（§4.3/§5），不放这里
     param(
         [Parameter(Mandatory)][string]$Root,
         [int]$HttpPort = 21437
     )
     New-Item -ItemType Directory -Path $Root -Force | Out-Null
-    $evidence = Join-Path $Root 'evidence'
-    New-Item -ItemType Directory -Path $evidence -Force | Out-Null
     $configPath = Join-Path $Root 'harness-config.toml'
     Write-Utf8NoBomFile -Path $configPath -Text (New-HarnessConfig -HttpPort $HttpPort)
     Register-CreatedPath -Path $Root
     return [pscustomobject]@{
         Root = $Root
-        Evidence = $evidence
         ConfigPath = $configPath
         HttpPort = $HttpPort
     }

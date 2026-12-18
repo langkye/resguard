@@ -144,8 +144,16 @@ if (-not $OutputDir) {
     $OutputDir = Join-Path $env:TEMP ("resguard-verify-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
-$script:LogFile = Join-Path $OutputDir 'harness.log'
+# evidence 目录在 OutputDir 顶层（§4.3/§5 产物布局）——不放 workspace，Cleanup-Registry 会把 workspace 整个删掉
+#（第八轮 CI 抓到：证据写在 workspace\evidence 里，收尾清理后 zip 与 artifact 里都没有 evidence/）
+$evidenceDir = Join-Path $OutputDir 'evidence'
+New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
+$script:LogFile = Join-Path $evidenceDir 'harness.log'
 Log-Step ("harness 启动（tier={0} mode={1}）" -f $Tier, $Mode)
+
+# §5：manual-config.toml——给人工项用的现成配置（http 固定回环端口 21437、维持全关）；
+# 两步法 C2j 的重启步也用它装服务（规格 §7.3）
+Write-Utf8NoBomFile -Path (Join-Path $OutputDir 'manual-config.toml') -Text (New-HarnessConfig -HttpPort 21437)
 
 $state = New-ReportState -Mode $Mode -Tier $Tier
 $state.Harness.started_at = (Format-UtcIso8601 -Time $reportStart)
@@ -164,7 +172,7 @@ $ws = New-HarnessWorkspace -Root (Join-Path $OutputDir 'workspace') -HttpPort $p
 $ctx = @{
     ExePath = ''
     ConfigPath = $ws.ConfigPath
-    EvidenceDir = $ws.Evidence
+    EvidenceDir = $evidenceDir
     HttpPort = $port
     State = $state
     Evidence = @('evidence/')
@@ -196,18 +204,24 @@ try {
             if ($fromPath) { $resolvedExe = $fromPath.Source }
         }
     }
+    if ($resolvedExe -and (Test-Path -LiteralPath $resolvedExe)) {
+        # 绝对化：SCM PathName 与服务进程映像都是绝对路径，相对 -Exe 比不上（第八轮 CI 抓到：
+        # C2a binary_ok=False、C2b 映像不符，全是「resguard-windows-amd64.exe」相对路径惹的）
+        $resolvedExe = (Resolve-Path -LiteralPath $resolvedExe).ProviderPath
+    }
     $ctx.ExePath = $resolvedExe
     $checkMeta = Get-CheckMeta
 
     $exeOk = $false
     $sha256 = $null
+    $c0aStart = Get-Date
     if ($resolvedExe -and (Test-Path -LiteralPath $resolvedExe)) {
         $exeOk = $true
         $sha256 = Get-ExeSha256 -ExePath $resolvedExe
-        Add-Result -State $state -Id 'C0a' -Title 'exe 存在并记 SHA-256' -SpecRef 'C0a' -Tier 'ci' -Status 'pass' -Measurements @{ sha256 = $sha256; exe_path = $resolvedExe }
+        Add-Result -State $state -Id 'C0a' -Title 'exe 存在并记 SHA-256' -SpecRef 'C0a' -Tier 'ci' -Status 'pass' -Measurements @{ sha256 = $sha256; exe_path = $resolvedExe } -StartedAt $c0aStart
     }
     else {
-        Add-Result -State $state -Id 'C0a' -Title 'exe 存在并记 SHA-256' -SpecRef 'C0a' -Tier 'ci' -Status 'fail' -Reason ('找不到被测 exe（给了 "{0}"；探测过脚本目录/父目录/PATH）' -f $Exe)
+        Add-Result -State $state -Id 'C0a' -Title 'exe 存在并记 SHA-256' -SpecRef 'C0a' -Tier 'ci' -Status 'fail' -Reason ('找不到被测 exe（给了 "{0}"；探测过脚本目录/父目录/PATH）' -f $Exe) -StartedAt $c0aStart
     }
 
     if (-not $exeOk) {
@@ -219,27 +233,30 @@ try {
     }
     else {
         # C0b 版本探测
+        $c0bStart = Get-Date
         $probe = Invoke-VersionProbe -ExePath $resolvedExe
         $versionOk = ($probe.exit_code -eq 0 -and $probe.output -match '^resguard\s+\d+\.\d+\.\d+')
-        Add-Result -State $state -Id 'C0b' -Title '版本探测' -SpecRef 'C0b' -Tier 'ci' -Status $(if ($versionOk) { 'pass' } else { 'fail' }) -Reason $(if ($versionOk) { '' } else { "退出码 $($probe.exit_code)，输出「$($probe.output)」" }) -Measurements @{ exit_code = $probe.exit_code; output = $probe.output }
+        Add-Result -State $state -Id 'C0b' -Title '版本探测' -SpecRef 'C0b' -Tier 'ci' -Status $(if ($versionOk) { 'pass' } else { 'fail' }) -Reason $(if ($versionOk) { '' } else { "退出码 $($probe.exit_code)，输出「$($probe.output)」" }) -Measurements @{ exit_code = $probe.exit_code; output = $probe.output } -StartedAt $c0bStart
 
         # C0c sidecar 完整性
+        $c0cStart = Get-Date
         $commitInfo = Resolve-CommitSource -ExePath $resolvedExe -CommitParameter $Commit
         if ($commitInfo.source -eq 'sidecar') {
             $computed = Get-ExeSha256 -ExePath $resolvedExe
             $match = ($computed -eq $commitInfo.sha256)
-            Add-Result -State $state -Id 'C0c' -Title 'sidecar 完整性（哈希核对）' -SpecRef 'C0c' -Tier 'ci' -Status $(if ($match) { 'pass' } else { 'fail' }) -Reason $(if ($match) { '' } else { 'sidecar 登记哈希与实测不一致：分发完整性问题' }) -Measurements @{ sidecar_sha256 = $commitInfo.sha256; computed_sha256 = $computed; commit = $commitInfo.commit; source = $commitInfo.source }
+            Add-Result -State $state -Id 'C0c' -Title 'sidecar 完整性（哈希核对）' -SpecRef 'C0c' -Tier 'ci' -Status $(if ($match) { 'pass' } else { 'fail' }) -Reason $(if ($match) { '' } else { 'sidecar 登记哈希与实测不一致：分发完整性问题' }) -Measurements @{ sidecar_sha256 = $commitInfo.sha256; computed_sha256 = $computed; commit = $commitInfo.commit; source = $commitInfo.source } -StartedAt $c0cStart
         }
         else {
-            Add-Result -State $state -Id 'C0c' -Title 'sidecar 完整性（哈希核对）' -SpecRef 'C0c' -Tier 'ci' -Status 'skip' -Reason $(if ($commitInfo.source -eq 'parameter') { "sidecar 不在（$($resolvedExe).sha256）；commit 取自 -Commit 参数" } else { "sidecar 不在且未给 -Commit：commit 源 none" }) -Measurements @{ source = $commitInfo.source; commit = $commitInfo.commit }
+            Add-Result -State $state -Id 'C0c' -Title 'sidecar 完整性（哈希核对）' -SpecRef 'C0c' -Tier 'ci' -Status 'skip' -Reason $(if ($commitInfo.source -eq 'parameter') { "sidecar 不在（$($resolvedExe).sha256）；commit 取自 -Commit 参数" } else { "sidecar 不在且未给 -Commit：commit 源 none" }) -Measurements @{ source = $commitInfo.source; commit = $commitInfo.commit } -StartedAt $c0cStart
         }
 
         # C0d 环境前置（只记录不判）
+        $c0dStart = Get-Date
         $isAdmin = Test-IsAdmin
         $session = Get-SessionInfo
         $psVersion = Get-PowerShellVersion
         $osFp = Get-OsFingerprint
-        Add-Result -State $state -Id 'C0d' -Title '环境前置（管理员/会话/控制台）' -SpecRef 'C0d' -Tier 'ci' -Status 'pass' -Measurements @{ is_admin = $isAdmin; session_id = $session.session_id; is_interactive = $session.is_interactive; console_input_redirected = $session.console_input_redirected }
+        Add-Result -State $state -Id 'C0d' -Title '环境前置（管理员/会话/控制台）' -SpecRef 'C0d' -Tier 'ci' -Status 'pass' -Measurements @{ is_admin = $isAdmin; session_id = $session.session_id; is_interactive = $session.is_interactive; console_input_redirected = $session.console_input_redirected } -StartedAt $c0dStart
 
         # subject/environment 落位
         $state.Subject = [ordered]@{ commit = $commitInfo.commit; commit_source = $commitInfo.source; sha256 = $sha256; version_output = $probe.output; exe_path = $resolvedExe }
@@ -269,16 +286,16 @@ try {
             Log-Step '拓扑：非管理员 → 前台 daemon'
             foreach ($id in @('C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C1a', 'C5b', 'C5c')) {
                 $meta = $checkMeta[$id]
-                Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason '需要管理员（服务拓扑）'
+                Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $meta[2] -Reason '需要管理员（服务拓扑）'
             }
-            $stderrFile = Join-Path $ws.Root 'daemon.stderr.txt'
+            $stderrFile = Join-Path $evidenceDir 'daemon.stderr.txt'
             $foregroundProc = Start-ForegroundDaemon -ExePath $resolvedExe -ConfigPath $ws.ConfigPath -StderrFile $stderrFile
             Start-Sleep -Seconds 3
             $up = Wait-PipeAnswer -ExePath $resolvedExe -TimeoutSeconds 20
             if (-not $up.Ok) {
                 foreach ($id in @('C1b', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a')) {
                     $meta = $checkMeta[$id]
-                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason '前台 daemon 20 秒内没起来（见 harness-config 与 daemon.stderr）'
+                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $meta[2] -Reason '前台 daemon 20 秒内没起来（见 harness-config 与 daemon.stderr）'
                 }
             }
             else {
@@ -295,10 +312,10 @@ try {
                 # §7.1 护栏：不覆盖用户安装
                 foreach ($id in @('C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C1a', 'C5b', 'C5c')) {
                     $meta = $checkMeta[$id]
-                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason 'SCM 已有 resguard 服务（§7.1 护栏：不覆盖用户安装）'
+                    Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $meta[2] -Reason 'SCM 已有 resguard 服务（§7.1 护栏：不覆盖用户安装）'
                 }
                 # 前台 daemon 兜底跑互不干扰的检查
-                $stderrFile = Join-Path $ws.Root 'daemon.stderr.txt'
+                $stderrFile = Join-Path $evidenceDir 'daemon.stderr.txt'
                 $foregroundProc = Start-ForegroundDaemon -ExePath $resolvedExe -ConfigPath $ws.ConfigPath -StderrFile $stderrFile
                 Start-Sleep -Seconds 3
                 $up = Wait-PipeAnswer -ExePath $resolvedExe -TimeoutSeconds 20
@@ -311,7 +328,7 @@ try {
                 else {
                     foreach ($id in @('C1b', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a')) {
                         $meta = $checkMeta[$id]
-                        Block-Check -State $state -Id $id -Title $meta[0] -SpecRef  -Tier  -Reason '前台 daemon 20 秒内没起来'
+                        Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $meta[2] -Reason '前台 daemon 20 秒内没起来'
                     }
                 }
             }
@@ -323,6 +340,8 @@ try {
                 Invoke-C2cPipeAnswer -Ctx $ctx
                 Invoke-C2dEventsExist -Ctx $ctx
                 Invoke-C2eEventMessageClean -Ctx $ctx
+                # C2 窗口取证（服务活着时）：事件/管道/进程/sc 快照（第八轮前根本没人调它，evidence 是空的）
+                [void](Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'c2e')
                 # 服务活着 + HTTP 还开着（harness 配置 http_enabled=true）的窗口：C1/C3/C4/C5a/C5b
                 Invoke-C1aSystemPipeAcl -Ctx $ctx
                 Invoke-C1bOwnStatus -Ctx $ctx
@@ -338,6 +357,8 @@ try {
                 Invoke-C2hUninstall -Ctx $ctx
                 # 服务不在窗口：C5c（自带安装/卸载），C5d 条件
                 Invoke-C5cSystemConfigMarker -Ctx $ctx
+                # 收尾取证：停止/卸载/C5c 之后的最终 SCM 状态
+                [void](Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'final')
                 $bFailed = @($state.Checks | Where-Object { $_.id -eq 'C5b' -and $_.status -eq 'fail' }).Count -gt 0
                 $cFailed = @($state.Checks | Where-Object { $_.id -eq 'C5c' -and $_.status -eq 'fail' }).Count -gt 0
                 if ($bFailed -or $cFailed) {
@@ -369,6 +390,11 @@ finally {
             if (Get-ResguardService) {
                 [void](Invoke-Resguard -ExePath $ctx.ExePath -Arguments @('service', 'stop') -TimeoutSeconds 40)
                 [void](Invoke-Resguard -ExePath $ctx.ExePath -Arguments @('service', 'uninstall') -TimeoutSeconds 30)
+                # 兜底强杀：停止控制失效时（产品缺陷，停止信号丢失），标记删除要等进程真停才落地
+                $svc = Get-ResguardService
+                if ($svc -and $svc.State -eq 'Running' -and $svc.ProcessId -gt 0) {
+                    try { Stop-Process -Id $svc.ProcessId -Force -ErrorAction Stop } catch { }
+                }
             }
         }
         catch { }
@@ -392,21 +418,23 @@ Log-Step ("判定：{0}" -f $report.summary.verdict)
 $zipName = "resguard-windows-verify-{0}.zip" -f (Get-Date -Format 'yyyyMMdd-HHmmss')
 $zipPath = Join-Path $OutputDir $zipName
 try {
-    Compress-Archive -Path (Join-Path $OutputDir 'report.json'), (Join-Path $OutputDir 'report.md'), (Join-Path $OutputDir 'manual-checks.md'), (Join-Path $OutputDir 'evidence') -DestinationPath $zipPath -Force
+    Compress-Archive -Path (Join-Path $OutputDir 'report.json'), (Join-Path $OutputDir 'report.md'), (Join-Path $OutputDir 'manual-checks.md'), (Join-Path $OutputDir 'manual-config.toml'), (Join-Path $OutputDir 'evidence') -DestinationPath $zipPath -Force
 }
 catch {
     Log-Step ("zip 失败：{0}" -f $_.Exception.Message)
 }
 
-# evidence_index
+# evidence_index（§4.1：file/bytes/truncated——第八轮前字段名是 path、没有 truncated）
 $indexEntries = @()
+$truncMap = Get-EvidenceTruncationMap
 foreach ($file in (Get-ChildItem -Path $OutputDir -File -ErrorAction SilentlyContinue)) {
-    $indexEntries += [ordered]@{ path = $file.Name; bytes = $file.Length }
+    $indexEntries += [ordered]@{ file = $file.Name; bytes = $file.Length; truncated = $false }
 }
-$evidenceDirFull = Join-Path $OutputDir 'evidence'
-if (Test-Path -LiteralPath $evidenceDirFull) {
-    foreach ($file in (Get-ChildItem -Path $evidenceDirFull -File -ErrorAction SilentlyContinue)) {
-        $indexEntries += [ordered]@{ path = "evidence/$($file.Name)"; bytes = $file.Length }
+if (Test-Path -LiteralPath $evidenceDir) {
+    foreach ($file in (Get-ChildItem -Path $evidenceDir -File -ErrorAction SilentlyContinue)) {
+        $truncated = $false
+        if ($truncMap.ContainsKey($file.FullName)) { $truncated = [bool]$truncMap[$file.FullName] }
+        $indexEntries += [ordered]@{ file = "evidence/$($file.Name)"; bytes = $file.Length; truncated = $truncated }
     }
 }
 $state.EvidenceIndex.Clear()

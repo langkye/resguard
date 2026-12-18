@@ -5,6 +5,8 @@ Set-StrictMode -Version 2.0
 
 # 证据文件截断上限（D7：单文件 256 KB）
 $script:MaxEvidenceBytes = 262144
+# 截断登记表：全路径 → 是否截断（evidence_index 的 truncated 字段从这取）
+$script:EvidenceTruncations = New-Object 'System.Collections.Generic.Dictionary[string,bool]'
 
 function Format-UtcIso8601 {
     param([datetime]$Time)
@@ -67,13 +69,21 @@ function Add-Result {
         [string]$Reason = '',
         [string]$Detail = '',
         [hashtable]$Measurements,
-        [string[]]$Evidence
+        [string[]]$Evidence,
+        # 检查执行开始时刻（§4.1 started_at/duration_ms）；不给 → 两字段如实留空（blocked/skip 没执行）
+        [datetime]$StartedAt
     )
     if (-not (Test-SkipBlockedReasonRequired -Status $Status -Reason $Reason)) {
         throw ("检查 {0} 的 {1} 结果必须写明原因" -f $Id, $Status)
     }
     if ($null -eq $Measurements) { $Measurements = @{} }
     if ($null -eq $Evidence) { $Evidence = @() }
+    $startedAtText = $null
+    $durationMs = $null
+    if ($StartedAt) {
+        $startedAtText = (Format-UtcIso8601 -Time $StartedAt)
+        $durationMs = [int]((Get-Date) - $StartedAt).TotalMilliseconds
+    }
     $State.Checks.Add([ordered]@{
         id = $Id
         title = $Title
@@ -84,6 +94,8 @@ function Add-Result {
         detail = $Detail
         measurements = [ordered]@{}
         evidence = @()
+        started_at = $startedAtText
+        duration_ms = $durationMs
     })
     $entry = $State.Checks[$State.Checks.Count - 1]
     foreach ($key in $Measurements.Keys) { $entry.measurements[$key] = $Measurements[$key] }
@@ -123,7 +135,13 @@ function Write-EvidenceFile {
         $Text = $Text.Substring(0, $keep) + $suffix
     }
     [System.IO.File]::WriteAllText($Path, $Text, $utf8)
+    $script:EvidenceTruncations[[System.IO.Path]::GetFullPath($Path)] = $truncated
     return [pscustomobject]@{ File = $Path; Bytes = $originalBytes; Truncated = $truncated }
+}
+
+function Get-EvidenceTruncationMap {
+    # evidence_index 用：全路径 → 是否截断
+    return $script:EvidenceTruncations
 }
 
 function Get-SummaryCounts {
@@ -249,13 +267,18 @@ function Invoke-ReportSelfTests {
 
     # Add-Result：组装与护栏
     $state = New-ReportState -Mode 'Report' -Tier 'ci'
-    Add-Result -State $state -Id 'C0a' -Title 'exe 指纹' -SpecRef 'C0a' -Tier 'ci' -Status 'pass' -Measurements @{ sha256 = 'ab12' } -Evidence @('evidence/c0a.txt')
+    $t0 = Get-Date
+    Start-Sleep -Milliseconds 20
+    Add-Result -State $state -Id 'C0a' -Title 'exe 指纹' -SpecRef 'C0a' -Tier 'ci' -Status 'pass' -Measurements @{ sha256 = 'ab12' } -Evidence @('evidence/c0a.txt') -StartedAt $t0
     Add-Result -State $state -Id 'C2a' -Title '安装' -SpecRef 'C2a' -Tier 'ci' -Status 'skip' -Reason '服务组被挡'
     $summary = Get-SummaryCounts -State $state
     & $assert 'summary 统计正确' ($summary.total -eq 2 -and $summary.pass -eq 1 -and $summary.skip -eq 1)
     & $assert 'summary verdict 正确' ($summary.verdict -eq 'pass_with_skips')
     & $assert 'measurements 落位' ($state.Checks[0].measurements.sha256 -eq 'ab12')
     & $assert 'evidence 落位' ($state.Checks[0].evidence[0] -eq 'evidence/c0a.txt')
+    # started_at/duration_ms：给了 StartedAt 记录、没给留空（§4.1）
+    & $assert 'timing: 给了 StartedAt 记录' (($null -ne $state.Checks[0].started_at) -and ($state.Checks[0].duration_ms -ge 0))
+    & $assert 'timing: 没给留空' (($null -eq $state.Checks[1].started_at) -and ($null -eq $state.Checks[1].duration_ms))
     $rejected = $false
     try { Add-Result -State $state -Id 'X9' -Title 'x' -Tier 'ci' -Status 'blocked' -Reason '' } catch { $rejected = $true }
     & $assert 'Add-Result blocked 无原因抛错' $rejected
@@ -269,8 +292,13 @@ function Invoke-ReportSelfTests {
         & $assert '证据超限被截断' ($written.Truncated -and $written.Bytes -eq 1401)
         & $assert '截断后不超上限' ([System.IO.File]::ReadAllBytes($tmp).Length -le 512)
         & $assert '截断标记在文中' ($content.Contains('[已截断'))
+        # 截断登记表（evidence_index 的 truncated 数据源）：超限记 True
+        $fullTmp = [System.IO.Path]::GetFullPath($tmp)
+        $map = Get-EvidenceTruncationMap
+        & $assert '截断登记: 超限记 True' ($map.ContainsKey($fullTmp) -and $map[$fullTmp] -eq $true)
         $small = Write-EvidenceFile -Path $tmp -Text 'abc' -MaxBytes 512
         & $assert '小文件不截断' (-not $small.Truncated)
+        & $assert '截断登记: 重写小文件回 False' ($map.ContainsKey($fullTmp) -and $map[$fullTmp] -eq $false)
     } finally {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
@@ -289,6 +317,7 @@ Export-ModuleMember -Function @(
     'New-ReportState',
     'Add-Result',
     'Write-EvidenceFile',
+    'Get-EvidenceTruncationMap',
     'Get-SummaryCounts',
     'ConvertTo-ReportJson',
     'Save-ReportJson',
