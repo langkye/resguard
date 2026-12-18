@@ -9,8 +9,12 @@ use std::io;
 use std::io::BufReader;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 
 use resguard_api::http1;
 use resguard_api::info::RuntimeInfo;
@@ -20,6 +24,9 @@ use crate::daemon::paths;
 
 /// 单次请求的读写超时。守护进程卡住时，命令行不该跟着卡住。
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// busy 重试每段等待的毫秒数（`WaitNamedPipeW` 的 nTimeOut）。
+#[cfg(windows)]
+const BUSY_WAIT_MS: u32 = 1000;
 
 #[derive(Debug, PartialEq)]
 pub enum ClientError {
@@ -90,20 +97,19 @@ impl Client {
             })
     }
 
-    /// Windows：管道能打开即认为在监听（打开一个等连接的实例，句柄立即丢弃）。
-    /// `ClientOptions::open` 打开成功后要把句柄挂进 tokio 的 IO 驱动，必须有运行时上下文；
-    /// 客户端调用面是同步的（CLI 主线程、测试线程），所以与 `request` 一样用短命单线程运行时包住。
+    /// Windows：连上 `candidates` 里第一个在监听的管道。探测语义对齐 unix connect：
+    /// `ERROR_PIPE_BUSY` 也算在监听（忙＝正被别的客户端服务＝活着），只是此刻连不上。
     #[cfg(windows)]
     pub fn connect_any(candidates: &[PathBuf]) -> Result<Client, ClientError> {
         let found = pipe_runtime()?.block_on(async {
-            candidates
-                .iter()
-                .find(|path| {
-                    tokio::net::windows::named_pipe::ClientOptions::new()
-                        .open(path)
-                        .is_ok()
-                })
-                .cloned()
+            let mut found = None;
+            for path in candidates {
+                if probe_listening(path).await {
+                    found = Some(path.clone());
+                    break;
+                }
+            }
+            found
         });
         found.map(|path| Client { path }).ok_or_else(|| {
             ClientError::Connect(format!(
@@ -145,8 +151,7 @@ impl Client {
 
         let runtime = pipe_runtime()?;
         runtime.block_on(async {
-            let open = tokio::net::windows::named_pipe::ClientOptions::new().open(&self.path);
-            let mut stream = match open {
+            let mut stream = match open_client(&self.path).await {
                 Ok(stream) => stream,
                 Err(error) => {
                     return Err(ClientError::Connect(format!(
@@ -287,6 +292,61 @@ fn pipe_runtime() -> Result<tokio::runtime::Runtime, ClientError> {
         .enable_all()
         .build()
         .map_err(|e| ClientError::Io(format!("建不了 tokio 运行时：{e}")))
+}
+
+/// 探测：管道此刻在不在监听。`ERROR_PIPE_BUSY` 也算在——服务端在 accept 之间只常备
+/// 一个待连接实例，忙＝正被别的客户端服务＝活着（对齐 unix connect：连得上即在监听）。
+#[cfg(windows)]
+async fn probe_listening(path: &std::path::Path) -> bool {
+    match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
+        Ok(_probe) => true, // 探测句柄即弃，服务端按客户端断开处理
+        Err(error) => {
+            error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32)
+        }
+    }
+}
+
+/// 同步包装：客户端探测与守护进程启动段的 foreign-instance 探测共用这一条路径。
+#[cfg(windows)]
+pub(crate) fn pipe_is_listening(path: &std::path::Path) -> bool {
+    match pipe_runtime() {
+        Ok(runtime) => runtime.block_on(probe_listening(path)),
+        Err(_) => false, // 建不了运行时＝探测不了＝按「连不上」算
+    }
+}
+
+/// 打开管道客户端：busy 时按官方模式 `WaitNamedPipeW` 等服务端把待连接实例挂回来再试，
+/// 到 `TIMEOUT` 仍 busy 才算连不上（unix 的 socket 有内核积压，同型代码没有这个窗口）。
+#[cfg(windows)]
+async fn open_client(
+    path: &std::path::Path,
+) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+
+    let deadline = Instant::now() + TIMEOUT;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
+            Ok(client) => return Ok(client),
+            Err(error)
+                if error.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) =>
+            {
+                if Instant::now() >= deadline {
+                    return Err(error);
+                }
+                // 阻塞调用，但专用短命运行时里没有别的任务可冻；返回值不看，
+                // 等没等到下一轮 open 自会给出答案，整体由 deadline 兜底。
+                // SAFETY: wide 是以 NUL 结尾的管道名，WaitNamedPipeW 只读它。
+                unsafe { WaitNamedPipeW(wide.as_ptr(), BUSY_WAIT_MS) };
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
