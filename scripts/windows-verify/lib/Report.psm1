@@ -342,9 +342,11 @@ function Invoke-ReportSelfTests {
         Remove-Item -LiteralPath $mdPath -Force -ErrorAction SilentlyContinue
     }
 
-    # New-ReportState：Subject/Environment 骨架含 §4.1 全字段（blocked 路径也保 schema 形状）
-    & $assert '骨架: Subject 含 exe_sha256/version/file_size_bytes' (($null -ne $mdState.Subject.PSObject.Properties['exe_sha256']) -and ($null -ne $mdState.Subject.PSObject.Properties['version']) -and ($null -ne $mdState.Subject.PSObject.Properties['file_size_bytes']))
-    & $assert '骨架: Environment 含 culture/hostname/内存/核数' (($null -ne $mdState.Environment.PSObject.Properties['culture']) -and ($null -ne $mdState.Environment.PSObject.Properties['hostname']) -and ($null -ne $mdState.Environment.PSObject.Properties['total_physical_memory_bytes']) -and ($null -ne $mdState.Environment.PSObject.Properties['logical_processors']))
+    # New-ReportState：Subject/Environment 骨架含 §4.1 全字段（blocked 路径也保 schema 形状）。
+    # 键存在用 .Contains(key)——[ordered] 字典的 .PSObject.Properties 枚举的是字典自身属性（Keys/Values/Count），
+    # 不是键（run 50288506155 实证恒 $null）
+    & $assert '骨架: Subject 含 exe_sha256/version/file_size_bytes' ($mdState.Subject.Contains('exe_sha256') -and $mdState.Subject.Contains('version') -and $mdState.Subject.Contains('file_size_bytes'))
+    & $assert '骨架: Environment 含 culture/hostname/内存/核数' ($mdState.Environment.Contains('culture') -and $mdState.Environment.Contains('hostname') -and $mdState.Environment.Contains('total_physical_memory_bytes') -and $mdState.Environment.Contains('logical_processors'))
 
     return $results
 }
