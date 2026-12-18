@@ -134,19 +134,24 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
             }
         };
     // 先拿锁，再做别的（定案 M3）：同一实例已在运行时不留下任何痕迹
+    // 运行时位置：unix 是运行时目录（socket 在里面）；Windows 是命名管道命名空间（规格 §5）
+    #[cfg(unix)]
+    let (runtime_dir, runtime_dir_is_fallback) = {
+        let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        let is_fallback = xdg_runtime_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .is_none();
+        (paths::runtime_dir(xdg_runtime_dir.as_deref()), is_fallback)
+    };
+    #[cfg(windows)]
+    let (runtime_dir, runtime_dir_is_fallback) = (PathBuf::from(r"\\.\pipe\"), false);
+    // 先拿锁，再做别的（定案 M3）：同一实例已在运行时不留下任何痕迹
     #[cfg(unix)]
     let instance = {
-        let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
-        let runtime_dir = paths::runtime_dir(xdg_runtime_dir.as_deref());
         // 已裁定：daemon 自动创建运行时目录的末级（0700）；$XDG_RUNTIME_DIR 没设（回退 /run）时不建——/run 由系统提供
-        paths::ensure_runtime_dir(
-            &runtime_dir,
-            xdg_runtime_dir
-                .as_deref()
-                .filter(|dir| !dir.is_empty())
-                .is_some(),
-        )
-        .map_err(StartError::Io)?;
+        paths::ensure_runtime_dir(&runtime_dir, !runtime_dir_is_fallback)
+            .map_err(StartError::Io)?;
         lock::acquire(&runtime_dir).map_err(StartError::Lock)?
     };
     // Windows 没有运行时目录：命名互斥量即运行时位置（规格 §5）
@@ -178,10 +183,7 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
         started_at_ms: started_at,
         cwd: std::env::current_dir().ok(),
         runtime_dir: runtime_dir.clone(),
-        runtime_dir_is_fallback: xdg_runtime_dir
-            .as_deref()
-            .filter(|dir| !dir.is_empty())
-            .is_none(),
+        runtime_dir_is_fallback,
         socket: socket.clone(),
         config_path: config_file.clone(),
         config_source: describe_source(config_path.is_some(), config_file.as_deref(), env),
@@ -299,14 +301,19 @@ impl Signals {
         }
         #[cfg(windows)]
         {
-            let (tx, rx) = mpsc::unbounded_channel();
-            // set 失败说明已经装过一次（测试场景）：新的 rx 没登记 sender，服务停止信号发不进来，
-            // 但 Ctrl+C / Ctrl+Break 仍然有效
-            let _ = SERVICE_STOP.set(tx);
+            // sender 先于 install 就位的场景（service_main 的真实顺序，产品 bug 修复）：通道已建好，
+            // 这里只取 receiver。没人取过 sender（前台模式）则现建一对。重复 install（仅测试场景）
+            // receiver 已被取走：兜底一个没人收的通道，行为同旧版——Ctrl+C / Ctrl+Break 仍然有效
+            let _ = ensure_stop_channel();
+            let service_stop = SERVICE_STOP_RX
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take()
+                .unwrap_or_else(|| mpsc::unbounded_channel().1);
             Ok(Self {
                 ctrl_c: ctrl_c()?,
                 ctrl_break: ctrl_break()?,
-                service_stop: rx,
+                service_stop,
             })
         }
     }
@@ -347,13 +354,38 @@ async fn next_signal(signals: &mut Signals) -> SignalEvent {
 #[cfg(windows)]
 static SERVICE_STOP: std::sync::OnceLock<mpsc::UnboundedSender<()>> = std::sync::OnceLock::new();
 
-/// 服务代码里的停止处理器要用它发信号；`Signals::install` 之前就要 sender（理论上不会）时，
-/// 兜底建一个没人收的通道。
+/// 停止通道的 receiver 暂存：sender 先于 `Signals::install` 就位时（service_main 的真实顺序），
+/// receiver 等在这里被 install 取走。`UnboundedReceiver` 不是 Sync，装不进 OnceLock，用互斥锁。
+#[cfg(windows)]
+static SERVICE_STOP_RX: std::sync::Mutex<Option<mpsc::UnboundedReceiver<()>>> =
+    std::sync::Mutex::new(None);
+
+/// 幂等就位停止通道：sender 进 `SERVICE_STOP`（SCM 停止处理器取），receiver 进 `SERVICE_STOP_RX`
+///（`Signals::install` 取走消费）。修产品 bug（CI run 50321707406 红转绿实证）：以前 sender 先取
+/// 会把「没人收的通道」锁进 SERVICE_STOP，install 的 set 静默失败，SCM 停止信号进黑洞。
+/// 两步在同一把锁里做，并发建对不会 sender/receiver 错配。
+#[cfg(windows)]
+fn ensure_stop_channel() -> mpsc::UnboundedSender<()> {
+    if let Some(sender) = SERVICE_STOP.get() {
+        return sender.clone();
+    }
+    let mut rx_slot = SERVICE_STOP_RX
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(sender) = SERVICE_STOP.get() {
+        return sender.clone();
+    }
+    let (sender, receiver) = mpsc::unbounded_channel();
+    *rx_slot = Some(receiver);
+    let _ = SERVICE_STOP.set(sender.clone());
+    sender
+}
+
+/// 服务代码里的停止处理器要用它发信号。service_main 在注册停止处理器之前就要 sender（真实顺序），
+/// 这里就地把通道建好：发出去的每条消息都有 receiver 收（`Signals::install` 稍后取走）。
 #[cfg(windows)]
 pub fn service_stop_sender() -> mpsc::UnboundedSender<()> {
-    SERVICE_STOP
-        .get_or_init(|| mpsc::unbounded_channel().0)
-        .clone()
+    ensure_stop_channel()
 }
 
 /// 主循环：每秒一拍；HTTP 按应有状态启停；本地通道常驻；SIGHUP 与文件监听重载配置（Windows 只有后者）。
