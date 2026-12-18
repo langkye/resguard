@@ -177,7 +177,22 @@ curl --silent http://127.0.0.1:7788/metrics | promtool check metrics
 
 - Linux（生产目标）：CPU / 内存采集走 `/proc`，真采集。
 - macOS（开发机）：CPU 采集走 Mach `host_statistics`，与 Linux 同语义；只用于开发调试（产物现状见上文[多平台产物构建](#多平台产物构建)）。
+- Windows（第一步）：只读监控 + 服务化。采样走 Win32（`NtQuerySystemInformation` / `GlobalMemoryStatusEx` 等）；本地通道是命名管道（系统实例 `\\.\pipe\resguard`，用户实例 `\\.\pipe\resguard-<SID>`，语义同 Unix socket）；负载维持不可用（见「常见问题」）；无 SIGHUP，热重载只靠文件监听；单实例锁是命名互斥量。CI 有独立 Windows 作业（clippy/test/build + 产物 `resguard-windows-amd64.exe`）。
 - 容器端到端测试（容器 e2e）已在 CI 运行（`#[ignore]` 标记，本地 `cargo test --workspace` 不会跑到它）。
+
+## Windows 服务（第一步）
+
+管理员权限下（CI 产物 `resguard-windows-amd64.exe` 重命名为 `resguard.exe` 使用）：
+
+```powershell
+resguard service install    # 装成自动启动的系统服务（默认配置 %ProgramData%\resguard\config.toml；--config 指定其他文件）
+resguard service start      # 启动（另有 stop / uninstall）
+```
+
+- 安装前预检：配置文件必须存在且合法；开着负载维持的配置会被拒绝安装（Windows 第一步不支持）。
+- 服务以本地系统身份运行，本地通道是 `\\.\pipe\resguard`；日志写 Windows Event Log（源 `ResGuard`），不再打到 stderr。
+- 故障恢复：进程异常退出 2 秒后自动重启（对齐 systemd `Restart=always` / `RestartSec=2`）。
+- `resguard service run` 是服务内部入口，不手动调用。
 
 ## 当前边界（如实标注）
 
@@ -197,3 +212,5 @@ curl --silent http://127.0.0.1:7788/metrics | promtool check metrics
 - **运行时目录建不出来**：`resguard: 无法启动：无法创建运行时目录 …（只建末级这一层，更上层请先存在；正式部署的目录由 systemd 提供）`，退出码 1。父目录不存在时先补上父目录；`$XDG_RUNTIME_DIR` 没设（回退 `/run`）时 daemon 不创建，请按部署方式提供。
 - **彻底停止与清理**：`kill -TERM <pid>`（socket 文件随之删掉）；运行时目录里残留的锁文件无害；数据在 `[store] path` 指向的位置（默认 `~/.local/share/resguard/`），不想要了删掉即可；配置在 `~/.config/resguard/config.toml`，删掉后下次以默认值启动。
 - **改了配置不生效**：确认改的是守护进程实际用的那个文件（启动信息会打印路径）；保存后等文件监听自动重载（有去抖），或直接发 `SIGHUP`；被拒绝的重载会在 `/api/events` 里有 error 事件说明原因。项目级场景还要注意：实际生效的是副本 `conf/resguard.runtime.toml`，改受管的 `conf/resguard.toml` 不会触发重载。
+- **Windows：起不来，报「不支持负载维持」**：Windows 第一步只做只读监控。把配置里 `[control] enabled` 与 `[memory] enabled` 设为 `false` 再启动；运行中的实例经 API/面板打开维持也会被拒绝（400）。
+- **Windows：改了配置不生效**：Windows 无 SIGHUP，保存文件即自动重载（有去抖）；被拒绝的重载在 Event Log（服务模式）与 `/api/events` 里有 error 事件说明原因。
