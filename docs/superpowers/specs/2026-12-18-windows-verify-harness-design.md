@@ -160,7 +160,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File verify.ps1 [参数]
 - **blocked**：想跑但前置不满足（非管理员/非交互控制台/前置检查失败/已有同名服务）——**原因必填**，依赖失败的写明依赖哪条。
 - 依赖链：前置失败时，依赖它的后续项一律 blocked（引用前置），**不重复计 fail**——一个根因只在它自己的检查项上计失败。
 - **verdict 推导**：有 fail→`fail`；无 fail 且全 pass→`pass`；无 fail 但有 skip/blocked 且 ≥1 pass→`pass_with_skips`；无 pass 也无 fail→`inconclusive`。
-- 退出码：0=verdict 无 fail；1=有 fail；2=程序自身故障（报告仍尽力写出）。
+- 退出码：0=verdict 无 fail（含「fail 但全在 `-KnownFail` 已知集」的情形——勘误 E-149：原文「1=有 fail」没为已知集留位置，与 §12 D4 的裁定字面冲突，按裁定补记，无行为变更）；1=有 fail（至少一个不在已知集）；2=程序自身故障（报告仍尽力写出）。
 
 ### 4.3 失败自动取证
 
