@@ -159,7 +159,7 @@ function Invoke-C2aInstall {
         $status = 'fail'
         $reason = ('服务注册项不符：binary_ok={0} config_ok={1} start_mode={2} account={3}' -f $expectation.binary_ok, $expectation.config_ok, $expectation.start_mode, $expectation.start_name)
     }
-    Add-Result -State $Ctx.State -Id 'C2a' -Title '服务安装：退出 0、Auto、LocalSystem、binPath 带对配置' -SpecRef 'windows-step1 §11 / C2a' -Tier $Ctx.Tier -Status $status -Reason $reason -Detail $detail -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2a' -Title '服务安装：退出 0、Auto、LocalSystem、binPath 带对配置' -SpecRef 'windows-step1 §11 / C2a' -Tier 'ci' -Status $status -Reason $reason -Detail $detail -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2bStart {
@@ -197,7 +197,7 @@ function Invoke-C2bStart {
             }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2b' -Title '服务启动：Running 且进程映像是被测 exe' -SpecRef 'windows-step1 §11 / C2b' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2b' -Title '服务启动：Running 且进程映像是被测 exe' -SpecRef 'windows-step1 §11 / C2b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2cPipeAnswer {
@@ -223,7 +223,7 @@ function Invoke-C2cPipeAnswer {
             $status = 'pass'; $reason = ''
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2c' -Title '系统管道应答且实例存活' -SpecRef 'windows-step1 §11 / C2c' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2c' -Title '系统管道应答且实例存活' -SpecRef 'windows-step1 §11 / C2c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2dEventsExist {
@@ -234,7 +234,7 @@ function Invoke-C2dEventsExist {
     $status = 'fail'
     $reason = '启动以来没有读到 ProviderName=ResGuard 的事件（注册或写入失败，证据见 evidence/events.txt）'
     if ($events.Count -ge 1) { $status = 'pass'; $reason = '' }
-    Add-Result -State $Ctx.State -Id 'C2d' -Title 'Event Log 里有 ResGuard 事件' -SpecRef 'windows-step1 §11 / C2d' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2d' -Title 'Event Log 里有 ResGuard 事件' -SpecRef 'windows-step1 §11 / C2d' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2eEventMessageClean {
@@ -257,7 +257,7 @@ function Invoke-C2eEventMessageClean {
             $reason = '渲染 Message 与插入串不一致：Event Log 源未注册（勘误 E-145，D4 预期失败，裁定注册方案后转正）'
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2e' -Title '事件消息语言中立可读（无本地化样板文）' -SpecRef 'windows-step1 §11 / C2e' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2e' -Title '事件消息语言中立可读（无本地化样板文）' -SpecRef 'windows-step1 §11 / C2e' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Get-ConfigFingerprint {
@@ -325,7 +325,7 @@ function Invoke-C2fHttpWriteBack {
             else { $status = 'pass' }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2f' -Title 'http off 写回服务配置且不越界用户/系统配置' -SpecRef 'windows-step1 §11 / C2f' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2f' -Title 'http off 写回服务配置且不越界用户/系统配置' -SpecRef 'windows-step1 §11 / C2f' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2iRecovery {
@@ -363,7 +363,7 @@ function Invoke-C2iRecovery {
             if ($recovered) { $status = 'pass' } else { $reason = '杀掉服务进程后 30 秒内没有被故障恢复动作拉回' }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2i' -Title '服务进程被杀后故障恢复自动拉回' -SpecRef 'windows-step1 §11 / C2i' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2i' -Title '服务进程被杀后故障恢复自动拉回' -SpecRef 'windows-step1 §11 / C2i' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2gStop {
@@ -400,7 +400,7 @@ function Invoke-C2gStop {
             else { $status = 'pass' }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C2g' -Title '服务停止：CLI 退出 0、Stopped、系统管道消失' -SpecRef 'windows-step1 §11 / C2g' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2g' -Title '服务停止：CLI 退出 0、Stopped、系统管道消失' -SpecRef 'windows-step1 §11 / C2g' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2hUninstall {
@@ -423,7 +423,7 @@ function Invoke-C2hUninstall {
         if (-not $gone) { $reason = 'uninstall 后 20 秒服务仍在 SCM（标记删除未落）' }
         else { $status = 'pass' }
     }
-    Add-Result -State $Ctx.State -Id 'C2h' -Title '服务卸载：退出 0 且服务消失' -SpecRef 'windows-step1 §11 / C2h' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2h' -Title '服务卸载：退出 0 且服务消失' -SpecRef 'windows-step1 §11 / C2h' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C2Group {
@@ -471,7 +471,7 @@ function Invoke-BootConditionsCheck {
     }
     $status = if ($ok) { 'pass' } else { 'fail' }
     $reason = if ($ok) { '' } else { '开机自启条件不满足（服务在/Auto/运行中/进程启动时间在本次开机后 2 分钟内），见 measurements' }
-    Add-Result -State $Ctx.State -Id 'C2j' -Title '开机自启：重启后服务在跑且刚启动' -SpecRef 'windows-step1 §11 / C2j' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C2j' -Title '开机自启：重启后服务在跑且刚启动' -SpecRef 'windows-step1 §11 / C2j' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-ServiceChecksSelfTests {
@@ -503,7 +503,12 @@ function Invoke-ServiceChecksSelfTests {
     & $assert '服务期望: 账号不符' ($localSvc.binary_ok -and -not $localSvc.account_ok)
 
     # Test-EventMessageClean：一致/不一致/空插入串
-    & $assert '事件洁检: 一致判洁' (Test-EventMessageClean -Message '  resguard: 配置加载成功  ' -InsertionText 'resguard: 配置加载成功')
+    # 「一致判洁」在第六轮 CI 意外判否且静态对不出因（字节逐一对过：两字面量同串、实现就是 trim+比较）——
+    # Detail 带运行时事实（函数结果/直接比较/两侧码点序列），失败时打印供定位
+    $cleanMsg = '  resguard: 配置加载成功  '
+    $cleanIns = 'resguard: 配置加载成功'
+    $cleanFn = Test-EventMessageClean -Message $cleanMsg -InsertionText $cleanIns
+    & $assert '事件洁检: 一致判洁' $cleanFn ('fn=' + $cleanFn + '; direct_eq=' + ($cleanMsg.Trim() -eq $cleanIns.Trim()) + '; msg_codes=' + (($cleanMsg.Trim().ToCharArray() | ForEach-Object { [int]$_ }) -join ' ') + '; ins_codes=' + (($cleanIns.Trim().ToCharArray() | ForEach-Object { [int]$_ }) -join ' '))
     & $assert '事件洁检: 样板文判不洁' (-not (Test-EventMessageClean -Message 'The description for Event ID 0 from source ResGuard cannot be found.' -InsertionText 'resguard: 配置加载成功'))
     & $assert '事件洁检: 空插入串判不洁' (-not (Test-EventMessageClean -Message 'anything' -InsertionText ''))
 

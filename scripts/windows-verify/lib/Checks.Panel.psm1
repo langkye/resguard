@@ -58,7 +58,7 @@ function Invoke-C4aStatusText {
     elseif ($outputText -notmatch '采样时间') { $reason = '文本输出没有「采样时间」字段' }
     elseif ($outputText -notmatch '目标') { $reason = '文本输出没有「目标」字段' }
     else { $status = 'pass' }
-    Add-Result -State $Ctx.State -Id 'C4a' -Title 'status 文本输出关键字段齐全' -SpecRef 'windows-step1 §11 / C4a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C4a' -Title 'status 文本输出关键字段齐全' -SpecRef 'windows-step1 §11 / C4a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C4bStatusJson {
@@ -75,7 +75,7 @@ function Invoke-C4bStatusJson {
         elseif ($answer.Status.platform.maintenance -ine 'unsupported') { $reason = "platform.maintenance 是 $($answer.Status.platform.maintenance)，期望 unsupported（Windows 第一步不提供维护通道）" }
         else { $status = 'pass'; $reason = '' }
     }
-    Add-Result -State $Ctx.State -Id 'C4b' -Title 'status --json 解析与只读 platform 字段' -SpecRef 'windows-step1 §11 / C4b' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C4b' -Title 'status --json 解析与只读 platform 字段' -SpecRef 'windows-step1 §11 / C4b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C4cWebAssets {
@@ -135,7 +135,7 @@ function Invoke-C4cWebAssets {
             elseif ($allGood) { $status = 'pass'; $reason = '' }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C4c' -Title '网页经服务实例 HTTP（CSP、api/status、静态资源）' -SpecRef 'windows-step1 §11 / C4c' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C4c' -Title '网页经服务实例 HTTP（CSP、api/status、静态资源）' -SpecRef 'windows-step1 §11 / C4c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
 }
 
 function Invoke-C4Group {

@@ -61,13 +61,13 @@ function Invoke-C5aWriteBackLock {
         if ($on1.TimedOut -or $on1.ExitCode -ne 0) {
             $reason = "基线 http on 失败（退出码 $($on1.ExitCode)）"
             $measurements.initial_on_stderr = $on1.Stderr.Trim()
-            Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+            Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
             return
         }
         $written = Wait-HttpEnabled -ConfigPath $Ctx.ConfigPath -Want $true -Seconds 10
         if (-not $written) {
             $reason = '基线 http on 后 10 秒文件没写回 http_enabled = true'
-            Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+            Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
             return
         }
         $before = Get-ConfigFingerprint -Path $Ctx.ConfigPath
@@ -138,7 +138,7 @@ function Invoke-C5aWriteBackLock {
             catch { }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C5a' -Title '原子写 sharing violation 实况' -SpecRef 'windows-step1 §11 / C5a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
 }
 
 function Invoke-C5bServiceStoreDefault {
@@ -175,7 +175,7 @@ function Invoke-C5bServiceStoreDefault {
         Register-CreatedPath -Path $shmPath
         Register-CreatedPath -Path $storePath
     }
-    Add-Result -State $Ctx.State -Id 'C5b' -Title '服务账户 store 默认路径' -SpecRef 'windows-step1 §11 / C5b' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C5b' -Title '服务账户 store 默认路径' -SpecRef 'windows-step1 §11 / C5b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C5cSystemConfigMarker {
@@ -186,11 +186,11 @@ function Invoke-C5cSystemConfigMarker {
     $systemConfig = Join-Path $env:ProgramData 'resguard\config.toml'
     $measurements = @{ system_config = $systemConfig }
     if (-not $env:ProgramData) {
-        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier $Ctx.Tier -Status 'skip' -Reason '%ProgramData% 没设' -Measurements $measurements -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status 'skip' -Reason '%ProgramData% 没设' -Measurements $measurements -Evidence $Ctx.Evidence
         return
     }
     if (Test-Path -LiteralPath $systemConfig) {
-        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier $Ctx.Tier -Status 'skip' -Reason '系统级配置已存在：不改用户的真实配置、也不拿它跑' -Measurements $measurements -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status 'skip' -Reason '系统级配置已存在：不改用户的真实配置、也不拿它跑' -Measurements $measurements -Evidence $Ctx.Evidence
         return
     }
     $status = 'fail'
@@ -255,7 +255,7 @@ function Invoke-C5cSystemConfigMarker {
         }
         catch { }
     }
-    Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C5c' -Title '服务经 %ProgramData% 找系统级配置' -SpecRef 'windows-step1 §11 / C5c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C5dSystemEnvEvidence {

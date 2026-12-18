@@ -137,10 +137,10 @@ function Invoke-C3Group {
         }
     }
     catch {
-        Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier $Ctx.Tier -Status 'fail' -Reason "采样执行失败：$($_.Exception.Message)" -Evidence $Ctx.Evidence
-        Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier $Ctx.Tier -Status 'fail' -Reason '依赖 C3a 的采样流程' -Evidence $Ctx.Evidence
-        Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier $Ctx.Tier -Status 'fail' -Reason '依赖同一采样流程' -Evidence $Ctx.Evidence
-        Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier $Ctx.Tier -Status 'fail' -Reason '依赖同一采样流程' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier 'ci' -Status 'fail' -Reason "采样执行失败：$($_.Exception.Message)" -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier 'ci' -Status 'fail' -Reason '依赖 C3a 的采样流程' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier 'ci' -Status 'fail' -Reason '依赖同一采样流程' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier 'ci' -Status 'fail' -Reason '依赖同一采样流程' -Evidence $Ctx.Evidence
         return
     }
 
@@ -168,7 +168,7 @@ function Invoke-C3aCpuTotal {
         $measurements.abs_diff_pp = [math]::Round($diff, 2)
         if ($diff -le 5.0) { $status = 'pass' } else { $reason = ("绝对差 {0} pp 超 5 pp（daemon 均值 {1} vs 参考 {2}）" -f $measurements.abs_diff_pp, [math]::Round($DaemonMean, 2), $RefBusy) }
     }
-    Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3a' -Title 'CPU 总量对照（负载相）' -SpecRef 'windows-step1 §11 / C3a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C3bPerCore {
@@ -201,7 +201,7 @@ function Invoke-C3bPerCore {
         elseif ($meanAbsDiff -le 8.0) { $status = 'pass' }
         else { $reason = "逐核平均绝对差 $($measurements.mean_abs_diff_pp) pp 超 8 pp" }
     }
-    Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3b' -Title '逐核负载对照' -SpecRef 'windows-step1 §11 / C3b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C3cMemory {
@@ -246,7 +246,7 @@ function Invoke-C3cMemory {
         }
         else { $status = 'pass' }
     }
-    Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3c' -Title '内存字段对照' -SpecRef 'windows-step1 §11 / C3c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C3dPagefile {
@@ -299,7 +299,7 @@ function Invoke-C3dPagefile {
         }
         else { $status = 'pass' }
     }
-    Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C3d' -Title '页面文件对照' -SpecRef 'windows-step1 §11 / C3d' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-SamplingChecksSelfTests {
@@ -309,8 +309,9 @@ function Invoke-SamplingChecksSelfTests {
         $results.Add([pscustomobject]@{ Name = $Name; Pass = [bool]$Condition; Detail = $Detail })
     }
 
-    # Get-CpuBusyPercent：INV 公式（计划样例 900→800 / 1000→2000 → 90）
-    & $assert 'busy 公式: 计划样例 90%' ((Get-CpuBusyPercent -RawPrev 900 -RawCur 800 -BasePrev 1000 -BaseCur 2000) -eq 90.0)
+    # Get-CpuBusyPercent：INV 公式（计划样例：Δraw=100 占 Δbase=1000 的 10% → busy 90）
+    # 注：raw 是 PercentProcessorTime 的单调累计，busy = 1 − Δraw/Δbase；样例必须 Δraw>0（900→800 是回退，会走 null 分支——第六轮 CI 抓到）
+    & $assert 'busy 公式: 计划样例 90%' ((Get-CpuBusyPercent -RawPrev 1000 -RawCur 1100 -BasePrev 1000 -BaseCur 2000) -eq 90.0)
     & $assert 'busy 公式: 满负载 100%' ((Get-CpuBusyPercent -RawPrev 0 -RawCur 0 -BasePrev 1000 -BaseCur 3000) -eq 100.0)
     & $assert 'busy 公式: 零负载 0%' ((Get-CpuBusyPercent -RawPrev 1000 -RawCur 4000 -BasePrev 1000 -BaseCur 4000) -eq 0.0)
     & $assert 'busy 公式: base 不涨返回 null' ($null -eq (Get-CpuBusyPercent -RawPrev 10 -RawCur 5 -BasePrev 100 -BaseCur 100))

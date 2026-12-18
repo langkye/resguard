@@ -172,7 +172,7 @@ function Invoke-C1aSystemPipeAcl {
     $svc = Get-ResguardService
     $serviceRunning = ($svc -and $svc.State -eq 'Running')
     if (-not $serviceRunning) {
-        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'blocked' -Reason '服务没在 RUNNING（服务组没跑或没装），C1a 依赖运行中的服务实例' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'blocked' -Reason '服务没在 RUNNING（服务组没跑或没装），C1a 依赖运行中的服务实例' -Evidence $Ctx.Evidence
         return
     }
     $names = @(Get-ChildPipeNames | Where-Object { $_ -ieq 'resguard' })
@@ -193,10 +193,10 @@ function Invoke-C1aSystemPipeAcl {
         }
     }
     if ($names.Count -eq 0) {
-        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'fail' -Reason '服务 RUNNING 但 \\.\pipe\resguard 不在管道列表' -Measurements $measurements -Evidence $evidence
+        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'fail' -Reason '服务 RUNNING 但 \\.\pipe\resguard 不在管道列表' -Measurements $measurements -Evidence $evidence
         return
     }
-    Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'pass' -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier 'ci' -Status 'pass' -Measurements $measurements -Evidence $evidence
 }
 
 function Invoke-C1bOwnStatus {
@@ -211,7 +211,7 @@ function Invoke-C1bOwnStatus {
         if ($answer.Status.platform.os -ieq 'windows') { $status = 'pass'; $reason = '' }
         else { $reason = "platform.os 是 $($answer.Status.platform.os)，期望 windows" }
     }
-    Add-Result -State $Ctx.State -Id 'C1b' -Title 'status 拿到应答且 os=windows' -SpecRef 'windows-step1 §11 / C1b' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C1b' -Title 'status 拿到应答且 os=windows' -SpecRef 'windows-step1 §11 / C1b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C1cSecondUserIsolation {
@@ -219,16 +219,16 @@ function Invoke-C1cSecondUserIsolation {
     # 依赖：交互控制台输口令（Direct 模式 skip）、账号存在且启用。
     param([Parameter(Mandatory)]$Ctx)
     if (-not $Ctx.SecondAccount) {
-        Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier $Ctx.Tier -Status 'skip' -Reason '未给 -SecondAccount' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier 'real' -Status 'skip' -Reason '未给 -SecondAccount' -Evidence $Ctx.Evidence
         return
     }
     if ($null -eq $Ctx.Credential) {
-        Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier $Ctx.Tier -Status 'skip' -Reason '非交互会话（口令无处输入；Direct 模式无提示契约）' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier 'real' -Status 'skip' -Reason '非交互会话（口令无处输入；Direct 模式无提示契约）' -Evidence $Ctx.Evidence
         return
     }
     $account = Get-LocalAccountInfo -AccountName $Ctx.SecondAccount
     if (-not $account.usable) {
-        Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier $Ctx.Tier -Status 'skip' -Reason ("账号不可用：exists={0} enabled={1} is_administrator={2}" -f $account.exists, $account.enabled, $account.is_administrator) -Measurements @{ exists = $account.exists; enabled = $account.enabled; is_administrator = $account.is_administrator } -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier 'real' -Status 'skip' -Reason ("账号不可用：exists={0} enabled={1} is_administrator={2}" -f $account.exists, $account.enabled, $account.is_administrator) -Measurements @{ exists = $account.exists; enabled = $account.enabled; is_administrator = $account.is_administrator } -Evidence $Ctx.Evidence
         return
     }
     $sid2 = (Get-LocalUser -Name $Ctx.SecondAccount).SID.Value
@@ -285,23 +285,23 @@ function Invoke-C1cSecondUserIsolation {
             $measurements.pipe_cleaned = ($remaining.Count -eq 0)
         }
     }
-    Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C1c' -Title '第二账号实例隔离（独立管道+独立配置）' -SpecRef 'windows-step1 §11 / C1c' -Tier 'real' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-C1dSecondUserNoDaemon {
     # C1d：第二账号自己没有实例时 status 清晰失败（D3：按设计判定报错质量）
     param([Parameter(Mandatory)]$Ctx)
     if (-not $Ctx.SecondAccount) {
-        Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier $Ctx.Tier -Status 'skip' -Reason '未给 -SecondAccount' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier 'real' -Status 'skip' -Reason '未给 -SecondAccount' -Evidence $Ctx.Evidence
         return
     }
     if ($null -eq $Ctx.Credential) {
-        Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier $Ctx.Tier -Status 'skip' -Reason '非交互会话（口令无处输入）' -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier 'real' -Status 'skip' -Reason '非交互会话（口令无处输入）' -Evidence $Ctx.Evidence
         return
     }
     $account = Get-LocalAccountInfo -AccountName $Ctx.SecondAccount
     if (-not $account.usable) {
-        Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier $Ctx.Tier -Status 'skip' -Reason ("账号不可用：exists={0} enabled={1}" -f $account.exists, $account.enabled) -Evidence $Ctx.Evidence
+        Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier 'real' -Status 'skip' -Reason ("账号不可用：exists={0} enabled={1}" -f $account.exists, $account.enabled) -Evidence $Ctx.Evidence
         return
     }
     $stdoutFile = Join-Path $Ctx.MarkerDir 'status-nodaemon.out.txt'
@@ -327,7 +327,7 @@ function Invoke-C1dSecondUserNoDaemon {
     catch {
         $reason = "第二账号 status 执行失败：$($_.Exception.Message)"
     }
-    Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C1d' -Title '第二账号无实例时 status 清晰报错' -SpecRef 'windows-step1 §11 / C1d' -Tier 'real' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
 }
 
 function Invoke-ChannelChecksSelfTests {
