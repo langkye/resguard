@@ -19,6 +19,23 @@ function Get-CpuBusyPercent {
     return [math]::Round($busy, 2)
 }
 
+function Get-CpuBusyPercentNoBase {
+    # 纯函数：无 _Base 时的回退公式。Processor 计数是 PERF_100NS 定时器：raw 累计的是空闲时间
+    # （100NS 单位），分母用 Timestamp_Sys100NS 的增量（= 该窗口总时长）。
+    # busy = 100 × (1 − Δraw / ΔTs)；ΔTs≤0 或 Δraw<0（计数器回退）返回 $null（不判，如实报）。
+    # 第九轮 CI 实测：Server 2025 (26100) 的 Win32_PerfRawData_PerfOS_Processor 没有 _Base 属性，
+    # 但 Timestamp_Sys100NS 在。
+    param([double]$RawPrev, [double]$RawCur, [double]$Ts100nsPrev, [double]$Ts100nsCur)
+    $deltaTs = $Ts100nsCur - $Ts100nsPrev
+    if ($deltaTs -le 0) { return $null }
+    $deltaRaw = $RawCur - $RawPrev
+    if ($deltaRaw -lt 0) { return $null }
+    $busy = 100.0 * (1.0 - ($deltaRaw / $deltaTs))
+    if ($busy -lt 0) { $busy = 0.0 }
+    if ($busy -gt 100.0) { $busy = 100.0 }
+    return [math]::Round($busy, 2)
+}
+
 function Test-WithinPairedTolerance {
     # 纯函数：成对比较判据——实际值落在 [min(低,高)−容差, max(低,高)+容差] 内
     param([double]$Low, [double]$High, [double]$Actual, [double]$AbsTolerance)
@@ -88,20 +105,32 @@ function Get-DaemonSampleSeries {
 }
 
 function Get-CimMeanBusy {
-    # 两原始计数器端点 → busy%（$null 穿透）。属性缺失时把对象现有属性清单带进异常：
-    # Server 2025 (26100) 的 Win32_PerfRawData_PerfOS_Processor 实例没有 PercentProcessorTime_Base
-    #（第八轮 CI 实测）——不带清单就只能瞎猜这个 OS 差异
+    # 两原始计数器端点 → busy%（$null 穿透）。两路公式：
+    # 有 _Base → INV 公式（Get-CpuBusyPercent）；无 _Base → 时间戳分母回退（Get-CpuBusyPercentNoBase，
+    # Server 2025 (26100) 实测没有 _Base 但 Timestamp_Sys100NS 在）。连 PercentProcessorTime 或
+    # （回退所需的）Timestamp_Sys100NS 都缺时抛错且异常里带现有属性清单。
     param($Prev, $Cur)
     foreach ($endpoint in @(@('Prev', $Prev), @('Cur', $Cur))) {
         if ($null -eq $endpoint[1]) { throw "计数器端点 $($endpoint[0]) 为空（实例没取到？）" }
-        foreach ($prop in @('PercentProcessorTime', 'PercentProcessorTime_Base')) {
-            if (-not $endpoint[1].PSObject.Properties[$prop]) {
-                $present = ($endpoint[1].PSObject.Properties.Name -join ', ')
-                throw "计数器对象缺属性 $prop（端点 $($endpoint[0])；现有属性：$present）"
-            }
+        if (-not $endpoint[1].PSObject.Properties['PercentProcessorTime']) {
+            $present = ($endpoint[1].PSObject.Properties.Name -join ', ')
+            throw "计数器对象缺属性 PercentProcessorTime（端点 $($endpoint[0])；现有属性：$present）"
         }
     }
-    return Get-CpuBusyPercent -RawPrev $Prev.PercentProcessorTime -RawCur $Cur.PercentProcessorTime -BasePrev $Prev.PercentProcessorTime_Base -BaseCur $Cur.PercentProcessorTime_Base
+    $hasBase = $true
+    foreach ($endpoint in @($Prev, $Cur)) {
+        if (-not $endpoint.PSObject.Properties['PercentProcessorTime_Base']) { $hasBase = $false }
+    }
+    if ($hasBase) {
+        return Get-CpuBusyPercent -RawPrev $Prev.PercentProcessorTime -RawCur $Cur.PercentProcessorTime -BasePrev $Prev.PercentProcessorTime_Base -BaseCur $Cur.PercentProcessorTime_Base
+    }
+    foreach ($endpoint in @(@('Prev', $Prev), @('Cur', $Cur))) {
+        if (-not $endpoint[1].PSObject.Properties['Timestamp_Sys100NS']) {
+            $present = ($endpoint[1].PSObject.Properties.Name -join ', ')
+            throw "计数器对象缺属性 Timestamp_Sys100NS（端点 $($endpoint[0])；现有属性：$present）——无 _Base 也无时间戳分母，busy 算不了"
+        }
+    }
+    return Get-CpuBusyPercentNoBase -RawPrev $Prev.PercentProcessorTime -RawCur $Cur.PercentProcessorTime -Ts100nsPrev $Prev.Timestamp_Sys100NS -Ts100nsCur $Cur.Timestamp_Sys100NS
 }
 
 function Invoke-C3Group {
@@ -356,14 +385,26 @@ function Invoke-SamplingChecksSelfTests {
     & $assert '平均绝对差: 不齐返回 null' ($null -eq (Compute-MeanAbsDiff -Left @(1) -Right @(1, 2)))
     & $assert '平均绝对差: 空返回 null' ($null -eq (Compute-MeanAbsDiff -Left @() -Right @()))
 
-    # Get-CimMeanBusy：全属性对象走公式；缺属性抛错且异常里带现有属性清单（第八轮 CI：Server 2025 缺 _Base）
+    # Get-CpuBusyPercentNoBase：时间戳分母回退（样例对齐有 _Base 版：Δraw=100 占 ΔTs=1000 的 10% → busy 90）
+    & $assert 'busy 回退: 计划样例 90%' ((Get-CpuBusyPercentNoBase -RawPrev 1000 -RawCur 1100 -Ts100nsPrev 1000 -Ts100nsCur 2000) -eq 90.0)
+    & $assert 'busy 回退: 满负载 100%' ((Get-CpuBusyPercentNoBase -RawPrev 0 -RawCur 0 -Ts100nsPrev 1000 -Ts100nsCur 3000) -eq 100.0)
+    & $assert 'busy 回退: 零负载 0%' ((Get-CpuBusyPercentNoBase -RawPrev 1000 -RawCur 4000 -Ts100nsPrev 1000 -Ts100nsCur 4000) -eq 0.0)
+    & $assert 'busy 回退: 时间戳不涨返回 null' ($null -eq (Get-CpuBusyPercentNoBase -RawPrev 10 -RawCur 5 -Ts100nsPrev 100 -Ts100nsCur 100))
+    & $assert 'busy 回退: 计数器回退返回 null' ($null -eq (Get-CpuBusyPercentNoBase -RawPrev 100 -RawCur 50 -Ts100nsPrev 100 -Ts100nsCur 500))
+    & $assert 'busy 回退: 负值钳到 0' ((Get-CpuBusyPercentNoBase -RawPrev 100 -RawCur 2000 -Ts100nsPrev 100 -Ts100nsCur 1000) -eq 0.0)
+
+    # Get-CimMeanBusy：全属性对象走 _Base 公式；缺 _Base 但有 Timestamp_Sys100NS 走回退；
+    # 连 PercentProcessorTime 都缺才抛错带属性清单（第九轮 CI：26100 无 _Base，原断言按新契约改写）
     $fullPrev = [pscustomobject]@{ PercentProcessorTime = 1000.0; PercentProcessorTime_Base = 1000.0 }
     $fullCur = [pscustomobject]@{ PercentProcessorTime = 1100.0; PercentProcessorTime_Base = 2000.0 }
     & $assert 'CIM busy: 全属性对象 90%' ((Get-CimMeanBusy -Prev $fullPrev -Cur $fullCur) -eq 90.0)
-    $missingBase = [pscustomobject]@{ PercentProcessorTime = 1000.0 }
+    $noBasePrev = [pscustomobject]@{ PercentProcessorTime = 1000.0; Timestamp_Sys100NS = 5000.0 }
+    $noBaseCur = [pscustomobject]@{ PercentProcessorTime = 1100.0; Timestamp_Sys100NS = 15000.0 }
+    & $assert 'CIM busy: 缺 _Base 走时间戳回退 90%' ((Get-CimMeanBusy -Prev $noBasePrev -Cur $noBaseCur) -eq 90.0)
+    $noTsPrev = [pscustomobject]@{ PercentProcessorTime = 1000.0 }
     $threwMissing = ''
-    try { [void](Get-CimMeanBusy -Prev $missingBase -Cur $fullCur) } catch { $threwMissing = $_.Exception.Message }
-    & $assert 'CIM busy: 缺属性抛错带属性清单' ($threwMissing.Contains('PercentProcessorTime_Base') -and $threwMissing.Contains('PercentProcessorTime'))
+    try { [void](Get-CimMeanBusy -Prev $noTsPrev -Cur $noBaseCur) } catch { $threwMissing = $_.Exception.Message }
+    & $assert 'CIM busy: 缺时间戳抛错带属性清单' ($threwMissing.Contains('Timestamp_Sys100NS') -and $threwMissing.Contains('PercentProcessorTime'))
     $threwNull = ''
     try { [void](Get-CimMeanBusy -Prev $null -Cur $fullCur) } catch { $threwNull = $_.Exception.Message }
     & $assert 'CIM busy: 空端点抛错' ($threwNull.Contains('为空'))
@@ -373,6 +414,7 @@ function Invoke-SamplingChecksSelfTests {
 
 Export-ModuleMember -Function @(
     'Get-CpuBusyPercent',
+    'Get-CpuBusyPercentNoBase',
     'Test-WithinPairedTolerance',
     'Get-BusyLoopCount',
     'Compute-MeanAbsDiff',
