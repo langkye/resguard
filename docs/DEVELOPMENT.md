@@ -195,6 +195,27 @@ resguard service start      # 启动（另有 stop / uninstall）
 - 运行时修改写回配置文件与 unix 是同一套「写临时文件再改名」的原子写；Windows 没有 POSIX mode 位，替换后的文件继承所在目录的 ACL（unix 上照搬原文件的 mode 位）。
 - `resguard service run` 是服务内部入口，不手动调用。
 
+### Windows 真机验证程序
+
+`scripts/windows-verify/verify.ps1`（PowerShell **5.1**）：对真机上的 `resguard.exe` 逐项验证并出报告（report.json / report.md / manual-checks.md / evidence/ / zip）。
+
+```powershell
+# CI 冒烟子集（不需要交互；CI 上由 windows 作业自动跑）
+powershell -ExecutionPolicy Bypass -File scripts\windows-verify\verify.ps1 -Tier ci -Exe resguard.exe -Commit <sha>
+
+# 真机全量（管理员 PowerShell；跨会话检查加 -SecondAccount <标准账号>，口令控制台输入不落盘）
+powershell -ExecutionPolicy Bypass -File scripts\windows-verify\verify.ps1 -Exe .\resguard.exe
+
+# 开机自启两步法第二步：先 service install + 重启一次，重启后跑
+powershell -ExecutionPolicy Bypass -File scripts\windows-verify\verify.ps1 -Exe .\resguard.exe -BootCheck
+
+# 纯函数自测（CI 的 workflow_dispatch 快速通道只跑这一步）
+powershell -ExecutionPolicy Bypass -File scripts\windows-verify\verify.ps1 -SelfTest
+```
+
+- 判定矩阵：任一 fail → `fail`；全 pass → `pass`；pass + skip/blocked → `pass_with_skips`；无 pass 无 fail → `inconclusive`。退出码 0/1/2；`-KnownFail <id>` 让已知预期失败不翻红。
+- CI 里 `resguard-windows-verify-report` artifact 就是样例报告；schema_version=1，逐字段定义在规格 §4.1。
+
 ## 当前边界（如实标注）
 
 已实现并可用：
