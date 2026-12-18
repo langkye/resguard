@@ -1,0 +1,3473 @@
+{
+  "date": "2026-12-19",
+  "renderer": "Playwright Chromium, CSS-pixel screenshots; icons with transparent background",
+  "icon_probe_count": 176,
+  "composition_probe_count": 29,
+  "failures": [],
+  "probes": [
+    {
+      "asset": "png/j-1024.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "corner-1023-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "corner-0-1023",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "corner-1023-1023",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          512,
+          512
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          512,
+          256
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          208,
+          480
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          620,
+          544
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          256,
+          16
+        ],
+        "rgba": [
+          65,
+          116,
+          229,
+          255
+        ]
+      },
+      "expected": [
+        65,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          80,
+          768
+        ],
+        "rgba": [
+          124,
+          97,
+          242,
+          255
+        ]
+      },
+      "expected": [
+        124,
+        98,
+        242
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          792,
+          636
+        ],
+        "rgba": [
+          244,
+          114,
+          48,
+          255
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "corner-511-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "corner-0-511",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "corner-511-511",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          256,
+          256
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          256,
+          128
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          104,
+          240
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          310,
+          272
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          128,
+          8
+        ],
+        "rgba": [
+          65,
+          116,
+          230,
+          255
+        ]
+      },
+      "expected": [
+        65,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          40,
+          384
+        ],
+        "rgba": [
+          124,
+          97,
+          242,
+          255
+        ]
+      },
+      "expected": [
+        124,
+        98,
+        242
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          396,
+          318
+        ],
+        "rgba": [
+          244,
+          114,
+          48,
+          255
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "corner-255-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "corner-0-255",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "corner-255-255",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          128,
+          128
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          128,
+          64
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          52,
+          120
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          155,
+          136
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          64,
+          4
+        ],
+        "rgba": [
+          65,
+          116,
+          229,
+          255
+        ]
+      },
+      "expected": [
+        65,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          20,
+          192
+        ],
+        "rgba": [
+          124,
+          97,
+          242,
+          255
+        ]
+      },
+      "expected": [
+        124,
+        98,
+        242
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          198,
+          159
+        ],
+        "rgba": [
+          244,
+          114,
+          48,
+          255
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "corner-127-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "corner-0-127",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "corner-127-127",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          64,
+          64
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          64,
+          32
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          26,
+          60
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          78,
+          68
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          32,
+          2
+        ],
+        "rgba": [
+          65,
+          115,
+          230,
+          255
+        ]
+      },
+      "expected": [
+        66,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          10,
+          96
+        ],
+        "rgba": [
+          125,
+          97,
+          242,
+          255
+        ]
+      },
+      "expected": [
+        125,
+        97,
+        242
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          99,
+          80
+        ],
+        "rgba": [
+          244,
+          114,
+          48,
+          255
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "corner-63-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "corner-0-63",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "corner-63-63",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          32,
+          32
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          32,
+          16
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          13,
+          30
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          39,
+          34
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          16,
+          1
+        ],
+        "rgba": [
+          67,
+          116,
+          230,
+          255
+        ]
+      },
+      "expected": [
+        67,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          5,
+          48
+        ],
+        "rgba": [
+          126,
+          97,
+          242,
+          255
+        ]
+      },
+      "expected": [
+        126,
+        97,
+        243
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          50,
+          40
+        ],
+        "rgba": [
+          244,
+          114,
+          48,
+          255
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "corner-31-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "corner-0-31",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "corner-31-31",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          16,
+          16
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          16,
+          8
+        ],
+        "rgba": [
+          11,
+          11,
+          11,
+          255
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          6,
+          15
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          19,
+          17
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          8,
+          0
+        ],
+        "rgba": [
+          66,
+          115,
+          230,
+          255
+        ]
+      },
+      "expected": [
+        67,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          2,
+          24
+        ],
+        "rgba": [
+          125,
+          97,
+          242,
+          255
+        ]
+      },
+      "expected": [
+        126,
+        97,
+        243
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "underscore-AA-orange",
+      "actual": [
+        128,
+        63,
+        30,
+        255
+      ],
+      "expected": "red > blue + 60; red > green + 40",
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "corner-1023-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "corner-0-1023",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "corner-1023-1023",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          512,
+          512
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          512,
+          256
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          208,
+          480
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          620,
+          544
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          256,
+          16
+        ],
+        "rgba": [
+          75,
+          127,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        75,
+        127,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          80,
+          768
+        ],
+        "rgba": [
+          126,
+          100,
+          244,
+          255
+        ]
+      },
+      "expected": [
+        126,
+        100,
+        244
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          792,
+          636
+        ],
+        "rgba": [
+          231,
+          102,
+          36,
+          255
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "corner-511-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "corner-0-511",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "corner-511-511",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          256,
+          256
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          256,
+          128
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          104,
+          240
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          310,
+          272
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          128,
+          8
+        ],
+        "rgba": [
+          75,
+          127,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        75,
+        127,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          40,
+          384
+        ],
+        "rgba": [
+          126,
+          100,
+          244,
+          255
+        ]
+      },
+      "expected": [
+        127,
+        100,
+        244
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          396,
+          318
+        ],
+        "rgba": [
+          231,
+          102,
+          36,
+          255
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "corner-255-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "corner-0-255",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "corner-255-255",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          128,
+          128
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          128,
+          64
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          52,
+          120
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          155,
+          136
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          64,
+          4
+        ],
+        "rgba": [
+          75,
+          127,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        76,
+        127,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          20,
+          192
+        ],
+        "rgba": [
+          126,
+          100,
+          244,
+          255
+        ]
+      },
+      "expected": [
+        127,
+        100,
+        244
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          198,
+          159
+        ],
+        "rgba": [
+          231,
+          102,
+          36,
+          255
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "corner-127-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "corner-0-127",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "corner-127-127",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          64,
+          64
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          64,
+          32
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          26,
+          60
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          78,
+          68
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          32,
+          2
+        ],
+        "rgba": [
+          75,
+          126,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        76,
+        127,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          10,
+          96
+        ],
+        "rgba": [
+          127,
+          100,
+          244,
+          255
+        ]
+      },
+      "expected": [
+        127,
+        100,
+        245
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          99,
+          80
+        ],
+        "rgba": [
+          231,
+          102,
+          36,
+          255
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "corner-63-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "corner-0-63",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "corner-63-63",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          32,
+          32
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          32,
+          16
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          13,
+          30
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          39,
+          34
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          16,
+          1
+        ],
+        "rgba": [
+          77,
+          127,
+          240,
+          255
+        ]
+      },
+      "expected": [
+        77,
+        126,
+        240
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          5,
+          48
+        ],
+        "rgba": [
+          128,
+          99,
+          245,
+          255
+        ]
+      },
+      "expected": [
+        128,
+        100,
+        245
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          50,
+          40
+        ],
+        "rgba": [
+          231,
+          102,
+          36,
+          255
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "corner-31-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "corner-0-31",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "corner-31-31",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "center",
+      "actual": {
+        "at": [
+          16,
+          16
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "inner",
+      "actual": {
+        "at": [
+          16,
+          8
+        ],
+        "rgba": [
+          25,
+          25,
+          25,
+          255
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "white-R",
+      "actual": {
+        "at": [
+          6,
+          15
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "white-G",
+      "actual": {
+        "at": [
+          19,
+          17
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "gradient-64-4",
+      "actual": {
+        "at": [
+          8,
+          0
+        ],
+        "rgba": [
+          76,
+          126,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        77,
+        126,
+        240
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "gradient-20-192",
+      "actual": {
+        "at": [
+          2,
+          24
+        ],
+        "rgba": [
+          128,
+          99,
+          244,
+          255
+        ]
+      },
+      "expected": [
+        128,
+        100,
+        245
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "underscore-AA-orange",
+      "actual": [
+        128,
+        64,
+        31,
+        255
+      ],
+      "expected": "red > blue + 60; red > green + 40",
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "corner-15-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "corner-0-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "corner-15-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "white-2-8",
+      "actual": {
+        "at": [
+          2,
+          8
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "white-4-3",
+      "actual": {
+        "at": [
+          4,
+          3
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "white-6-11",
+      "actual": {
+        "at": [
+          6,
+          11
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "white-13-9",
+      "actual": {
+        "at": [
+          13,
+          9
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "white-9-8",
+      "actual": {
+        "at": [
+          9,
+          8
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "white-12-5",
+      "actual": {
+        "at": [
+          12,
+          5
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "gradient-behind-13-2",
+      "actual": {
+        "at": [
+          13,
+          2
+        ],
+        "rgba": [
+          142,
+          92,
+          246,
+          255
+        ]
+      },
+      "expected": [
+        142,
+        92,
+        246
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "gradient-behind-8-8",
+      "actual": {
+        "at": [
+          8,
+          8
+        ],
+        "rgba": [
+          148,
+          93,
+          233,
+          255
+        ]
+      },
+      "expected": [
+        148,
+        93,
+        234
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "gradient-behind-5-5",
+      "actual": {
+        "at": [
+          5,
+          5
+        ],
+        "rgba": [
+          109,
+          103,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        109,
+        102,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact.png",
+      "probe": "gradient-behind-12-8",
+      "actual": {
+        "at": [
+          12,
+          8
+        ],
+        "rgba": [
+          173,
+          98,
+          184,
+          255
+        ]
+      },
+      "expected": [
+        174,
+        99,
+        184
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "corner-15-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "corner-0-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "corner-15-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "white-2-8",
+      "actual": {
+        "at": [
+          2,
+          8
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "white-4-3",
+      "actual": {
+        "at": [
+          4,
+          3
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "white-6-11",
+      "actual": {
+        "at": [
+          6,
+          11
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "white-13-9",
+      "actual": {
+        "at": [
+          13,
+          9
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "white-9-8",
+      "actual": {
+        "at": [
+          9,
+          8
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "white-12-5",
+      "actual": {
+        "at": [
+          12,
+          5
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "gradient-behind-13-2",
+      "actual": {
+        "at": [
+          13,
+          2
+        ],
+        "rgba": [
+          142,
+          92,
+          246,
+          255
+        ]
+      },
+      "expected": [
+        142,
+        92,
+        246
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "gradient-behind-8-8",
+      "actual": {
+        "at": [
+          8,
+          8
+        ],
+        "rgba": [
+          147,
+          92,
+          232,
+          255
+        ]
+      },
+      "expected": [
+        148,
+        93,
+        233
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "gradient-behind-5-5",
+      "actual": {
+        "at": [
+          5,
+          5
+        ],
+        "rgba": [
+          114,
+          107,
+          243,
+          255
+        ]
+      },
+      "expected": [
+        114,
+        107,
+        243
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-compact-dark.png",
+      "probe": "gradient-behind-12-8",
+      "actual": {
+        "at": [
+          12,
+          8
+        ],
+        "rgba": [
+          169,
+          95,
+          180,
+          255
+        ]
+      },
+      "expected": [
+        170,
+        95,
+        180
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "corner-15-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "corner-0-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "corner-15-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "flat-2-2",
+      "actual": {
+        "at": [
+          2,
+          2
+        ],
+        "rgba": [
+          37,
+          125,
+          224,
+          255
+        ]
+      },
+      "expected": [
+        37,
+        125,
+        224
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "flat-6-6",
+      "actual": {
+        "at": [
+          6,
+          6
+        ],
+        "rgba": [
+          42,
+          128,
+          224,
+          255
+        ]
+      },
+      "expected": [
+        37,
+        125,
+        224
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "flat-3-7",
+      "actual": {
+        "at": [
+          3,
+          7
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat.png",
+      "probe": "flat-12-8",
+      "actual": {
+        "at": [
+          12,
+          8
+        ],
+        "rgba": [
+          244,
+          114,
+          48,
+          255
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "corner-0-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "corner-15-0",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "corner-0-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "corner-15-15",
+      "actual": 0,
+      "expected": 0,
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "flat-2-2",
+      "actual": {
+        "at": [
+          2,
+          2
+        ],
+        "rgba": [
+          51,
+          140,
+          237,
+          255
+        ]
+      },
+      "expected": [
+        51,
+        140,
+        237
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "flat-6-6",
+      "actual": {
+        "at": [
+          6,
+          6
+        ],
+        "rgba": [
+          56,
+          142,
+          237,
+          255
+        ]
+      },
+      "expected": [
+        51,
+        140,
+        237
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "flat-3-7",
+      "actual": {
+        "at": [
+          3,
+          7
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-16-flat-dark.png",
+      "probe": "flat-12-8",
+      "actual": {
+        "at": [
+          12,
+          8
+        ],
+        "rgba": [
+          231,
+          102,
+          36,
+          255
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "bg",
+      "actual": {
+        "at": [
+          10,
+          10
+        ],
+        "rgba": [
+          249,
+          249,
+          249
+        ]
+      },
+      "expected": [
+        249,
+        249,
+        249
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "logo-blue",
+      "actual": {
+        "at": [
+          576,
+          68
+        ],
+        "rgba": [
+          65,
+          116,
+          229
+        ]
+      },
+      "expected": [
+        65,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "logo-purple",
+      "actual": {
+        "at": [
+          532,
+          256
+        ],
+        "rgba": [
+          124,
+          97,
+          242
+        ]
+      },
+      "expected": [
+        124,
+        98,
+        242
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "logo-inner",
+      "actual": {
+        "at": [
+          640,
+          128
+        ],
+        "rgba": [
+          11,
+          11,
+          11
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "logo-R",
+      "actual": {
+        "at": [
+          564,
+          184
+        ],
+        "rgba": [
+          239,
+          239,
+          239
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "logo-G",
+      "actual": {
+        "at": [
+          667,
+          200
+        ],
+        "rgba": [
+          239,
+          239,
+          239
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "logo-underscore",
+      "actual": {
+        "at": [
+          710,
+          223
+        ],
+        "rgba": [
+          244,
+          114,
+          48
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "name",
+      "actual": {
+        "at": [
+          443,
+          416
+        ],
+        "rgba": [
+          25,
+          25,
+          25
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "name-underscore",
+      "actual": {
+        "at": [
+          828,
+          446
+        ],
+        "rgba": [
+          244,
+          114,
+          48
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "tagline",
+      "actual": {
+        "at": [
+          513,
+          506
+        ],
+        "rgba": [
+          89,
+          89,
+          89
+        ]
+      },
+      "expected": [
+        89,
+        89,
+        89
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "name-coverage",
+      "actual": 8478,
+      "expected": ">= 4000",
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640.png",
+      "probe": "tagline-coverage",
+      "actual": 3503,
+      "expected": ">= 900",
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "bg",
+      "actual": {
+        "at": [
+          10,
+          10
+        ],
+        "rgba": [
+          11,
+          11,
+          11
+        ]
+      },
+      "expected": [
+        11,
+        11,
+        11
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "logo-blue",
+      "actual": {
+        "at": [
+          576,
+          68
+        ],
+        "rgba": [
+          75,
+          127,
+          239
+        ]
+      },
+      "expected": [
+        76,
+        127,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "logo-purple",
+      "actual": {
+        "at": [
+          532,
+          256
+        ],
+        "rgba": [
+          126,
+          100,
+          244
+        ]
+      },
+      "expected": [
+        127,
+        100,
+        244
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "logo-inner",
+      "actual": {
+        "at": [
+          640,
+          128
+        ],
+        "rgba": [
+          25,
+          25,
+          25
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "logo-R",
+      "actual": {
+        "at": [
+          564,
+          184
+        ],
+        "rgba": [
+          239,
+          239,
+          239
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "logo-G",
+      "actual": {
+        "at": [
+          667,
+          200
+        ],
+        "rgba": [
+          239,
+          239,
+          239
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "logo-underscore",
+      "actual": {
+        "at": [
+          710,
+          223
+        ],
+        "rgba": [
+          231,
+          102,
+          36
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "name",
+      "actual": {
+        "at": [
+          443,
+          416
+        ],
+        "rgba": [
+          239,
+          239,
+          239
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "name-underscore",
+      "actual": {
+        "at": [
+          828,
+          446
+        ],
+        "rgba": [
+          231,
+          102,
+          36
+        ]
+      },
+      "expected": [
+        231,
+        102,
+        36
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "tagline",
+      "actual": {
+        "at": [
+          513,
+          506
+        ],
+        "rgba": [
+          154,
+          154,
+          154
+        ]
+      },
+      "expected": [
+        154,
+        154,
+        154
+      ],
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "name-coverage",
+      "actual": 8478,
+      "expected": ">= 4000",
+      "passed": true
+    },
+    {
+      "asset": "social/social-preview-1280x640-dark.png",
+      "probe": "tagline-coverage",
+      "actual": 3503,
+      "expected": ">= 900",
+      "passed": true
+    },
+    {
+      "asset": "readme-header/readme-header-mock.png",
+      "probe": "bg",
+      "actual": {
+        "at": [
+          5,
+          5
+        ],
+        "rgba": [
+          255,
+          255,
+          255
+        ]
+      },
+      "expected": [
+        255,
+        255,
+        255
+      ],
+      "passed": true
+    },
+    {
+      "asset": "readme-header/readme-header-mock.png",
+      "probe": "logo-blue",
+      "actual": {
+        "at": [
+          384,
+          26
+        ],
+        "rgba": [
+          65,
+          116,
+          230
+        ]
+      },
+      "expected": [
+        66,
+        116,
+        230
+      ],
+      "passed": true
+    },
+    {
+      "asset": "readme-header/readme-header-mock.png",
+      "probe": "name",
+      "actual": {
+        "at": [
+          290,
+          187
+        ],
+        "rgba": [
+          25,
+          25,
+          25
+        ]
+      },
+      "expected": [
+        25,
+        25,
+        25
+      ],
+      "passed": true
+    },
+    {
+      "asset": "readme-header/readme-header-mock.png",
+      "probe": "underscore",
+      "actual": {
+        "at": [
+          537,
+          206
+        ],
+        "rgba": [
+          244,
+          114,
+          48
+        ]
+      },
+      "expected": [
+        244,
+        114,
+        48
+      ],
+      "passed": true
+    },
+    {
+      "asset": "readme-header/readme-header-mock.png",
+      "probe": "tagline",
+      "actual": {
+        "at": [
+          332,
+          234
+        ],
+        "rgba": [
+          89,
+          89,
+          89
+        ]
+      },
+      "expected": [
+        89,
+        89,
+        89
+      ],
+      "passed": true
+    }
+  ],
+  "ico": [
+    {
+      "width": 16,
+      "height": 16,
+      "png_bytes": 676,
+      "byte_exact": true
+    },
+    {
+      "width": 32,
+      "height": 32,
+      "png_bytes": 1325,
+      "byte_exact": true
+    }
+  ],
+  "recommended_16px": "compact RG; subject to user acceptance",
+  "limits": [
+    "Pixel probes establish sampled geometry and colors, not human recognition or aesthetic approval.",
+    "Single renderer; no real browser favicon installation or OS icon integration tested."
+  ]
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- ResGuard logo 定稿 · 深色底变体：渐变首尾换深色变体色（#338ced→#8e5cf6→#e76624），内衬 #191919，下划线 #e76624；紫色保持不变。几何与浅色主稿完全一致。 -->
+  <defs>
+    <linearGradient id="gJd" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#338ced"/>
+      <stop offset="0.5" stop-color="#8e5cf6"/>
+      <stop offset="1" stop-color="#e76624"/>
+    </linearGradient>
+  </defs>
+  <path d="M57,0 H199 A57,57 0 0 1 256,57 V199 A57,57 0 0 1 199,256 H57 A57,57 0 0 1 0,199 V57 A57,57 0 0 1 57,0 Z" fill="url(#gJd)"/>
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="#191919"/>
+  <g stroke="#efefef" stroke-width="14" fill="none">
+    <path d="M52,92 V164"/>
+    <path d="M52,92 H70"/>
+    <path d="M70,92 A22,22 0 0 1 92,114 A22,22 0 0 1 70,136"/>
+    <path d="M70,136 H52"/>
+    <path d="M164.9,109.9 A28,28 0 1 0 168.8,136 H148"/>
+  </g>
+  <path d="M63,136 H77 L95,164 H77 Z" fill="#efefef"/>
+  <rect x="185" y="154" width="26" height="10" fill="#e76624"/>
+</svg>

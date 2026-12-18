@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>ResGuard 16px 两版对比</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: #eee; color: #191919; font: 16px/1.5 system-ui, sans-serif; }
+h1 { margin: 0 0 16px; font-size: 22px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+article { padding: 20px; border-radius: 12px; background: #fff; }
+article.dark { color: #efefef; background: #0b0b0b; }
+h2 { margin: 0 0 14px; font-size: 17px; }
+.samples { display: flex; align-items: center; gap: 24px; height: 160px; }
+.large { width: 128px; height: 128px; image-rendering: pixelated; }
+.native { width: 16px; height: 16px; }
+p { margin: 12px 0 0; }
+</style>
+<h1>16px：原尺寸 + 8 倍像素放大</h1>
+<div class="grid">
+<article><h2>a · 紧凑 RG · 主版</h2><div class="samples"><img class="native" src="../png/j-16-compact.png" alt="紧凑 RG，16px"><img class="large" src="../png/j-16-compact.png" alt="紧凑 RG，像素放大"></div></article>
+<article class="dark"><h2>a · 紧凑 RG · 深色变体</h2><div class="samples"><img class="native" src="../png/j-16-compact-dark.png" alt="紧凑 RG 深色，16px"><img class="large" src="../png/j-16-compact-dark.png" alt="紧凑 RG 深色，像素放大"></div></article>
+<article><h2>b · 蓝橙硬分割 R · 主版</h2><div class="samples"><img class="native" src="../png/j-16-flat.png" alt="硬分割 R，16px"><img class="large" src="../png/j-16-flat.png" alt="硬分割 R，像素放大"></div></article>
+<article class="dark"><h2>b · 蓝橙硬分割 R · 深色变体</h2><div class="samples"><img class="native" src="../png/j-16-flat-dark.png" alt="硬分割 R 深色，16px"><img class="large" src="../png/j-16-flat-dark.png" alt="硬分割 R 深色，像素放大"></div></article>
+</div>
+<p>推荐 a：保留 RG 与三色渐变；b 的单字母轮廓更简洁。像素探针不能代替人工辨读，最终由用户验收确认。</p>
+</html>
