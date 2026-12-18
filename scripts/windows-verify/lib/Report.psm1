@@ -125,18 +125,30 @@ function Add-EvidenceToCheck {
     # 采集器写的证据文件归属到既有检查行（条目 20 第 D 项：检查行 evidence 列具体文件名，
     # 不再泛写 evidence/）。采集发生在检查行落位之后（C2 窗口快照/收尾快照），由编排侧把
     # 采集器返回的文件名追加到对应行。只追加不覆盖；行不存在或清单为空则不动。
+    # 写法只用本仓库在 5.1 严格模式下跑通过的形态：按下标取行、List[string] 逐个加、
+    # 同 Add-Result 一样 `$行.evidence = @($数组)` 落位。前两版分别栽在
+    #「取行多包一层 @()（严格模式禁用集合成员枚举，PropertyNotFoundStrict）」与
+    #「管线结果相加（ArgumentException: Argument types do not match）」上（run 50324907240/50328219654）。
     param(
         [Parameter(Mandatory)]$State,
         [Parameter(Mandatory)][string]$Id,
         [AllowEmptyCollection()][string[]]$Files
     )
-    # 取单行不加外层 @()：严格模式 2.0 禁用集合的成员枚举，@($行数组).evidence 会抛
-    # PropertyNotFoundStrict（run 50324907240 的 SelfTest 实证）
-    $row = @($State.Checks | Where-Object { $_.id -eq $Id }) | Select-Object -First 1
+    $row = $null
+    for ($i = 0; $i -lt $State.Checks.Count; $i++) {
+        if ($State.Checks[$i]['id'] -eq $Id) { $row = $State.Checks[$i]; break }
+    }
     if (-not $row) { return }
-    $files = @(@($Files) | Where-Object { $_ })
-    if ($files.Count -eq 0) { return }
-    $row.evidence = @(@($row.evidence | Where-Object { $_ }) + $files)
+    $merged = New-Object System.Collections.Generic.List[string]
+    foreach ($item in @($row['evidence'])) {
+        if ($item) { $merged.Add([string]$item) }
+    }
+    $added = $false
+    foreach ($item in @($Files)) {
+        if ($item) { $merged.Add([string]$item); $added = $true }
+    }
+    if (-not $added) { return }
+    $row.evidence = @($merged.ToArray())
 }
 
 function Write-EvidenceFile {
@@ -315,11 +327,12 @@ function Invoke-ReportSelfTests {
     & $assert 'summary verdict 正确' ($summary.verdict -eq 'pass_with_skips')
     & $assert 'measurements 落位' ($state.Checks[0].measurements.sha256 -eq 'ab12')
     & $assert 'evidence 落位' ($state.Checks[0].evidence[0] -eq 'evidence/c0a.txt')
-    # Add-EvidenceToCheck：采集器证据归属到检查行（条目 20 第 D 项）
+    # Add-EvidenceToCheck：采集器证据归属到检查行（条目 20 第 D 项）。C2a 是第 2 行（下标 1）
     Add-EvidenceToCheck -State $state -Id 'C2a' -Files @('evidence/final-sc.txt', 'evidence/final-events.txt')
-    & $assert 'evidence 归属: 追加不覆盖' ((@($state.Checks | Where-Object { $_.id -eq 'C2a' })[0].evidence).Count -eq 2 -and (@($state.Checks | Where-Object { $_.id -eq 'C2a' })[0].evidence)[0] -eq 'evidence/final-sc.txt')
+    & $assert 'evidence 归属: 追加到指定行' (@($state.Checks[1].evidence).Count -eq 2 -and @($state.Checks[1].evidence)[0] -eq 'evidence/final-sc.txt')
+    & $assert 'evidence 归属: 别的行不动' (@($state.Checks[0].evidence).Count -eq 1)
     Add-EvidenceToCheck -State $state -Id 'C2a' -Files @()
-    & $assert 'evidence 归属: 空清单不动' ((@($state.Checks | Where-Object { $_.id -eq 'C2a' })[0].evidence).Count -eq 2)
+    & $assert 'evidence 归属: 空清单不动' (@($state.Checks[1].evidence).Count -eq 2)
     Add-EvidenceToCheck -State $state -Id 'N9' -Files @('evidence/x.txt')
     & $assert 'evidence 归属: 行不存在不建行不炸' (@($state.Checks).Count -eq 2)
     # started_at/duration_ms：给了 StartedAt 记录、没给留空（§4.1）
