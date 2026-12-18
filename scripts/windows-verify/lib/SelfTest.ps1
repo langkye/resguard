@@ -1,9 +1,10 @@
-﻿# SelfTest 运行器：导入 lib 下全部模块，逐模块调用 Invoke-*SelfTests 入口。
+﻿# SelfTest 运行器：导入同目录下全部模块，逐模块调用 Invoke-*SelfTests 入口。
 # 全绿退出 0；任一红打印 FAIL 并退出 1（D1/D10：CI PowerShell 5.1 快速通道的执行体）。
+# 注意：本文件就在 lib/ 里，$PSScriptRoot 即模块目录——不能再 Join 'lib'（首轮 CI 抓到）。
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$libDir = Join-Path $PSScriptRoot 'lib'
+$libDir = $PSScriptRoot
 $totalPass = 0
 $totalFail = 0
 $failedNames = New-Object System.Collections.Generic.List[string]
