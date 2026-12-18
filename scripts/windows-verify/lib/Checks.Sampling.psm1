@@ -400,7 +400,7 @@ function Invoke-SamplingChecksSelfTests {
     & $assert 'CIM busy: 全属性对象 90%' ((Get-CimMeanBusy -Prev $fullPrev -Cur $fullCur) -eq 90.0)
     $noBasePrev = [pscustomobject]@{ PercentProcessorTime = 1000.0; Timestamp_Sys100NS = 5000.0 }
     $noBaseCur = [pscustomobject]@{ PercentProcessorTime = 1100.0; Timestamp_Sys100NS = 15000.0 }
-    & $assert 'CIM busy: 缺 _Base 走时间戳回退 90%' ((Get-CimMeanBusy -Prev $noBasePrev -Cur $noBaseCur) -eq 90.0)
+    & $assert 'CIM busy: 缺 _Base 走时间戳回退 99%' ((Get-CimMeanBusy -Prev $noBasePrev -Cur $noBaseCur) -eq 99.0)
     $noTsPrev = [pscustomobject]@{ PercentProcessorTime = 1000.0 }
     $threwMissing = ''
     try { [void](Get-CimMeanBusy -Prev $noTsPrev -Cur $noBaseCur) } catch { $threwMissing = $_.Exception.Message }
