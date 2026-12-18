@@ -4,8 +4,12 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
+// 控制补丁只有 unix 门控的第一条用例在用
+#[cfg(unix)]
 use resguard_api::proto::{ControlPatch, Patch};
 
 use support::Daemon;

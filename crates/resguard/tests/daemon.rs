@@ -7,9 +7,13 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+// 控制补丁只有 unix 门控的前两条用例在用
+#[cfg(unix)]
 use resguard_api::proto::{ControlPatch, Patch};
 
-use support::{ensure_dead, spawn, Daemon, RuntimeEnv, ONE_WORKER, QUIET};
+#[cfg(unix)]
+use support::ONE_WORKER;
+use support::{ensure_dead, spawn, Daemon, RuntimeEnv, QUIET};
 
 // worker 的生命周期断言用的是 libc 信号（SIGTERM、信号 0 探活）：unix 机制专项（规格 §8 门控清单）
 #[cfg(unix)]

@@ -38,7 +38,7 @@ pub fn run(role: WorkerRole, block_size: Option<usize>, parent: Option<u32>) -> 
     {
         let _ = (role, block_size, parent);
         eprintln!("resguard worker: Windows 第一步不支持负载维持（worker 不能在本平台运行）");
-        return EXIT_SETUP_FAILED;
+        EXIT_SETUP_FAILED
     }
     #[cfg(not(windows))]
     {

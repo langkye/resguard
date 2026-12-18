@@ -58,6 +58,8 @@ fn write_quiet_config_text(dir: &std::path::Path) -> String {
     )
 }
 
+// 只被上一条 unix 门控用例使用
+#[cfg(unix)]
 fn write_quiet_config(dir: &std::path::Path) -> std::path::PathBuf {
     let config = dir.join("config.toml");
     std::fs::write(&config, write_quiet_config_text(dir)).unwrap();

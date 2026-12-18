@@ -7,10 +7,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+// `ServiceAction` 在本文件有两个来源：windows-service 的故障恢复动作（下面叫 `FailureAction`）
+// 与 CLI 的子命令动作（`crate::cli::ServiceAction`）。
 use windows_service::service::{
-    ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
-    ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo,
-    ServiceStartType, ServiceState, ServiceStatus, ServiceType,
+    ServiceAccess, ServiceAction as FailureAction, ServiceActionType, ServiceControl,
+    ServiceControlAccept, ServiceErrorControl, ServiceExitCode, ServiceFailureActions,
+    ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState, ServiceStatus,
+    ServiceType,
 };
 use windows_service::service_control_handler::{
     self, ServiceControlHandlerResult, ServiceStatusHandle,
@@ -115,7 +118,7 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
             reset_period: ServiceFailureResetPeriod::After(FAILURE_RESET_PERIOD),
             reboot_msg: None,
             command: None,
-            actions: Some(vec![ServiceAction {
+            actions: Some(vec![FailureAction {
                 action_type: ServiceActionType::Restart,
                 delay: RESTART_DELAY,
             }]),
@@ -234,8 +237,9 @@ fn service_main(_arguments: Vec<OsString>) {
         ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
     );
     let config = SERVICE_CONFIG.get().cloned().flatten();
-    let exit = u8::from(launch::daemon(config));
-    // daemon 返回 → 报 Stopped；失败的退出码带进 ServiceExitCode，SCM 看得见
+    let exit = launch::daemon_code(config);
+    // daemon 返回 → 报 Stopped；失败的退出码带进 ServiceExitCode，SCM 看得见。
+    // `process_id` 只在查询时有意义，回报时给 None。
     let _ = status_handle.set_service_status(ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: ServiceState::Stopped,
@@ -247,6 +251,7 @@ fn service_main(_arguments: Vec<OsString>) {
         },
         checkpoint: 0,
         wait_hint: STOP_WAIT,
+        process_id: None,
     });
 }
 
@@ -259,6 +264,7 @@ fn report(status_handle: &ServiceStatusHandle, state: ServiceState, accept: Serv
         exit_code: ServiceExitCode::NO_ERROR,
         checkpoint: 0,
         wait_hint: STOP_WAIT,
+        process_id: None,
     });
 }
 

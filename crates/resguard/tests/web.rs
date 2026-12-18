@@ -2,18 +2,17 @@
 
 mod support;
 
-use std::path::Path;
 use std::process::{Command, Output};
 
 use resguard_api::http1::Message;
 use resguard_api::web::CONTENT_SECURITY_POLICY;
 use support::{free_address, http_request, Daemon, QUIET};
 
-/// 跑一次 `resguard <args…>`，运行时目录是 `runtime_dir`。
-fn run(runtime_dir: &Path, args: &[&str]) -> Output {
+/// 跑一次 `resguard <args…>`，客户端连到 `daemon` 的运行时位置（unix 目录；windows 对象基名）。
+fn run(daemon: &Daemon, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_resguard"))
         .args(args)
-        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env(daemon.runtime_env.key, &daemon.runtime_env.value)
         .output()
         .expect("启动 resguard")
 }
@@ -52,7 +51,7 @@ fn every_file_the_page_reaches_for_is_served_over_http() {
     let daemon = Daemon::start_with_http(QUIET, &listen);
     // HTTP 开着之前没有网页
     assert!(http_request(&listen, "GET", "/").is_none());
-    let output = run(&daemon.root, &["http", "on"]);
+    let output = run(&daemon, &["http", "on"]);
     assert!(
         output.status.success(),
         "{}",

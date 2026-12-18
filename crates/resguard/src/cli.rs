@@ -115,6 +115,36 @@ pub enum Command {
         #[arg(long)]
         parent: Option<u32>,
     },
+    /// 管理系统服务（仅 Windows 构建存在）：install / uninstall / start / stop
+    #[cfg(windows)]
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
+}
+
+/// `resguard service` 的动作（规格 §5；仅 Windows 构建）。
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, clap::Subcommand)]
+pub enum ServiceAction {
+    /// 装成自动启动的系统服务（以 LocalSystem 运行，即系统实例）
+    Install {
+        /// 配置文件路径；不给则用 %ProgramData%\resguard\config.toml
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+    },
+    /// 卸载服务（标记删除；正在运行的实例停止后真正消失）
+    Uninstall,
+    /// 启动服务
+    Start,
+    /// 停止服务（最多等 10 秒）
+    Stop,
+    /// 内部使用：服务控制管理器调起的服务进程入口
+    #[command(hide = true)]
+    Run {
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+    },
 }
 
 /// 构建顶层 [`clap::Command`]：derive 定义之上补用法行，并把子命令内建
@@ -338,11 +368,10 @@ mod tests {
             ("stop", ServiceAction::Stop),
         ] {
             let cli = Cli::try_parse_from(["resguard", "service", name]).unwrap();
-            assert_eq!(
-                cli.command,
-                Command::Service { action: expected },
-                "{name} 应解析成对应动作"
-            );
+            let Command::Service { action } = cli.command else {
+                panic!("{name} 应解析成 service 子命令");
+            };
+            assert_eq!(action, expected, "{name} 应解析成对应动作");
         }
         let cli =
             Cli::try_parse_from(["resguard", "service", "run", "--config", "x.toml"]).unwrap();

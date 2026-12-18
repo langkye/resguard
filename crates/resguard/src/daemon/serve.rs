@@ -169,7 +169,7 @@ pub async fn serve_local(path: PathBuf, router: Router) -> io::Result<()> {
 /// 自写适配器：accept 前先建下一个实例（官方推荐模式）。
 #[cfg(windows)]
 pub async fn serve_pipe(name: PathBuf, router: Router) -> io::Result<()> {
-    let mut listener = PipeListener::new(name)?;
+    let listener = PipeListener::new(name)?;
     axum::serve(listener, router).await
 }
 
@@ -241,8 +241,8 @@ impl axum::serve::Listener for PipeListener {
     type Io = NamedPipeServer;
     type Addr = PathBuf;
 
-    fn accept(&mut self) -> impl std::future::Future<Output = (Self::Io, Self::Addr)> + Send {
-        async move { self.take_connected().await }
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        self.take_connected().await
     }
 
     fn local_addr(&self) -> io::Result<Self::Addr> {
@@ -278,10 +278,10 @@ fn make_instance(name: &Path, first: bool) -> io::Result<NamedPipeServer> {
 /// 本实例的 SDDL：系统实例 SYSTEM+Administrators；用户实例 owner SID+SYSTEM+Administrators（规格 §4）。
 #[cfg(windows)]
 fn sddl_for_current_instance() -> String {
-    if paths::windows_only::is_system_instance() {
+    if super::paths::windows_only::is_system_instance() {
         "D:P(A;;GA;;;SY)(A;;GA;;;BA)".to_owned()
     } else {
-        let sid = paths::windows_only::own_sid().expect("用户实例必须有 SID");
+        let sid = super::paths::windows_only::own_sid().expect("用户实例必须有 SID");
         format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)(A;;GA;;;BA)")
     }
 }
@@ -387,7 +387,8 @@ pub async fn supervise_http(
     }
 }
 
-#[cfg(test)]
+// 用例经由 testsupport 的 parts 拉起假负载程序并探测 Unix socket——unix 专属
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{BufReader, Read, Write};

@@ -153,7 +153,8 @@ impl Backend for DaemonShared {
     }
 }
 
-#[cfg(test)]
+// 用例经由 testsupport 拉起假负载程序——unix 专属
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::path::PathBuf;

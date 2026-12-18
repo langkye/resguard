@@ -40,6 +40,12 @@ const WATCH_QUIET: Duration = Duration::from_millis(config::reload::WATCH_DEBOUN
 
 /// `resguard daemon [--config PATH]`。
 pub fn daemon(config_path: Option<PathBuf>) -> ExitCode {
+    ExitCode::from(daemon_code(config_path))
+}
+
+/// 同上，但返回数值退出码（0 = 正常退出，`EXIT_FAILURE` = 启动失败或服务意外中断）。
+/// Windows 服务入口用它把退出码带进 `ServiceExitCode`：SCM 据此区分正常停止与故障退出（规格 §5）。
+pub fn daemon_code(config_path: Option<PathBuf>) -> u8 {
     let mut env = config_file::Env::from_env();
     if is_root() {
         // 系统实例（总览 D-19）不做项目级查找：root 的 cwd 可能落在任意目录，不加载来路不明的项目配置
@@ -59,9 +65,9 @@ pub fn daemon(config_path: Option<PathBuf>) -> ExitCode {
     runtime.block_on(serve_until_signal(started))
 }
 
-fn failed(error: impl fmt::Display) -> ExitCode {
+fn failed(error: impl fmt::Display) -> u8 {
     eprintln!("resguard: 无法启动：{error}");
-    ExitCode::from(EXIT_FAILURE)
+    EXIT_FAILURE
 }
 
 /// 服务开始之前准备好的一切。
@@ -307,8 +313,10 @@ impl Signals {
 }
 
 /// 主循环要响应的信号事件。重载与退出分开，主循环才好在同一次 select 里各走各路。
+/// `Reload` 只在 unix 分支由 SIGHUP 构造（Windows 没有这个信号，但主循环的 match 是共用的）：
 #[derive(Debug)]
 enum SignalEvent {
+    #[cfg_attr(not(unix), allow(dead_code))]
     Reload,
     Stop,
 }
@@ -349,8 +357,8 @@ pub fn service_stop_sender() -> mpsc::UnboundedSender<()> {
 }
 
 /// 主循环：每秒一拍；HTTP 按应有状态启停；本地通道常驻；SIGHUP 与文件监听重载配置（Windows 只有后者）。
-/// 退出触发到了就走退出流程。
-async fn serve_until_signal(ready: Ready) -> ExitCode {
+/// 退出触发到了就走退出流程。返回数值退出码（见 `daemon_code`）。
+async fn serve_until_signal(ready: Ready) -> u8 {
     // 只借不拆：`ready` 要整体活到函数结束，单实例锁才不会在服务中途被放开
     let Ready {
         shared,
@@ -411,10 +419,10 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
     let events = shared.shutdown(now_ms());
     DaemonShared::print(&events);
     match failure {
-        None => ExitCode::SUCCESS,
+        None => 0,
         Some(reason) => {
             eprintln!("resguard: {reason}");
-            ExitCode::from(EXIT_FAILURE)
+            EXIT_FAILURE
         }
     }
 }
@@ -569,7 +577,7 @@ mod tests {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
 

@@ -2,16 +2,20 @@
 
 mod support;
 
-use std::path::Path;
 use std::process::{Command, Output};
 
-use support::{free_address, http_request, Daemon, QUIET};
+use support::{free_address, http_request, Daemon, RuntimeEnv, QUIET};
 
-/// 跑一次 `resguard <args…>`，运行时目录是 `runtime_dir`。
-fn run(runtime_dir: &Path, args: &[&str]) -> Output {
+/// 跑一次 `resguard <args…>`，客户端连到 `daemon` 的运行时位置（unix 目录；windows 对象基名）。
+fn run(daemon: &Daemon, args: &[&str]) -> Output {
+    run_in(daemon.runtime_env.clone(), args)
+}
+
+/// 同上，但隔离环境由调用方给定（「连不上守护进程」的用例用它指到一个空位置）。
+fn run_in(runtime_env: RuntimeEnv, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_resguard"))
         .args(args)
-        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env(runtime_env.key, &runtime_env.value)
         .output()
         .expect("启动 resguard")
 }
@@ -64,7 +68,7 @@ fn schedule_commands_write_the_switch_and_status_describes_the_plan() {
 #[test]
 fn status_prints_the_state_and_json_is_machine_readable() {
     let daemon = Daemon::start(QUIET);
-    let output = run(&daemon.root, &["status"]);
+    let output = run(&daemon, &["status"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(text.starts_with("采样时间  20"), "{text}");
@@ -72,7 +76,7 @@ fn status_prints_the_state_and_json_is_machine_readable() {
     assert!(text.contains("控制已关闭"), "测试配置里控制是关的：{text}");
     assert!(text.contains("服务      存储 正常"), "{text}");
 
-    let output = run(&daemon.root, &["status", "--json"]);
+    let output = run(&daemon, &["status", "--json"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let json: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("--json 输出是合法 JSON");
@@ -90,7 +94,7 @@ fn http_on_opens_the_port_and_off_closes_it() {
     let listen = free_address();
     let daemon = Daemon::start_with_http(QUIET, &listen);
     // 开：命令等到真的监听上才返回，顺带给出地址
-    let output = run(&daemon.root, &["http", "on"]);
+    let output = run(&daemon, &["http", "on"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output).trim(),
@@ -101,7 +105,7 @@ fn http_on_opens_the_port_and_off_closes_it() {
         true
     );
     // 关：端口随即放开。开关两次都写回了配置文件（子计划 3 Task 31）：内存与文件一致
-    let output = run(&daemon.root, &["http", "off"]);
+    let output = run(&daemon, &["http", "off"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "HTTP 服务已关闭");
     assert!(
@@ -128,7 +132,7 @@ fn http_on_an_occupied_port_is_reported_as_not_listening() {
     let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let listen = squatter.local_addr().unwrap().to_string();
     let daemon = Daemon::start_with_http(QUIET, &listen);
-    let output = run(&daemon.root, &["http", "on"]);
+    let output = run(&daemon, &["http", "on"]);
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -152,14 +156,14 @@ fn http_on_an_occupied_port_is_reported_as_not_listening() {
 fn cleanup_deletes_by_retention_and_rejects_a_bad_age() {
     let daemon = Daemon::start(QUIET);
     // 刚起的库：没有可清理的东西。不带参数时用配置里的保留期（默认 7 天）
-    let output = run(&daemon.root, &["cleanup"]);
+    let output = run(&daemon, &["cleanup"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "没有可清理的数据（保留 7 天）");
-    let output = run(&daemon.root, &["cleanup", "--older-than", "3"]);
+    let output = run(&daemon, &["cleanup", "--older-than", "3"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output).trim(), "没有可清理的数据（保留 3 天）");
     // 越界的保留期由守护进程拒绝（L9 的范围）：命令把原因原样带出来
-    let output = run(&daemon.root, &["cleanup", "--older-than", "0"]);
+    let output = run(&daemon, &["cleanup", "--older-than", "0"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output).trim(),
@@ -169,15 +173,31 @@ fn cleanup_deletes_by_retention_and_rejects_a_bad_age() {
 
 #[test]
 fn without_a_daemon_every_command_fails_with_a_hint() {
-    // 客户端最后还会去试 /run/resguard.sock。那上面真有实例在跑时不能拿它做「连不上」的测试
+    // 默认位置上真有实例在跑时，不能拿它做「连不上」的测试（unix 末位 socket；windows 系统管道）
+    #[cfg(unix)]
     if std::os::unix::net::UnixStream::connect("/run/resguard.sock").is_ok() {
         eprintln!("跳过：/run/resguard.sock 上有实例在运行");
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    if std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(r"\\.\pipe\resguard")
+        .is_ok()
+    {
+        eprintln!("跳过：默认命名管道上有实例在运行");
+        return;
+    }
+    // 指到一个空的位置：unix 是临时目录，windows 是独占的对象基名
+    let _dir = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let env = RuntimeEnv::for_dir(_dir.path());
+    #[cfg(windows)]
+    let env = RuntimeEnv::unique();
     let attempts: [&[&str]; 3] = [&["status"], &["http", "on"], &["cleanup"]];
     for args in attempts {
-        let output = run(dir.path(), args);
+        let output = run_in(env.clone(), args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(
             stderr(&output).contains("连不上守护进程"),

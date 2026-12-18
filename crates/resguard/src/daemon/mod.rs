@@ -14,6 +14,7 @@ pub mod service;
 pub mod settings;
 pub mod shared;
 pub mod storm;
-#[cfg(test)]
+// 测试夹具是 unix 专属的（假负载程序是 /bin/sh 脚本、POSIX 权限位）；Windows 单测不依赖它
+#[cfg(all(test, unix))]
 mod testsupport;
 pub mod worker_main;

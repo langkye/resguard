@@ -126,7 +126,7 @@ pub mod windows_only {
     /// 本进程令牌里的用户 SID 字符串（`S-1-5-21-…-1001`）。
     pub fn own_sid() -> Result<String, String> {
         // SAFETY: GetCurrentProcess() 是伪句柄；token 由本函数收口（见下 CloseHandle）。
-        let mut token: HANDLE = unsafe {
+        let token: HANDLE = unsafe {
             let mut handle = std::ptr::null_mut();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) == 0 {
                 return Err("OpenProcessToken 失败".into());
@@ -324,13 +324,25 @@ mod tests {
     }
 }
 
-#[cfg(windows)]
+/// Windows 单测的进程级串行锁：`RESGUARD_RUNTIME_BASE` 是进程全局的，
+/// 读写它的测试都先拿这把锁，避免并发下读到别的测试设的基名（lock.rs 共用）。
+#[cfg(all(test, windows))]
+pub(crate) static RUNTIME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(all(test, windows))]
 mod windows_tests {
     use super::windows_only;
-    use super::{DEFAULT_RUNTIME_BASE, RUNTIME_BASE_ENV};
+    use super::{DEFAULT_RUNTIME_BASE, RUNTIME_BASE_ENV, RUNTIME_ENV_LOCK};
+
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        RUNTIME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     #[test]
     fn the_base_name_follows_the_override_env() {
+        let _serialized = env_lock();
         std::env::set_var(RUNTIME_BASE_ENV, "resguard-test");
         assert_eq!(windows_only::runtime_base(), "resguard-test");
         std::env::remove_var(RUNTIME_BASE_ENV);
@@ -339,11 +351,19 @@ mod windows_tests {
 
     #[test]
     fn pipe_names_fit_the_256_char_limit() {
+        let _serialized = env_lock();
+        // 期望值从当前基名算：不写死 `resguard`（别的测试可能正覆盖着基名）
+        let base = windows_only::runtime_base();
         let system = windows_only::system_pipe_name();
-        assert_eq!(system, "\\\\.\\pipe\\resguard");
+        assert_eq!(system, format!("\\\\.\\pipe\\{base}"));
         if let Ok(user) = windows_only::user_pipe_name() {
             assert!(user.len() <= 256, "管道名上限 256（规格 §4）：{user}");
-            assert!(user.starts_with(&system));
+            // 按字符串比前缀：`Path::starts_with` 是按路径分量比较的，这里不适用
+            assert!(
+                user.starts_with(&system),
+                "用户管道是系统管道加 SID 后缀：{user}"
+            );
+            assert!(user.ends_with('-'), "{user}");
         }
     }
 
@@ -355,10 +375,11 @@ mod windows_tests {
 
     #[test]
     fn candidates_put_the_user_pipe_first() {
+        let _serialized = env_lock();
         let candidates = windows_only::client_candidates();
-        if let [user, system] = candidates[..] {
+        if let [user, system] = &candidates[..] {
             assert_ne!(user, system, "用户管道带 SID 后缀");
-            assert!(system.ends_with("resguard"));
+            assert_eq!(system, &windows_only::system_pipe_name());
         }
     }
 }

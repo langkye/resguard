@@ -7,14 +7,18 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use toml_edit::{DocumentMut, Item};
 
 use resguard_core::config::{self, ConfigError};
 
-/// 新建配置文件时的权限：本人可读写，其他人只读。已有的文件照它原来的权限。
+/// 新建配置文件时的权限（unix 的 mode 位）：本人可读写，其他人只读。已有的文件照它原来的权限。
+/// Windows 没有 mode 位：临时文件继承目录的 ACL，第一步不做 ACL 复制。
+#[cfg(unix)]
 const NEW_FILE_MODE: u32 = 0o644;
 
 /// 写回失败的原因。每一项都让调用方按「修改只在内存里生效」处理，原因原样进 error 事件。
@@ -162,13 +166,9 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    // 权限照原文件来：改名替换之后，文件的权限是临时文件的，不照搬就被换成新建时的结果
-    let mode = fs::metadata(path)
-        .map(|metadata| metadata.permissions().mode() & 0o777)
-        .unwrap_or(NEW_FILE_MODE);
     let temporary = temporary_path(path);
     let written =
-        write_temporary(&temporary, bytes, mode).and_then(|()| fs::rename(&temporary, path));
+        write_temporary(path, &temporary, bytes).and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         // 没写成的临时文件不留着
         let _ = fs::remove_file(&temporary);
@@ -176,13 +176,18 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-fn write_temporary(temporary: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(mode)
-        .open(temporary)?;
+fn write_temporary(_path: &Path, temporary: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // 权限照原文件来：改名替换之后，文件的权限是临时文件的，不照搬就被换成新建时的结果
+    // （unix 的 mode 位；Windows 没有 mode 位，临时文件继承目录的 ACL）
+    #[cfg(unix)]
+    options.mode(
+        fs::metadata(_path)
+            .map(|metadata| metadata.permissions().mode() & 0o777)
+            .unwrap_or(NEW_FILE_MODE),
+    );
+    let mut file = options.open(temporary)?;
     // 落到盘上再改名：刚写回的修改不因为断电变成一个空文件
     file.write_all(bytes)?;
     file.sync_all()
@@ -333,6 +338,8 @@ mod tests {
         assert_eq!(read(&path), CONFIG);
     }
 
+    // POSIX mode 位专项（Windows 没有 mode 位）
+    #[cfg(unix)]
     #[test]
     fn the_file_keeps_its_permissions_across_the_replacement() {
         use std::os::unix::fs::PermissionsExt;
@@ -346,6 +353,8 @@ mod tests {
         );
     }
 
+    // unix 符号链接专项（Windows 建符号链接要特权，第一步不做）
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_config_is_followed_to_the_real_file() {
         let dir = tempfile::tempdir().unwrap();

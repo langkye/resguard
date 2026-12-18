@@ -671,6 +671,8 @@ mod tests {
         assert!(!runtime_copy(&template).exists(), "不合法的模板不产生副本");
     }
 
+    // Windows 目录没有 POSIX mode 位，「只读目录挡住创建」语义不同，本用例限 unix
+    #[cfg(unix)]
     #[test]
     fn a_copy_that_cannot_be_created_stops_startup() {
         let dir = tempfile::tempdir().unwrap();

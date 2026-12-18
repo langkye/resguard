@@ -3,28 +3,43 @@
 
 mod support;
 
-use std::path::Path;
 use std::process::{Command, Output};
 
-use support::{Daemon, QUIET};
+use support::{Daemon, RuntimeEnv, QUIET};
 
-fn tui(runtime_dir: &Path) -> Output {
+fn tui(runtime_env: &RuntimeEnv) -> Output {
     Command::new(env!("CARGO_BIN_EXE_resguard"))
         .arg("tui")
-        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env(runtime_env.key, &runtime_env.value)
         .output()
         .expect("启动 resguard")
 }
 
 #[test]
 fn without_a_daemon_tui_explains_and_exits() {
-    // 客户端最后还会去试 /run/resguard.sock。那上面真有实例在跑时不能拿它做「连不上」的测试
+    // 默认位置上真有实例在跑时，不能拿它做「连不上」的测试（unix 末位 socket；windows 系统管道）
+    #[cfg(unix)]
     if std::os::unix::net::UnixStream::connect("/run/resguard.sock").is_ok() {
         eprintln!("跳过：/run/resguard.sock 上有实例在运行");
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
-    let output = tui(dir.path());
+    #[cfg(windows)]
+    if std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(r"\\.\pipe\resguard")
+        .is_ok()
+    {
+        eprintln!("跳过：默认命名管道上有实例在运行");
+        return;
+    }
+    // 指到一个空的位置：unix 是临时目录，windows 是独占的对象基名
+    let _dir = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let env = RuntimeEnv::for_dir(_dir.path());
+    #[cfg(windows)]
+    let env = RuntimeEnv::unique();
+    let output = tui(&env);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("连不上守护进程"), "{stderr}");
@@ -35,7 +50,7 @@ fn without_a_daemon_tui_explains_and_exits() {
 fn tui_refuses_to_draw_into_a_piped_stdout() {
     // 守护进程在跑，但 stdout 不是终端（测试里它是一根管道）
     let daemon = Daemon::start(QUIET);
-    let output = tui(&daemon.root);
+    let output = tui(&daemon.runtime_env);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("stdout 不是终端"), "{stderr}");

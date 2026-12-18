@@ -774,7 +774,9 @@ fn config_error(error: ConfigError) -> ApiError {
     }
 }
 
-#[cfg(test)]
+// 全部用例都经由 testsupport 的 Rig 跑假负载程序（/bin/sh 脚本）——unix 专属。Windows CI
+// 覆盖采集器、锁、命名管道、CLI 与校验规则；控制环拉起/回收 worker 的行为留待真机清单
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::daemon::testsupport::{

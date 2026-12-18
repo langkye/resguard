@@ -56,6 +56,20 @@ impl InstanceLock {
 #[cfg(windows)]
 struct HandleBox(windows_sys::Win32::Foundation::HANDLE);
 
+// SAFETY: 互斥量句柄不绑定线程，CloseHandle 可以在任何线程上调用。
+#[cfg(windows)]
+unsafe impl Send for HandleBox {}
+
+#[cfg(windows)]
+impl fmt::Debug for HandleBox {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // 句柄值只是诊断信息：按整数打印，不解引用
+        f.debug_struct("HandleBox")
+            .field("handle", &(self.0 as usize))
+            .finish()
+    }
+}
+
 #[cfg(windows)]
 impl Drop for HandleBox {
     fn drop(&mut self) {
@@ -248,43 +262,38 @@ mod tests {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
-    use crate::daemon::paths::{windows_only, RUNTIME_BASE_ENV};
+    use crate::daemon::paths::{RUNTIME_BASE_ENV, RUNTIME_ENV_LOCK};
 
-    #[test]
-    fn the_mutex_is_exclusive_within_the_base_and_freed_on_drop() {
-        std::env::set_var(
-            RUNTIME_BASE_ENV,
-            format!("resguard-test-{}", std::process::id()),
-        );
-        let first = acquire_windows().unwrap();
-        let again = acquire_windows().unwrap_err();
-        assert!(matches!(again, LockError::AlreadyRunning(_)), "{again:?}");
-        drop(first);
-        assert!(acquire_windows().is_ok(), "句柄关闭后可以再拿");
-        std::env::remove_var(RUNTIME_BASE_ENV);
+    /// 互斥量的所有权按线程算——同一个线程重入会成功，所以「第二个实例」要在另一个线程上拿。
+    fn acquire_on_another_thread() -> Result<InstanceLock, LockError> {
+        std::thread::spawn(acquire_windows)
+            .join()
+            .expect("拿锁的线程不该 panic")
     }
 
     #[test]
-    fn the_error_carries_the_pipe_name() {
+    fn the_mutex_is_exclusive_within_the_base_and_freed_on_drop() {
+        // 进程内环境变量是全局的：与 paths.rs 的基名测试共用一把锁排队
+        let _serialized = RUNTIME_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         std::env::set_var(
             RUNTIME_BASE_ENV,
-            format!("resguard-test-{}", std::process::id()),
+            format!("resguard-test-lock-{}", std::process::id()),
         );
-        let lock = acquire_windows().unwrap();
-        let error = acquire_windows().unwrap_err();
-        if let LockError::AlreadyRunning(path) = error {
-            assert_eq!(
-                path,
-                lock.socket_path().to_path_buf(),
-                "报告的是既有实例的管道名"
-            );
-        } else {
-            panic!("应为 AlreadyRunning");
+        let first = acquire_windows().unwrap();
+        let again = acquire_on_another_thread().unwrap_err();
+        match &again {
+            LockError::AlreadyRunning(path) => {
+                assert_eq!(path, first.socket_path(), "报告的是既有实例的管道名")
+            }
+            other => panic!("应为 AlreadyRunning，实际 {other:?}"),
         }
-        drop(lock);
+        drop(first);
+        assert!(acquire_on_another_thread().is_ok(), "句柄关闭后可以再拿");
         std::env::remove_var(RUNTIME_BASE_ENV);
     }
 }
