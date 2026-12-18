@@ -166,35 +166,37 @@ function Invoke-StatusAsUser {
 }
 
 function Invoke-C1aSystemPipeAcl {
-    # C1a：系统管道 DACL 判定（D3：按 windows-step1 §4 设计——SY+BA、无 WD/BU）。需要服务在跑。
+    # C1a（规格 §3 C1 行，D3）：系统管道在服务 RUNNING 时存在（判定面）；ACL 只采证不判死——
+    # SDDL 形状（Test-SystemPipeSddl）进 measurements/evidence 供人工复核。
     param([Parameter(Mandatory)]$Ctx)
-    $names = @(Get-ChildPipeNames | Where-Object { $_ -ieq 'resguard' })
-    if ($names.Count -eq 0) {
-        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道 DACL：SYSTEM+管理员、无宽授权' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'blocked' -Reason '系统管道 \\.\pipe\resguard 不在（服务组没跑或没装）' -Evidence $Ctx.Evidence
+    $svc = Get-ResguardService
+    $serviceRunning = ($svc -and $svc.State -eq 'Running')
+    if (-not $serviceRunning) {
+        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'blocked' -Reason '服务没在 RUNNING（服务组没跑或没装），C1a 依赖运行中的服务实例' -Evidence $Ctx.Evidence
         return
     }
-    $sddlInfo = Get-PipeSddlText -PipeName 'resguard'
-    $measurements = @{ method = $sddlInfo.method }
+    $names = @(Get-ChildPipeNames | Where-Object { $_ -ieq 'resguard' })
+    $measurements = @{ service_running = $true }
     $evidence = @($Ctx.Evidence)
     if ($Ctx.EvidenceDir) {
+        $sddlInfo = Get-PipeSddlText -PipeName 'resguard'
         $evidenceFile = Join-Path $Ctx.EvidenceDir 'pipe-acl-system.txt'
         $text = "pipe: \\.\pipe\resguard`nmethod: $($sddlInfo.method)`nerror: $($sddlInfo.error)`nsddl: $($sddlInfo.sddl)"
         Write-EvidenceFile -Path $evidenceFile -Text $text | Out-Null
         $evidence = @($Ctx.Evidence) + @('evidence/pipe-acl-system.txt')
+        $measurements.acl_method = $sddlInfo.method
+        $measurements.sddl = $sddlInfo.sddl
+        if ($sddlInfo.sddl) {
+            # 采证注记（不判死）：DACL 形状供人工与停轮报告引用
+            $shape = Test-SystemPipeSddl -Sddl $sddlInfo.sddl
+            $measurements.sddl_shape = @{ has_system = $shape.has_system; has_admins = $shape.has_admins; has_world = $shape.has_world; has_users = $shape.has_users }
+        }
     }
-    if (-not $sddlInfo.sddl) {
-        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道 DACL：SYSTEM+管理员、无宽授权' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'fail' -Reason "读不到管道 SDDL（method=$($sddlInfo.method)）：$($sddlInfo.error)" -Measurements $measurements -Evidence $evidence
+    if ($names.Count -eq 0) {
+        Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'fail' -Reason '服务 RUNNING 但 \\.\pipe\resguard 不在管道列表' -Measurements $measurements -Evidence $evidence
         return
     }
-    $measurements.sddl = $sddlInfo.sddl
-    $judgement = Test-SystemPipeSddl -Sddl $sddlInfo.sddl
-    $measurements.has_system = $judgement.has_system
-    $measurements.has_admins = $judgement.has_admins
-    $measurements.has_world = $judgement.has_world
-    $measurements.has_users = $judgement.has_users
-    $status = if ($judgement.ok) { 'pass' } else { 'fail' }
-    $reason = if ($judgement.ok) { '' } else { ('DACL 不符合设计：SY={0} BA={1} WD={2} BU={3}（期望 SY+BA 且无 WD/BU）' -f $judgement.has_system, $judgement.has_admins, $judgement.has_world, $judgement.has_users) }
-    Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道 DACL：SYSTEM+管理员、无宽授权' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C1a' -Title '系统管道在服务 RUNNING 时存在 + ACL 采证' -SpecRef 'windows-step1 §4 / C1a' -Tier $Ctx.Tier -Status 'pass' -Measurements $measurements -Evidence $evidence
 }
 
 function Invoke-C1bOwnStatus {
@@ -318,8 +320,8 @@ function Invoke-C1dSecondUserNoDaemon {
             stderr_head = $stderrText.Substring(0, [Math]::Min(200, $stderrText.Length))
         }
         if ($proc.ExitCode -eq 0) { $reason = '无实例时 status 竟然退出 0（应该失败）' }
-        elseif (-not $stderrText) { $reason = 'status 失败但 stderr 空白：报错不清晰' }
-        elseif ($durationMs -gt 10000) { $reason = "status 失败但拖了 $durationMs ms（超 10 秒上限）" }
+        elseif ($stderrText -notmatch '连不上守护进程') { $reason = "status 失败但文案不含「连不上守护进程」语义（stderr 见 measurements.stderr_head）" }
+        elseif ($durationMs -gt 10000) { $reason = "status 失败但拖了 $durationMs ms（超 10 秒上限，不满足「不悬挂」）" }
         else { $status = 'pass' }
     }
     catch {
