@@ -29,7 +29,8 @@ function Get-ExpectedContentType {
     param([string]$Path)
     $lower = $Path.ToLowerInvariant()
     if ($lower.EndsWith('.css')) { return 'text/css; charset=utf-8' }
-    if ($lower.EndsWith('.js') -or $lower.EndsWith('.mjs')) { return 'application/javascript; charset=utf-8' }
+    if ($lower.EndsWith('.mjs')) { return 'application/javascript; charset=utf-8' }
+    if ($lower.EndsWith('.js')) { return 'text/javascript; charset=utf-8' }
     if ($lower.EndsWith('.html')) { return 'text/html; charset=utf-8' }
     return $null
 }
@@ -49,6 +50,7 @@ function Get-ResponseHeader {
 function Invoke-C4aStatusText {
     # C4a：`resguard status` 文本输出——退出 0、含「采样时间」「目标」关键字段
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $raw = Invoke-Resguard -ExePath $Ctx.ExePath -Arguments @('status') -TimeoutSeconds 30
     $outputText = '' + $raw.Stdout
     $measurements = @{ exit_code = $raw.ExitCode; output_head = $outputText.Substring(0, [Math]::Min(240, $outputText.Length)) }
@@ -58,12 +60,13 @@ function Invoke-C4aStatusText {
     elseif ($outputText -notmatch '采样时间') { $reason = '文本输出没有「采样时间」字段' }
     elseif ($outputText -notmatch '目标') { $reason = '文本输出没有「目标」字段' }
     else { $status = 'pass' }
-    Add-Result -State $Ctx.State -Id 'C4a' -Title 'status 文本输出关键字段齐全' -SpecRef 'windows-step1 §11 / C4a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C4a' -Title 'status 文本输出关键字段齐全' -SpecRef 'windows-step1 §11 / C4a' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C4bStatusJson {
     # C4b：status --json 解析成功、platform.os==windows、platform.maintenance==unsupported
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $answer = Read-StatusJson -ExePath $Ctx.ExePath
     $measurements = @{ ok = $answer.Ok }
     $status = 'fail'
@@ -75,12 +78,13 @@ function Invoke-C4bStatusJson {
         elseif ($answer.Status.platform.maintenance -ine 'unsupported') { $reason = "platform.maintenance 是 $($answer.Status.platform.maintenance)，期望 unsupported（Windows 第一步不提供维护通道）" }
         else { $status = 'pass'; $reason = '' }
     }
-    Add-Result -State $Ctx.State -Id 'C4b' -Title 'status --json 解析与只读 platform 字段' -SpecRef 'windows-step1 §11 / C4b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence
+    Add-Result -State $Ctx.State -Id 'C4b' -Title 'status --json 解析与只读 platform 字段' -SpecRef 'windows-step1 §11 / C4b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C4cWebAssets {
     # C4c：网页经服务实例 HTTP——GET / 带 CSP、/api/status JSON、每个引用资源 200+content-type
     param([Parameter(Mandatory)]$Ctx)
+    $checkStartedAt = Get-Date
     $base = "http://127.0.0.1:$($Ctx.HttpPort)"
     $measurements = @{ base_url = $base }
     $evidence = @($Ctx.Evidence)
@@ -135,7 +139,7 @@ function Invoke-C4cWebAssets {
             elseif ($allGood) { $status = 'pass'; $reason = '' }
         }
     }
-    Add-Result -State $Ctx.State -Id 'C4c' -Title '网页经服务实例 HTTP（CSP、api/status、静态资源）' -SpecRef 'windows-step1 §11 / C4c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence
+    Add-Result -State $Ctx.State -Id 'C4c' -Title '网页经服务实例 HTTP（CSP、api/status、静态资源）' -SpecRef 'windows-step1 §11 / C4c' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $evidence -StartedAt $checkStartedAt
 }
 
 function Invoke-C4Group {
@@ -168,7 +172,7 @@ function Invoke-PanelChecksSelfTests {
     # Get-ExpectedContentType：css/js/html
     & $assert 'content-type: css' ((Get-ExpectedContentType -Path '/style.css') -eq 'text/css; charset=utf-8')
     & $assert 'content-type: mjs' ((Get-ExpectedContentType -Path '/app.mjs') -eq 'application/javascript; charset=utf-8')
-    & $assert 'content-type: js' ((Get-ExpectedContentType -Path '/vendor/uplot.iife.min.js') -eq 'application/javascript; charset=utf-8')
+    & $assert 'content-type: js' ((Get-ExpectedContentType -Path '/vendor/uplot.iife.min.js') -eq 'text/javascript; charset=utf-8')
     & $assert 'content-type: 未知扩展给 null' ($null -eq (Get-ExpectedContentType -Path '/x.bin'))
 
     return $results
