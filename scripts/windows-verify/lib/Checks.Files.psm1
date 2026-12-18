@@ -397,7 +397,8 @@ function Invoke-FilesChecksSelfTests {
     $red2 = @(Hide-SecretEnvLines -Text "ApiToken=abc`r`nX=a=b")
     & $assert 'env 脱敏: 大小写不敏感' (@($red2) -contains 'ApiToken=[已脱敏]')
     & $assert 'env 脱敏: 值里的等号不误伤' (@($red2) -contains 'X=a=b')
-    & $assert 'env 脱敏: 空输入给策略头' (@(Hide-SecretEnvLines -Text '').Count -eq 1 -and (Hide-SecretEnvLines -Text '')[0] -like '# *')
+    # 断言取返回值要先 @() 再 [0]：单元素数组经管线展开成标量字符串，直接 [0] 取到的是首字符
+    & $assert 'env 脱敏: 空输入给策略头' (@(Hide-SecretEnvLines -Text '').Count -eq 1 -and @(Hide-SecretEnvLines -Text '')[0] -like '# *')
     & $assert 'env 脱敏: 首行是策略说明' (@(Hide-SecretEnvLines -Text 'PGPASSWORD=root')[0] -like '# *denylist*')
 
     # Test-ConfigHasHttpEnabled：true/false/找不到

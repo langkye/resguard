@@ -130,7 +130,9 @@ function Add-EvidenceToCheck {
         [Parameter(Mandatory)][string]$Id,
         [AllowEmptyCollection()][string[]]$Files
     )
-    $row = @(@($State.Checks | Where-Object { $_.id -eq $Id }) | Select-Object -First 1)
+    # 取单行不加外层 @()：严格模式 2.0 禁用集合的成员枚举，@($行数组).evidence 会抛
+    # PropertyNotFoundStrict（run 50324907240 的 SelfTest 实证）
+    $row = @($State.Checks | Where-Object { $_.id -eq $Id }) | Select-Object -First 1
     if (-not $row) { return }
     $files = @(@($Files) | Where-Object { $_ })
     if ($files.Count -eq 0) { return }
