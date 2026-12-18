@@ -118,7 +118,9 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
     let created = manager
         .create_service(
             &info,
-            ServiceAccess::QUERY_STATUS | ServiceAccess::CHANGE_CONFIG,
+            // failure actions 用 SC_ACTION_RESTART 时句柄必须带 SERVICE_START
+            // （ChangeServiceConfig2 文档明文要求；缺了就是 os error 5）
+            ServiceAccess::QUERY_STATUS | ServiceAccess::CHANGE_CONFIG | ServiceAccess::START,
         )
         .map_err(|error| service_error("创建服务", error))?;
     // 3. failure actions（对齐 systemd Restart=always/RestartSec=2，规格 D10）
