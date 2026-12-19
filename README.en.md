@@ -26,6 +26,13 @@
 
 <p>
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-en-dark.png">
+    <img src="docs/assets/how-it-works-en-light.png" width="880" alt="How ResGuard works: per-core CPU and a memory water level are topped up to the target line with its own workers and holder when utilization is below target, and reclaimed when it runs over. Only its own processes are ever managed.">
+  </picture>
+</p>
+
+<p>
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/panel-dark.png">
     <img src="docs/assets/panel-light.png" width="880" alt="ResGuard web panel: CPU and memory trends, per-core load, events">
   </picture>

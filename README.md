@@ -24,6 +24,13 @@
 
 <p>
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-zh-dark.png">
+    <img src="docs/assets/how-it-works-zh-light.png" width="880" alt="ResGuard 工作原理示意图：CPU 各核与内存水位低于目标线时，用自己的 worker 与 holder 把利用率补到线上；高于目标线时收回自己那份。只动自己的进程。">
+  </picture>
+</p>
+
+<p>
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/panel-dark.png">
     <img src="docs/assets/panel-light.png" width="880" alt="ResGuard 网页面板：CPU 与内存趋势、各核负载与事件">
   </picture>

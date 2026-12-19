@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="544" viewBox="0 0 880 544" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif" role="img">
+  <!--
+    ResGuard README「工作原理」示意图（English，浅色）
+    矢量源：文字与图形可直接编辑；展示用位图由 scripts/export-diagrams.sh
+    从本文件导出（2x，1760px 宽）。
+    面板为独立组件（panel-01-cpu、panel-02-memory）：日后新增面板（如 03 IO）
+    时复制一个 panel 组、下移 y 并加大根元素高度，再重新导出即可。
+    配色取自 web/style.css 的图表 token：蓝 = chart-machine（整机自身负载），
+    橙 = chart-own（ResGuard 补足的部分）；不引用任何外部字体或图片。
+  -->
+  <defs>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0V44" fill="none" stroke="#e7e7e7" stroke-opacity="0.35" stroke-width="1"/></pattern>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#666666"/></marker>
+  </defs>
+  <rect width="880" height="544" fill="#f9f9f9"/>
+  <rect width="880" height="544" fill="url(#grid)"/>
+  <text x="64" y="68" font-size="25" fill="#191919" font-weight="700">ResGuard</text>
+  <text x="816" y="66" font-size="12" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="3" text-anchor="end">HOW IT WORKS</text>
+  <text x="64" y="154" font-size="30" fill="#191919" font-weight="700">Fill up when under.</text>
+  <text x="64" y="194" font-size="30" fill="#191919" font-weight="700">Yield when over.</text>
+  <text x="64" y="234" font-size="30" fill="#191919" font-weight="700">Hold the line.</text>
+  <text x="64" y="266" font-size="14.5" fill="#666666">Under target, ResGuard fills the gap with its own</text>
+  <text x="64" y="289" font-size="14.5" fill="#666666">workers and holder; over target, it reclaims them.</text>
+  <text x="64" y="312" font-size="14.5" fill="#666666">It only manages its own processes — nothing else</text>
+  <text x="64" y="335" font-size="14.5" fill="#666666">on the machine.</text>
+  <rect x="64" y="367" width="16" height="10" rx="2" fill="#257de0"/>
+  <text x="88" y="378" font-size="12" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="0.5">SYSTEM LOAD</text>
+  <rect x="194.7" y="367" width="16" height="10" rx="2" fill="#f47230"/>
+  <text x="218.7" y="378" font-size="12" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="0.5">RESGUARD TOP-UP</text>
+  <line x1="356.2" y1="374" x2="374.2" y2="374" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="380.2" y="378" font-size="12" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="0.5">TARGET</text>
+  <g id="panel-01-cpu">
+    <rect x="456" y="92" width="380" height="196" rx="12" fill="#ffffff" stroke="#c2c2c2" stroke-width="1"/>
+  <text x="476" y="123" font-size="13" fill="#257de0" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" font-weight="700" letter-spacing="1">01</text>
+  <text x="502" y="123" font-size="13" fill="#191919" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" font-weight="700" letter-spacing="2">CPU</text>
+  <text x="816" y="123" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="end">WORKERS · DUTY CYCLE</text>
+  <text x="476" y="154" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5">BELOW TARGET</text>
+  <text x="816" y="154" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="end">ON TARGET</text>
+    <rect x="476" y="172" width="145" height="84" fill="#e7e7e7" fill-opacity="0.35"/>
+    <path d="M 476 256 L 476 246 Q 476 243 479 243 L 493 243 Q 496 243 496 246 L 496 256 Z" fill="#257de0"/>
+    <path d="M 501 256 L 501 239 Q 501 236 504 236 L 518 236 Q 521 236 521 239 L 521 256 Z" fill="#257de0"/>
+    <path d="M 526 256 L 526 250 Q 526 247 529 247 L 543 247 Q 546 247 546 250 L 546 256 Z" fill="#257de0"/>
+    <path d="M 551 256 L 551 242 Q 551 239 554 239 L 568 239 Q 571 239 571 242 L 571 256 Z" fill="#257de0"/>
+    <path d="M 576 256 L 576 252 Q 576 249 579 249 L 593 249 Q 596 249 596 252 L 596 256 Z" fill="#257de0"/>
+    <path d="M 601 256 L 601 248 Q 601 245 604 245 L 618 245 Q 621 245 621 248 L 621 256 Z" fill="#257de0"/>
+    <rect x="671" y="172" width="145" height="84" fill="#e7e7e7" fill-opacity="0.35"/>
+    <path d="M 671 256 L 671 246 Q 671 243 674 243 L 688 243 Q 691 243 691 246 L 691 256 Z" fill="#257de0"/>
+    <path d="M 671 241 L 671 175 Q 671 172 674 172 L 688 172 Q 691 172 691 175 L 691 241 Z" fill="#f47230"/>
+    <path d="M 696 256 L 696 239 Q 696 236 699 236 L 713 236 Q 716 236 716 239 L 716 256 Z" fill="#257de0"/>
+    <path d="M 696 234 L 696 175 Q 696 172 699 172 L 713 172 Q 716 172 716 175 L 716 234 Z" fill="#f47230"/>
+    <path d="M 721 256 L 721 250 Q 721 247 724 247 L 738 247 Q 741 247 741 250 L 741 256 Z" fill="#257de0"/>
+    <path d="M 721 245 L 721 175 Q 721 172 724 172 L 738 172 Q 741 172 741 175 L 741 245 Z" fill="#f47230"/>
+    <path d="M 746 256 L 746 242 Q 746 239 749 239 L 763 239 Q 766 239 766 242 L 766 256 Z" fill="#257de0"/>
+    <path d="M 746 237 L 746 175 Q 746 172 749 172 L 763 172 Q 766 172 766 175 L 766 237 Z" fill="#f47230"/>
+    <path d="M 771 256 L 771 252 Q 771 249 774 249 L 788 249 Q 791 249 791 252 L 791 256 Z" fill="#257de0"/>
+    <path d="M 771 247 L 771 175 Q 771 172 774 172 L 788 172 Q 791 172 791 175 L 791 247 Z" fill="#f47230"/>
+    <path d="M 796 256 L 796 248 Q 796 245 799 245 L 813 245 Q 816 245 816 248 L 816 256 Z" fill="#257de0"/>
+    <path d="M 796 243 L 796 175 Q 796 172 799 172 L 813 172 Q 816 172 816 175 L 816 243 Z" fill="#f47230"/>
+    <line x1="468" y1="172" x2="824" y2="172" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="646" y="166" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="middle">TARGET</text>
+    <line x1="629" y1="214" x2="661" y2="214" stroke="#666666" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="646" y="275" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="middle">+ WORKER / - WORKER</text>
+  </g>
+  <g id="panel-02-memory">
+    <rect x="456" y="304" width="380" height="196" rx="12" fill="#ffffff" stroke="#c2c2c2" stroke-width="1"/>
+  <text x="476" y="335" font-size="13" fill="#257de0" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" font-weight="700" letter-spacing="1">02</text>
+  <text x="502" y="335" font-size="13" fill="#191919" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" font-weight="700" letter-spacing="2">MEMORY</text>
+  <text x="816" y="335" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="end">HOLDER · PAGES ON DEMAND</text>
+  <text x="476" y="366" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5">BELOW TARGET</text>
+  <text x="816" y="366" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="end">ON TARGET</text>
+    <clipPath id="mem-clip-l"><rect x="478" y="372" width="141" height="96"/></clipPath>
+    <rect x="476" y="372" width="145" height="96" rx="8" fill="none" stroke="#c2c2c2" stroke-width="1.5"/>
+    <g clip-path="url(#mem-clip-l)">
+      <path d="M 478 436 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 L 619 468 L 478 468 Z" fill="#257de0"/>
+      <path d="M 478 446 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0" fill="none" stroke="#257de0" stroke-opacity="0.3" stroke-width="1"/>
+    </g>
+    <path d="M 478 436 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
+    <clipPath id="mem-clip-r"><rect x="673" y="372" width="141" height="96"/></clipPath>
+    <rect x="671" y="372" width="145" height="96" rx="8" fill="none" stroke="#c2c2c2" stroke-width="1.5"/>
+    <g clip-path="url(#mem-clip-r)">
+      <path d="M 673 386 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 L 814 468 L 673 468 Z" fill="#f47230"/>
+      <path d="M 673 422 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 L 814 468 L 673 468 Z" fill="#257de0"/>
+      <path d="M 673 432 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0" fill="none" stroke="#257de0" stroke-opacity="0.3" stroke-width="1"/>
+    </g>
+    <path d="M 673 386 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
+    <line x1="468" y1="384" x2="824" y2="384" stroke="#666666" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="646" y="378" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="middle">TARGET</text>
+    <line x1="629" y1="426" x2="661" y2="426" stroke="#666666" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="646" y="487" font-size="11" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="middle">+ HOLDER / - HOLDER</text>
+  </g>
+  <text x="64" y="519" font-size="12" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace">github.com/langkye/resguard</text>
+  <text x="816" y="519" font-size="11.5" fill="#666666" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="2" text-anchor="end">HOLD THE LINE · OWN PROCESSES ONLY</text>
+</svg>
