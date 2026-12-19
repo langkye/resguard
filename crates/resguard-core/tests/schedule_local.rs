@@ -50,3 +50,41 @@ fn local_wall_clock_grids_follow_daylight_saving() {
         "春季不存在的 02:30 当天跳过"
     );
 }
+
+#[test]
+fn a_calendar_grid_skips_a_missing_local_day() {
+    if std::env::var_os("RESGUARD_DST_TEST_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_calendar_grid_skips_a_missing_local_day",
+                "--nocapture",
+            ])
+            .env("RESGUARD_DST_TEST_CHILD", "1")
+            .env("TZ", "Pacific/Apia")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let now = Local
+        .with_ymd_and_hms(2011, 12, 28, 12, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let next = Local
+        .with_ymd_and_hms(2012, 1, 1, 0, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    // 当地跨过国际日期变更线，2011-12-30 整天不存在；两日网格下一次应为 2012-01-01。
+    let trigger = Trigger::parse(Some("2d"), None, None).unwrap();
+    let window = evaluate(&trigger, 3_600_000, now, &Local);
+    assert_eq!(window.next_ms, Some(next));
+    assert!(!window.expired && !window.in_window);
+}

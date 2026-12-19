@@ -244,7 +244,8 @@ fn next_every<Tz: TimeZone>(step: EveryStep, after_ms: i64, tz: &Tz) -> Option<i
         // 天：本地日历日序号（1970-01-01 为 0）整除
         EveryStep::Days(n) => {
             let mut day = date;
-            for _ in 0..=n + 1 {
+            // 多看一个周期：下一网格日的零点可能因时区调整而不存在。
+            for _ in 0..=2 * n + 1 {
                 if day_index(day).rem_euclid(n) == 0 {
                     if let Some(ts) = midnight_of(day, tz) {
                         if ts > after_ms {
@@ -259,7 +260,8 @@ fn next_every<Tz: TimeZone>(step: EveryStep, after_ms: i64, tz: &Tz) -> Option<i
         // 周：本地周一起算的周序号整除，触发在该周一零点
         EveryStep::Weeks(n) => {
             let mut day = date;
-            for _ in 0..=7 * n + 1 {
+            // 同样容许跳过一个不存在的周一零点。
+            for _ in 0..=2 * 7 * n + 1 {
                 let days_from_monday_epoch = day_index(day) + 3;
                 if days_from_monday_epoch.rem_euclid(7) == 0
                     && days_from_monday_epoch.div_euclid(7).rem_euclid(n) == 0
@@ -295,11 +297,14 @@ fn midnight_of<Tz: TimeZone>(date: NaiveDate, tz: &Tz) -> Option<i64> {
 
 /// 本地墙钟时刻 → Unix 毫秒。 ambiguous（秋季回拨的那一小时）取较早的一次。
 fn resolve<Tz: TimeZone>(naive: &NaiveDateTime, tz: &Tz) -> Option<i64> {
-    match tz.from_local_datetime(naive) {
-        LocalResult::Single(dt) => Some(dt.timestamp_millis()),
-        LocalResult::Ambiguous(earlier, _) => Some(earlier.timestamp_millis()),
-        LocalResult::None => None,
-    }
+    let dt = match tz.from_local_datetime(naive) {
+        LocalResult::Single(dt) => dt,
+        LocalResult::Ambiguous(earlier, _) => earlier,
+        LocalResult::None => return None,
+    };
+    let ms = dt.timestamp_millis();
+    // 系统时区库可能把缺口左边界作为旧偏移放行；往返核对，避免把不存在的零点顺延触发。
+    (instant(ms, tz)?.naive_local() == *naive).then_some(ms)
 }
 
 #[cfg(test)]
