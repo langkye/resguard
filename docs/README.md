@@ -23,7 +23,7 @@
 | 图3 | [assets/diagrams/data-control-flow.svg](assets/diagrams/data-control-flow.svg) | 数据流与控制流（采样 → 决策 → 执行 → 存储 → 面板） | [架构说明 §3](architecture.md#3-数据模型)、[§4](architecture.md#4-控制回路)、§10 |
 | 图4 | [assets/diagrams/lifecycle.svg](assets/diagrams/lifecycle.svg) | 进程生命周期与降级（启动、热重载、异常退出、父子关系） | [架构说明 §5](architecture.md#5-进程模型与生命周期)、[§7](architecture.md#7-降级策略)、§10 |
 | 图5 | [assets/diagrams/roadmap.svg](assets/diagrams/roadmap.svg) | 技术路线图（设计审阅 → 用户定案 → … → 发布） | [技术路线图](roadmap.md) |
-| 图 M | [assets/diagrams/memory-switch-flow.svg](assets/diagrams/memory-switch-flow.svg) | 内存运行时开关调用链（三触发源 → `PUT /api/memory` → 写回 → 下一拍生效）与网页/TUI 两视图结构 | [架构说明 §6](architecture.md#6-api) |
+| 图 M | [assets/diagrams/memory-switch-flow.svg](assets/diagrams/memory-switch-flow.svg) | 内存运行时开关调用链（三触发源 → `PUT /api/memory` → 写回 → 下一拍生效）与网页/TUI 界面结构 | [架构说明 §6](architecture.md#6-api) |
 
 图中蓝色/绿色实线框是设计文档已写明的内容；橙色虚线框是设计审查所提问题的处置标注，对应决策均已落入[架构说明](architecture.md)。
 

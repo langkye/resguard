@@ -3,8 +3,8 @@
     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#555F6E"/></marker>
   </defs>
   <rect x="0" y="0" width="960" height="680" fill="#FFFFFF"/>
-  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">图 M 内存运行时开关：调用链与两视图</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">对应规格：2026-12-17 内存开关、网页面板重排与展示/配置分区（范围 A 与范围 C）· 蓝色实线框 = 调用链 · 橙色框 = 两视图结构 · 灰色虚线框 = 语义备注</text>
+  <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">图 M 内存运行时开关：调用链与界面结构</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">对应规格：2026-12-17 内存开关、网页面板重排与展示/配置分区（范围 A 与范围 C）· 蓝色实线框 = 调用链 · 橙色框 = 界面结构 · 灰色虚线框 = 语义备注</text>
 
   <!-- 触发源 -->
   <rect x="24" y="92" width="280" height="96" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
@@ -20,10 +20,10 @@
   <text x="356" y="174" font-size="10.5" fill="#6B7280">应答 apply_memory 刷新内存组</text>
 
   <rect x="656" y="92" width="280" height="96" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
-  <text x="672" y="118" font-size="13" font-weight="bold" fill="#1F2933">网页：配置视图 #memory-toggle</text>
+  <text x="672" y="118" font-size="13" font-weight="bold" fill="#1F2933">网页：设置弹窗 #memory-toggle</text>
   <text x="672" y="140" font-size="11.5" fill="#2B3A4A">api.setMemory → PUT /api/memory</text>
   <text x="672" y="157" font-size="11.5" fill="#2B3A4A">应答写回 state.status.memory</text>
-  <text x="672" y="174" font-size="10.5" fill="#6B7280">内存开关控件只进配置视图</text>
+  <text x="672" y="174" font-size="10.5" fill="#6B7280">内存开关控件只在设置弹窗里</text>
 
   <!-- 端点 -->
   <rect x="330" y="228" width="300" height="72" rx="8" fill="#EAF2FB" stroke="#2C6EBB" stroke-width="1.5"/>
@@ -80,12 +80,12 @@
   <!-- 写回 ↔ 语义备注 -->
   <line x1="328" y1="500" x2="282" y2="500" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="5 4"/>
 
-  <!-- 两视图结构 -->
+  <!-- 网页界面结构：仪表盘常驻 + 设置弹窗 -->
   <rect x="24" y="560" width="456" height="100" rx="8" fill="#FDF6EC" stroke="#D97706" stroke-width="1.5"/>
-  <text x="40" y="584" font-size="13" font-weight="bold" fill="#1F2933">网页两视图（header 切换，默认展示）</text>
-  <text x="40" y="604" font-size="11.5" fill="#2B3A4A">展示：磁贴 → 各核 CPU → CPU 趋势 → 内存趋势 → 事件（+ 筛选行）</text>
-  <text x="40" y="621" font-size="11.5" fill="#2B3A4A">设置：CPU（开关+目标）｜内存（开关）｜HTTP（开关+警示）</text>
-  <text x="40" y="638" font-size="10.5" fill="#6B7280">hidden 切换；时间窗、历史、事件状态原样保持</text>
+  <text x="40" y="584" font-size="13" font-weight="bold" fill="#1F2933">网页：仪表盘 + 设置弹窗（入口在页首）</text>
+  <text x="40" y="604" font-size="11.5" fill="#2B3A4A">仪表盘：磁贴 → 各核 CPU → CPU 趋势 → 内存趋势 → 事件（+ 筛选行）</text>
+  <text x="40" y="621" font-size="11.5" fill="#2B3A4A">设置弹窗：CPU（开关+目标）｜内存（开关+目标）｜HTTP（开关+警示）</text>
+  <text x="40" y="638" font-size="10.5" fill="#6B7280">弹窗开着仪表盘照常刷新；Esc、点遮罩、「关闭」都能关</text>
 
   <rect x="504" y="560" width="432" height="100" rx="8" fill="#FDF6EC" stroke="#D97706" stroke-width="1.5"/>
   <text x="520" y="584" font-size="13" font-weight="bold" fill="#1F2933">TUI 两视图（Tab 切换，键位两视图一致）</text>
