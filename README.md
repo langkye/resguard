@@ -123,6 +123,8 @@ resguard daemon
 
 ## 命令
 
+`-h`（帮助）、`-v`（版本）、`-V`（运行时信息）是全局旗标，写在子命令之前或之后都行；`resguard help [COMMAND]` 与 `resguard -h` 等价，带子命令名则打印该子命令的帮助。
+
 ```
 resguard -v                          # 一行版本号（--version 同义）
 resguard -V                          # 完整运行时信息（--info 同义）：只读，守护进程没在运行也照常输出
@@ -134,6 +136,7 @@ resguard schedule on|off             # 开关运行计划
 resguard memory on|off|target PERCENT # 开关内存维持或改内存目标
 resguard cleanup [--older-than DAYS] # 手动清理历史数据
 resguard config [--edit]             # 查看生效配置文件路径与来源级别；--edit 用编辑器打开它
+resguard help [COMMAND]              # 打印帮助（与 -h/--help 等价）
 resguard worker --role cpu|mem       # 内部使用：负载子进程
 ```
 

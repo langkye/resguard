@@ -125,6 +125,8 @@ resguard daemon
 
 ## Commands
 
+`-h` (help), `-v` (version), and `-V` (runtime info) are global flags: they work before or after the subcommand. `resguard help [COMMAND]` is equivalent to `resguard -h`; with a subcommand name it prints that subcommand's help.
+
 ```
 resguard -v                          # one-line version (--version)
 resguard -V                          # full read-only runtime info (--info); works even with the daemon down
@@ -136,6 +138,7 @@ resguard schedule on|off             # toggle the run schedule
 resguard memory on|off|target PERCENT # toggle memory line-holding or set its target
 resguard cleanup [--older-than DAYS] # manual history cleanup
 resguard config [--edit]             # show the effective config file; --edit opens it in an editor
+resguard help [COMMAND]              # print help (same as -h/--help)
 resguard worker --role cpu|mem       # internal: load child process
 ```
 

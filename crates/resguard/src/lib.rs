@@ -5,5 +5,6 @@ pub mod client;
 pub mod commands;
 pub mod daemon;
 pub mod fmt;
+pub mod help;
 pub mod timefmt;
 pub mod tui;

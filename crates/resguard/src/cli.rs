@@ -1,22 +1,31 @@
 //! 命令行（README「命令」一节）：子命令在这里定义，`main.rs` 只负责分派。
+//! 顶层帮助由 [`crate::help`] 从这里的 clap 元数据渲染；子命令自身的帮助
+//! （`resguard <cmd> -h`）走 clap 原生渲染，只是内建 `--help` 的说明文字
+//! 汉化（见 [`command`]）。
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::daemon::worker_main::WorkerRole;
 
 #[derive(Parser)]
 #[command(
     name = "resguard",
-    about = "把 CPU 与内存利用率维持在设定水平线的轻量守护进程"
+    about = "ResGuard：任负载涨落，守一线不移",
+    disable_help_flag = true,
+    disable_help_subcommand = true
 )]
 pub struct Cli {
-    /// 打印版本号后退出（nginx 约定：小写短、大写全）
-    #[arg(short = 'v', long = "version", conflicts_with = "info")]
+    /// 打印本帮助；写在子命令后则打印该子命令的帮助
+    #[arg(short = 'h', long = "help")]
+    pub help: bool,
+    // nginx 约定：小写短打一行版本，大写打完整信息
+    /// 打印版本号后退出
+    #[arg(short = 'v', long = "version", global = true, conflicts_with = "info")]
     pub version: bool,
-    /// 打印完整运行时信息后退出（版本、主机、守护进程实例）
-    #[arg(short = 'V', long = "info", conflicts_with = "version")]
+    /// 打印完整运行时信息后退出
+    #[arg(short = 'V', long = "info", global = true, conflicts_with = "version")]
     pub info: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -71,6 +80,7 @@ pub enum Command {
         state: Switch,
     },
     /// 开关内存维持或改内存目标
+    #[command(disable_help_subcommand = true)]
     Memory {
         #[command(subcommand)]
         action: MemoryAction,
@@ -87,6 +97,12 @@ pub enum Command {
         #[arg(long)]
         edit: bool,
     },
+    /// 打印本帮助或指定子命令的帮助（与 -h/--help 等价）
+    Help {
+        /// 要查看帮助的子命令，可多级（如 memory target）；不给则打印顶层帮助
+        #[arg(value_name = "COMMAND", trailing_var_arg = true)]
+        command: Vec<String>,
+    },
     /// 内部使用：守护进程把自己再拉起来一次，扮演 CPU worker 或内存 holder
     #[command(hide = true)]
     Worker {
@@ -99,6 +115,51 @@ pub enum Command {
         #[arg(long)]
         parent: Option<u32>,
     },
+}
+
+/// 构建顶层 [`clap::Command`]：derive 定义之上补用法行，并把子命令内建
+/// `--help` 的英文说明换成中文。渲染帮助与解析共用这一份元数据。
+pub fn command() -> clap::Command {
+    let cmd = Cli::command();
+    // override_usage 只收值部分：clap 的错误信息会自己补「Usage: 」前缀
+    let usage = crate::help::usage_body(&cmd);
+    let mut cmd = cmd.override_usage(usage);
+    // 先补子命令的 -h 再 build：参数索引（keymap）与默认填充都在 build 期生成
+    restore_subcommand_help(&mut cmd);
+    cmd.build();
+    cmd
+}
+
+/// 解析命令行：与 [`Cli::parse`] 等价，但带 [`command`] 的用法行与汉化。
+pub fn parse() -> Cli {
+    let mut cmd = command();
+    let matches = cmd
+        .try_get_matches_from_mut(std::env::args_os())
+        .unwrap_or_else(|error| error.exit());
+    Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
+}
+
+/// 根命令的顶层帮助是自定义渲染，需要关掉 clap 内建 `-h`；但
+/// `disable_help_flag` 会向所有子命令传播，把 `resguard <cmd> -h` 也一并关掉。
+/// `build()` 之后给每个子命令补回一个内建等价的 `-h`（说明文字用中文），
+/// 子命令帮助保持 clap 原生渲染。
+fn restore_subcommand_help(cmd: &mut clap::Command) {
+    const HELP_TEXT: &str = "打印帮助";
+    for sub in cmd.get_subcommands_mut() {
+        let placeholder = clap::Command::new("");
+        let owned = std::mem::replace(sub, placeholder);
+        *sub = owned.arg(
+            clap::Arg::new("help")
+                .short('h')
+                .long("help")
+                .action(clap::ArgAction::Help)
+                // 注入发生在 build() 之后，不会再走 Arg::_build 的默认填充；
+                // 帮助渲染要读 num_args，显式给足
+                .num_args(0)
+                .help(HELP_TEXT),
+        );
+        restore_subcommand_help(sub);
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +203,19 @@ mod tests {
             assert!(cli.info, "{args:?}");
             assert!(!cli.version);
         }
+    }
+
+    /// 全局旗标写在子命令之后也能收下（值随 `global` 传播回顶层）。
+    #[test]
+    fn version_and_info_flags_parse_after_the_subcommand() {
+        let cli = Cli::try_parse_from(["resguard", "status", "-v"]).unwrap();
+        assert!(cli.version);
+        assert!(!cli.info);
+        let cli = Cli::try_parse_from(["resguard", "daemon", "--info"]).unwrap();
+        assert!(cli.info);
+        assert!(!cli.version);
+        // 同给仍是用法错误
+        assert!(Cli::try_parse_from(["resguard", "status", "-v", "-V"]).is_err());
     }
 
     #[test]
@@ -206,5 +280,36 @@ mod tests {
         assert!(matches!(cli.command, Some(Command::Config { edit: true })));
         // 不接别的参数（不做 --set 一类）
         assert!(Cli::try_parse_from(["resguard", "config", "x"]).is_err());
+    }
+
+    /// `resguard help` 不带子命令 = 顶层帮助；带子命令 = 指定子命令的帮助。
+    #[test]
+    fn help_subcommand_parses_with_and_without_a_target() {
+        let cli = Cli::try_parse_from(["resguard", "help"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Help { command }) if command.is_empty()));
+        let cli = Cli::try_parse_from(["resguard", "help", "status"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Help { command }) if command == ["status"]));
+        // 多级目标整体收下，由 main.rs 逐级解析
+        let cli = Cli::try_parse_from(["resguard", "help", "memory", "target"]).unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::Help { command }) if command == ["memory", "target"])
+        );
+    }
+
+    /// 构建后的元数据：隐藏子命令不出现，其余子命令都在。
+    #[test]
+    fn built_command_keeps_worker_hidden_and_others_visible() {
+        let cmd = command();
+        let names: Vec<&str> = cmd
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set())
+            .map(|sub| sub.get_name())
+            .collect();
+        assert!(!names.contains(&"worker"), "{names:?}");
+        for expected in [
+            "daemon", "tui", "status", "http", "schedule", "memory", "cleanup", "config", "help",
+        ] {
+            assert!(names.contains(&expected), "{expected} 不在 {names:?}");
+        }
     }
 }
