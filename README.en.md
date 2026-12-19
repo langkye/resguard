@@ -171,6 +171,7 @@ Notes:
 - runtime changes under a project-level config (panel / CLI / API) are written to the runtime copy only; the managed `conf/resguard.toml` is never written. The copy is gitignored — delete it to reset
 - `--config`, user-level, and system-level files are read and written directly
 - `resguard config` prints the effective config file path and its source level (as reported by the running daemon); `resguard config --edit` opens the file the daemon actually reads and writes in your editor and hot-reloads it on save (`$VISUAL`, then `$EDITOR`, then `vi`; needs a terminal)
+- the web settings dialog shows the source and path of the effective config (same data as the runtime-info dialog); a project-level runtime copy carries the note "delete the copy and restart to return to the repo defaults"
 - a relative `[store] path` is resolved against the directory of the config file that provides it
 
 ### Common fields

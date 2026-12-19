@@ -200,7 +200,7 @@ Unix socket 和 HTTP 共用同一套路由。
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
-| GET | `/api/status` | 当前快照 + 控制状态 + worker 数 + HTTP 开关状态 |
+| GET | `/api/status` | 当前快照 + 控制状态（含目标步进的整数边界 `target_bounds`：死区与目标软上限在守护进程一侧并好，区间内每个整数 PUT 都被接受）+ worker 数 + HTTP 开关状态；`control` / `memory` / `http` 各带 `overridden` 标记（生效值与配置文件不一致） |
 | GET | `/api/history?from=&to=` | 历史点，自动选 1m 聚合或原始表 |
 | GET | `/api/events?limit=` | 最近事件 |
 | GET | `/api/info` | 只读运行时信息：版本与构建 / 主机 / 实例（守护进程）三组，不含配置内容与凭证 |
