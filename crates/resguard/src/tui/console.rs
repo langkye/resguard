@@ -58,6 +58,7 @@ impl Console for TermConsole {
 }
 
 /// 终端事件 → 面板的按键。只认「按下」，不认松开；修饰键只接受 Shift（`+` 要靠它打出来）。
+/// `q` 与 `Esc` 分开翻译（模式化后语义不同，D-02）；`Ctrl-C` 是强退。
 pub fn key_of(event: Event) -> Option<Key> {
     let Event::Key(key) = event else {
         return None;
@@ -65,16 +66,17 @@ pub fn key_of(event: Event) -> Option<Key> {
     if key.kind != KeyEventKind::Press {
         return None;
     }
-    // 原始模式下终端不再自己处理 Ctrl-C，这里当成退出
+    // 原始模式下终端不再自己处理 Ctrl-C：任何时候都是无条件强退（A-05）
     if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
-        return Some(Key::Quit);
+        return Some(Key::ForceQuit);
     }
     let unmodified = key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT;
     if !unmodified {
         return None;
     }
     match key.code {
-        KeyCode::Char('q') | KeyCode::Esc => Some(Key::Quit),
+        KeyCode::Char('q') => Some(Key::Quit),
+        KeyCode::Esc => Some(Key::Escape),
         KeyCode::Char('s') => Some(Key::Toggle),
         KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Up => Some(Key::Up),
         KeyCode::Char('-') | KeyCode::Char('_') | KeyCode::Down => Some(Key::Down),
@@ -85,6 +87,10 @@ pub fn key_of(event: Event) -> Option<Key> {
         KeyCode::Right => Some(Key::MemoryUp),
         KeyCode::Char('h') => Some(Key::Http),
         KeyCode::Char('p') => Some(Key::Schedule),
+        KeyCode::Char('e') => Some(Key::Edit),
+        KeyCode::Char('w') => Some(Key::Save),
+        KeyCode::Char('y') => Some(Key::Yes),
+        KeyCode::Char('n') => Some(Key::No),
         _ => None,
     }
 }
@@ -163,12 +169,31 @@ mod tests {
         );
         assert_eq!(
             key_of(press(KeyCode::Esc, KeyModifiers::NONE)),
-            Some(Key::Quit)
+            Some(Key::Escape),
+            "Esc 与 q 分开翻译：编辑模式下语义不同（D-02）"
         );
         assert_eq!(
             key_of(press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
-            Some(Key::Quit),
-            "原始模式下终端不再自己处理 Ctrl-C"
+            Some(Key::ForceQuit),
+            "原始模式下终端不再自己处理 Ctrl-C：无条件强退"
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Char('e'), KeyModifiers::NONE)),
+            Some(Key::Edit),
+            "e 进编辑（D-04）"
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Char('w'), KeyModifiers::NONE)),
+            Some(Key::Save),
+            "w 保存草稿（D-05）"
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Char('y'), KeyModifiers::NONE)),
+            Some(Key::Yes)
+        );
+        assert_eq!(
+            key_of(press(KeyCode::Char('n'), KeyModifiers::NONE)),
+            Some(Key::No)
         );
     }
 
@@ -186,6 +211,8 @@ mod tests {
         ));
         for event in [
             press(KeyCode::Char('x'), KeyModifiers::NONE),
+            press(KeyCode::Char('z'), KeyModifiers::NONE),
+            press(KeyCode::Char('i'), KeyModifiers::NONE),
             press(KeyCode::Char('9'), KeyModifiers::NONE),
             press(KeyCode::Char('s'), KeyModifiers::CONTROL),
             press(KeyCode::Enter, KeyModifiers::NONE),

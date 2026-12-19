@@ -5,6 +5,8 @@ import {
   DEFAULT_WINDOW,
   WINDOWS,
   cpuRows,
+  dirtyGroups,
+  draftFrom,
   formatAxisTime,
   formatBytes,
   formatDuration,
@@ -13,6 +15,7 @@ import {
   memoryRows,
   nextTarget,
   parseRange,
+  patchesFor,
   toLocalInput,
   windowRange,
 } from "../model.mjs";
@@ -109,4 +112,82 @@ test("without bounds the stepping is inert", () => {
   assert.equal(nextTarget(30, null, 1), null);
   assert.equal(nextTarget(30, undefined, -1), null);
   assert.equal(nextTarget(30, {}, 1), null);
+});
+
+test("the settings draft snapshots six fields and leaves an absent schedule empty", () => {
+  const status = {
+    control: { enabled: true, target_cpu: 30 },
+    memory: { enabled: false, target_percent: 40 },
+    http: { enabled: true },
+    schedule: null,
+  };
+  assert.deepEqual(draftFrom(status), {
+    control_enabled: true,
+    target_cpu: 30,
+    memory_enabled: false,
+    memory_target: 40,
+    http_enabled: true,
+    schedule_enabled: null,
+  });
+  assert.deepEqual(draftFrom(null), {
+    control_enabled: null,
+    target_cpu: null,
+    memory_enabled: null,
+    memory_target: null,
+    http_enabled: null,
+    schedule_enabled: null,
+  });
+});
+
+test("dirty groups and patches follow the fixed control memory http schedule order", () => {
+  const status = {
+    control: { enabled: true, target_cpu: 30 },
+    memory: { enabled: true, target_percent: 40 },
+    http: { enabled: true },
+    schedule: { enabled: true },
+  };
+  const draft = {
+    ...draftFrom(status),
+    control_enabled: false,
+    target_cpu: 31,
+    memory_target: 41,
+    http_enabled: false,
+    schedule_enabled: false,
+  };
+  assert.deepEqual(dirtyGroups(draft, status), ["control", "memory", "http", "schedule"]);
+  assert.deepEqual(patchesFor(draft, status), [
+    { group: "control", path: "/api/control", patch: { enabled: false, target_cpu: 31 } },
+    { group: "memory", path: "/api/memory", patch: { target_percent: 41 } },
+    { group: "http", path: "/api/http", patch: { enabled: false } },
+    { group: "schedule", path: "/api/schedule", patch: { enabled: false } },
+  ]);
+});
+
+test("a null draft field is absent rather than a null PUT", () => {
+  const status = {
+    control: { enabled: true, target_cpu: 30 },
+    memory: { enabled: true, target_percent: 40 },
+    http: { enabled: true },
+    schedule: { enabled: true },
+  };
+  const draft = { ...draftFrom(null), target_cpu: 31 };
+  assert.deepEqual(dirtyGroups(draft, status), ["control"]);
+  assert.deepEqual(patchesFor(draft, status), [
+    { group: "control", path: "/api/control", patch: { target_cpu: 31 } },
+  ]);
+  assert.deepEqual(patchesFor(draftFrom(null), status), []);
+});
+
+test("unchanged fields and a missing schedule are omitted from the save plan", () => {
+  const status = {
+    control: { enabled: true, target_cpu: 30 },
+    memory: { enabled: true, target_percent: 40 },
+    http: { enabled: true },
+    schedule: null,
+  };
+  const draft = { ...draftFrom(status), memory_enabled: false };
+  assert.deepEqual(dirtyGroups(draft, status), ["memory"]);
+  assert.deepEqual(patchesFor(draft, status), [
+    { group: "memory", path: "/api/memory", patch: { enabled: false } },
+  ]);
 });

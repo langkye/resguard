@@ -1,5 +1,6 @@
 //! TUI 的事件循环：按节奏取状态、历史与事件，把按键变成请求。
 //! 只经 `Console` 与 `Api` 两个接口碰外面，所以能用假终端与假守护进程测。
+//! 模式化后配置键只改草稿；真正发 PUT 的只有 `w` 的保存（设计 D-07–D-11）。
 
 use std::ffi::OsStr;
 use std::io;
@@ -9,12 +10,12 @@ use std::time::Duration;
 use crate::client::{Client, ClientError};
 use resguard_api::proto::{
     ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, MemoryPatch,
-    MemoryView, Patch, SchedulePatch, ScheduleView, StatusResponse,
+    MemoryView, SchedulePatch, ScheduleView, StatusResponse,
 };
 use resguard_core::time::now_ms;
 
 use super::console::{Console, TermConsole};
-use super::model::{Key, Model, Request};
+use super::model::{Group, GroupAnswer, Key, Model, Request, SavePlan};
 
 /// 状态与事件多久取一次（毫秒）。
 const STATUS_EVERY_MS: i64 = 1_000;
@@ -103,7 +104,7 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// 走一步：先处理按键（按键引起的请求当场发出去），再看哪些数据到点该刷新了。
+    /// 走一步：先处理按键（保存当场发出去），再看哪些数据到点该刷新了。
     pub fn step(&mut self, key: Option<Key>, now_ms: i64) {
         if let Some(key) = key {
             self.press(key, now_ms);
@@ -131,82 +132,103 @@ impl<'a> Session<'a> {
         match request {
             // 换了时间窗：旧的历史已经清掉，马上取新的
             Some(Request::Reload) => self.refresh_history(now_ms),
-            Some(request) => self.send(request, now_ms),
+            Some(Request::SaveDraft(plan)) => self.save(plan),
             None => {}
         }
     }
 
-    /// 发一个请求：按请求类型分派到对应的端点。
-    fn send(&mut self, request: Request, now_ms: i64) {
-        match request {
-            Request::SetEnabled(_) | Request::SetTarget(_) => self.send_control(request, now_ms),
-            Request::SetMemoryEnabled(enabled) => self.send_memory(
-                MemoryPatch {
-                    enabled: Patch::Set(Some(enabled)),
-                    target_percent: Patch::Keep,
-                },
-                now_ms,
-            ),
-            Request::SetMemoryTarget(target_percent) => self.send_memory(
-                MemoryPatch {
-                    enabled: Patch::Keep,
-                    target_percent: Patch::Set(Some(target_percent)),
-                },
-                now_ms,
-            ),
-            Request::SetHttpEnabled(enabled) => {
-                let patch = HttpPatch {
-                    enabled: Patch::Set(Some(enabled)),
-                };
-                let model = std::mem::take(&mut self.model);
-                self.model = match self.api.set_http(&patch) {
-                    Ok(view) => model.apply_http(view),
-                    Err(error) => model.failed("HTTP 请求", &error, now_ms),
-                };
+    /// 保存草稿（D-07–D-11）：按 control → memory → http → schedule 的固定顺序发，
+    /// 组内合并成一个 PUT，只发有改动的组（清单在 `SavePlan` 里已经排好）。
+    /// 400 继续发完余组（D-09）；传输类错误立即中止（D-10）；结束后把总结写到提示行，
+    /// 面板留在编辑模式（D-08）。
+    fn save(&mut self, plan: SavePlan) {
+        let mut saved = 0_usize;
+        let mut rejected = 0_usize;
+        let mut unwritten = false;
+        let mut aborted: Option<ClientError> = None;
+        if let Some(patch) = plan.control {
+            match self.api.control(&patch) {
+                Ok(view) => {
+                    unwritten |= view.overridden;
+                    self.model = std::mem::take(&mut self.model)
+                        .group_saved(Group::Control, GroupAnswer::Control(view));
+                    saved += 1;
+                }
+                Err(ClientError::Api(body)) => {
+                    let error = ClientError::Api(body);
+                    self.model =
+                        std::mem::take(&mut self.model).group_rejected(Group::Control, &error);
+                    rejected += 1;
+                }
+                Err(error) => aborted = Some(error),
             }
-            Request::SetScheduleEnabled(enabled) => {
-                let patch = SchedulePatch {
-                    enabled: Patch::Set(Some(enabled)),
-                };
-                let model = std::mem::take(&mut self.model);
-                self.model = match self.api.set_schedule(&patch) {
-                    Ok(view) => model.apply_schedule(view),
-                    Err(error) => model.failed("计划请求", &error, now_ms),
-                };
-            }
-            // 换时间窗的取历史已经在 press 里就地处理了
-            Request::Reload => {}
         }
-    }
-
-    /// 发一个内存请求（开关与目标共用）。应答直接换掉状态里的那一段；
-    /// 被拒绝就把原因写到提示行，数字不动。
-    fn send_memory(&mut self, patch: MemoryPatch, now_ms: i64) {
-        let model = std::mem::take(&mut self.model);
-        self.model = match self.api.set_memory(&patch) {
-            Ok(view) => model.apply_memory(view),
-            Err(error) => model.failed("内存请求", &error, now_ms),
-        };
-    }
-
-    /// 发一个控制请求。应答直接换掉状态里的那一段；被拒绝就把原因写到提示行，数字不动。
-    fn send_control(&mut self, request: Request, now_ms: i64) {
-        let patch = match request {
-            Request::SetEnabled(enabled) => ControlPatch {
-                enabled: Patch::Set(Some(enabled)),
-                target_cpu: Patch::Keep,
-            },
-            Request::SetTarget(target_cpu) => ControlPatch {
-                enabled: Patch::Keep,
-                target_cpu: Patch::Set(Some(target_cpu)),
-            },
-            _ => return,
-        };
-        let model = std::mem::take(&mut self.model);
-        self.model = match self.api.control(&patch) {
-            Ok(view) => model.apply_control(view),
-            Err(error) => model.failed("控制请求", &error, now_ms),
-        };
+        if aborted.is_none() {
+            if let Some(patch) = plan.memory {
+                match self.api.set_memory(&patch) {
+                    Ok(view) => {
+                        unwritten |= view.overridden;
+                        self.model = std::mem::take(&mut self.model)
+                            .group_saved(Group::Memory, GroupAnswer::Memory(view));
+                        saved += 1;
+                    }
+                    Err(ClientError::Api(body)) => {
+                        let error = ClientError::Api(body);
+                        self.model =
+                            std::mem::take(&mut self.model).group_rejected(Group::Memory, &error);
+                        rejected += 1;
+                    }
+                    Err(error) => aborted = Some(error),
+                }
+            }
+        }
+        if aborted.is_none() {
+            if let Some(patch) = plan.http {
+                match self.api.set_http(&patch) {
+                    Ok(view) => {
+                        unwritten |= view.overridden;
+                        self.model = std::mem::take(&mut self.model)
+                            .group_saved(Group::Http, GroupAnswer::Http(view));
+                        saved += 1;
+                    }
+                    Err(ClientError::Api(body)) => {
+                        let error = ClientError::Api(body);
+                        self.model =
+                            std::mem::take(&mut self.model).group_rejected(Group::Http, &error);
+                        rejected += 1;
+                    }
+                    Err(error) => aborted = Some(error),
+                }
+            }
+        }
+        if aborted.is_none() {
+            if let Some(patch) = plan.schedule {
+                match self.api.set_schedule(&patch) {
+                    Ok(view) => {
+                        unwritten |= view.overridden;
+                        self.model = std::mem::take(&mut self.model)
+                            .group_saved(Group::Schedule, GroupAnswer::Schedule(view));
+                        saved += 1;
+                    }
+                    Err(ClientError::Api(body)) => {
+                        let error = ClientError::Api(body);
+                        self.model =
+                            std::mem::take(&mut self.model).group_rejected(Group::Schedule, &error);
+                        rejected += 1;
+                    }
+                    Err(error) => aborted = Some(error),
+                }
+            }
+        }
+        // 四个 PUT 是串行 IO，可能花掉好几秒；总结的保留期从收尾时刻起算，
+        // 免得按下 w 到画出结果之间隔太久，总结一画出来就已过期。
+        self.model = std::mem::take(&mut self.model).save_summarized(
+            saved,
+            rejected,
+            aborted.as_ref(),
+            unwritten,
+            now_ms(),
+        );
     }
 
     fn refresh_status(&mut self, now_ms: i64) -> Result<(), ClientError> {
@@ -299,21 +321,36 @@ mod tests {
 
     use resguard_api::proto::{ErrorBody, TargetBounds};
 
-    use super::super::model::Window;
+    use super::super::model::{Draft, Mode, View, Window};
 
-    /// 照脚本应答的假守护进程：记下每一个请求。
+    /// 照脚本应答的假守护进程：记下每一个请求。PUT 端点的脚本用完后按「接受并回显」应答。
     #[derive(Default)]
     struct FakeDaemon {
         status: StatusResponse,
-        /// `PUT /api/control` 的应答，按次序给。脚本用完还有请求，是测试写错了。
+        /// `PUT /api/control` 的应答，按次序给。
         control: RefCell<VecDeque<Result<ControlView, ClientError>>>,
+        /// `PUT /api/memory` 的应答，按次序给。
+        memory: RefCell<VecDeque<Result<MemoryView, ClientError>>>,
+        /// `PUT /api/http` 的应答，按次序给。
+        http: RefCell<VecDeque<Result<HttpView, ClientError>>>,
+        /// `PUT /api/schedule` 的应答，按次序给。
+        schedule: RefCell<VecDeque<Result<ScheduleView, ClientError>>>,
         /// 事件端点是不是回 503（存储降级中）。
         events_down: bool,
         requests: RefCell<Vec<String>>,
     }
 
+    /// 一个 400 应答（守护进程点了字段名）。
+    fn rejects<T>(field: &str, message: &str) -> Result<T, ClientError> {
+        Err(ClientError::Api(ErrorBody {
+            code: "bad_request".into(),
+            message: message.into(),
+            field: field.into(),
+        }))
+    }
+
     impl FakeDaemon {
-        /// 控制开着、目标 30%，步进边界 1–99（全范围）；内存开着、目标 40%。
+        /// 控制开着、目标 30%，步进边界 1–99（全范围）；内存开着、目标 40%；HTTP 开；计划启用。
         fn online() -> Self {
             Self {
                 status: StatusResponse {
@@ -329,26 +366,67 @@ mod tests {
                         target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                         ..Default::default()
                     },
+                    http: HttpView {
+                        enabled: true,
+                        ..Default::default()
+                    },
+                    schedule: Some(ScheduleView {
+                        enabled: true,
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 },
                 ..Default::default()
             }
         }
 
-        fn accepts(view: ControlView) -> Result<ControlView, ClientError> {
-            Ok(view)
-        }
-
-        fn rejects(field: &str, message: &str) -> Result<ControlView, ClientError> {
-            Err(ClientError::Api(ErrorBody {
-                code: "bad_request".into(),
-                message: message.into(),
-                field: field.into(),
-            }))
-        }
-
         fn requests(&self) -> Vec<String> {
             self.requests.borrow().clone()
+        }
+
+        fn puts(&self) -> Vec<String> {
+            self.requests()
+                .into_iter()
+                .filter(|request| request.starts_with("PUT"))
+                .collect()
+        }
+
+        /// 脚本用完后的兜底应答：接受补丁，把应用后的状态回显。
+        fn echoed_control(&self, patch: &ControlPatch) -> ControlView {
+            let current = self.status.control.clone();
+            ControlView {
+                enabled: patch.enabled.applied(Some(current.enabled)).unwrap(),
+                target_cpu: patch.target_cpu.applied(Some(current.target_cpu)).unwrap(),
+                ..current
+            }
+        }
+
+        fn echoed_memory(&self, patch: &MemoryPatch) -> MemoryView {
+            let current = self.status.memory.clone();
+            MemoryView {
+                enabled: patch.enabled.applied(Some(current.enabled)).unwrap(),
+                target_percent: patch
+                    .target_percent
+                    .applied(Some(current.target_percent))
+                    .unwrap(),
+                ..current
+            }
+        }
+
+        fn echoed_http(&self, patch: &HttpPatch) -> HttpView {
+            let current = self.status.http.clone();
+            HttpView {
+                enabled: patch.enabled.applied(Some(current.enabled)).unwrap(),
+                ..current
+            }
+        }
+
+        fn echoed_schedule(&self, patch: &SchedulePatch) -> ScheduleView {
+            let current = self.status.schedule.clone().unwrap_or_default();
+            ScheduleView {
+                enabled: patch.enabled.applied(Some(current.enabled)).unwrap(),
+                ..current
+            }
         }
     }
 
@@ -398,7 +476,7 @@ mod tests {
             self.control
                 .borrow_mut()
                 .pop_front()
-                .expect("控制请求没有安排应答")
+                .unwrap_or_else(|| Ok(self.echoed_control(patch)))
         }
 
         fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ClientError> {
@@ -406,23 +484,21 @@ mod tests {
                 "PUT /api/memory {}",
                 serde_json::to_string(patch).unwrap()
             ));
-            Ok(MemoryView {
-                enabled: patch
-                    .enabled
-                    .applied(Some(self.status.memory.enabled))
-                    .unwrap(),
-                target_percent: patch
-                    .target_percent
-                    .applied(Some(self.status.memory.target_percent))
-                    .unwrap(),
-                // 边界由配置决定，应答原样带回夹具里的那份
-                target_bounds: self.status.memory.target_bounds,
-                ..Default::default()
-            })
+            self.memory
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Ok(self.echoed_memory(patch)))
         }
 
         fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError> {
-            self.schedule_answer(patch)
+            self.requests.borrow_mut().push(format!(
+                "PUT /api/schedule {}",
+                serde_json::to_string(patch).unwrap()
+            ));
+            self.schedule
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Ok(self.echoed_schedule(patch)))
         }
 
         fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError> {
@@ -430,23 +506,10 @@ mod tests {
                 "PUT /api/http {}",
                 serde_json::to_string(patch).unwrap()
             ));
-            Ok(HttpView {
-                enabled: matches!(patch.enabled, Patch::Set(Some(true))),
-                ..Default::default()
-            })
-        }
-    }
-
-    impl FakeDaemon {
-        fn schedule_answer(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError> {
-            self.requests.borrow_mut().push(format!(
-                "PUT /api/schedule {}",
-                serde_json::to_string(patch).unwrap()
-            ));
-            Ok(ScheduleView {
-                enabled: matches!(patch.enabled, Patch::Set(Some(true))),
-                ..self.status.schedule.clone().unwrap_or_default()
-            })
+            self.http
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Ok(self.echoed_http(patch)))
         }
     }
 
@@ -486,69 +549,211 @@ mod tests {
         (session, console)
     }
 
-    #[test]
-    fn pressing_p_sends_schedule_switch_and_applies_the_answer() {
-        let daemon = FakeDaemon {
-            status: StatusResponse {
-                schedule: Some(resguard_api::proto::ScheduleView {
-                    enabled: true,
-                    ..Default::default()
-                }),
-                ..FakeDaemon::online().status
-            },
-            ..Default::default()
-        };
-        let (session, _) = play(&daemon, &[Key::Schedule]);
-        assert!(daemon
-            .requests()
-            .contains(&"PUT /api/schedule {\"enabled\":false}".into()));
-        assert!(!session.model.status.unwrap().schedule.unwrap().enabled);
-    }
+    /// 编辑四组的草稿再保存：e、s、+、→（内存目标）、h、p、w。
+    const EDIT_EVERYTHING: [Key; 7] = [
+        Key::Edit,
+        Key::Toggle,
+        Key::Up,
+        Key::MemoryUp,
+        Key::Http,
+        Key::Schedule,
+        Key::Save,
+    ];
 
     #[test]
-    fn pressing_m_and_h_puts_the_switch_patches() {
+    fn saving_puts_the_groups_in_order_with_merged_patches() {
         let daemon = FakeDaemon::online();
-        let (_, console) = play(&daemon, &[Key::Memory, Key::Http]);
-        let puts: Vec<String> = daemon
-            .requests()
-            .into_iter()
-            .filter(|request| request.starts_with("PUT"))
-            .collect();
+        let (session, _) = play(&daemon, &EDIT_EVERYTHING);
         assert_eq!(
-            puts,
+            daemon.puts(),
             [
-                "PUT /api/memory {\"enabled\":false}",
-                "PUT /api/http {\"enabled\":true}"
-            ]
-        );
-        // 应答写回了状态：内存开关翻到 false（夹具里内存是开着的，m 发的是取反）
-        let last = console.frames.last().unwrap();
-        assert!(!last.status.as_ref().unwrap().memory.enabled);
-    }
-
-    #[test]
-    fn right_and_left_put_the_memory_target_patch() {
-        let daemon = FakeDaemon::online();
-        let (_, console) = play(&daemon, &[Key::MemoryUp, Key::MemoryDown]);
-        let puts: Vec<String> = daemon
-            .requests()
-            .into_iter()
-            .filter(|request| request.starts_with("PUT"))
-            .collect();
-        assert_eq!(
-            puts,
-            [
+                "PUT /api/control {\"enabled\":false,\"target_cpu\":31.0}",
                 "PUT /api/memory {\"target_percent\":41.0}",
-                "PUT /api/memory {\"target_percent\":40.0}"
-            ]
+                "PUT /api/http {\"enabled\":false}",
+                "PUT /api/schedule {\"enabled\":false}",
+            ],
+            "组内合并、固定顺序 control → memory → http → schedule"
         );
-        // 应答写回了状态：目标先到 41 再回 40
-        let shown: Vec<f32> = console
+        assert_eq!(
+            session.model.notice.as_ref().unwrap().text,
+            "已保存 4 组修改"
+        );
+        assert_eq!(session.model.mode, Mode::Edit, "保存后留在编辑模式（D-08）");
+        assert!(session.model.draft.is_clean(), "成功的组草稿清空");
+        // 应答写回了状态：控制目标 31（兜底应答把补丁应用回显）
+        assert_eq!(
+            session.model.status.as_ref().unwrap().control.target_cpu,
+            31.0
+        );
+    }
+
+    #[test]
+    fn editing_alone_puts_nothing() {
+        let daemon = FakeDaemon::online();
+        let (_, _) = play(
+            &daemon,
+            &[
+                Key::Edit,
+                Key::Toggle,
+                Key::Up,
+                Key::MemoryUp,
+                Key::Http,
+                Key::Schedule,
+            ],
+        );
+        assert!(daemon.puts().is_empty(), "不按 w 一个 PUT 都不发");
+    }
+
+    #[test]
+    fn a_rejected_group_keeps_its_draft_and_the_rest_still_save() {
+        let daemon = FakeDaemon {
+            control: RefCell::new(VecDeque::from([rejects(
+                "control.target_cpu",
+                "必须小于 min(target_cpu, 100 − target_cpu)，实际 5",
+            )])),
+            ..FakeDaemon::online()
+        };
+        let (session, _) = play(&daemon, &EDIT_EVERYTHING);
+        assert_eq!(
+            daemon.puts(),
+            [
+                "PUT /api/control {\"enabled\":false,\"target_cpu\":31.0}",
+                "PUT /api/memory {\"target_percent\":41.0}",
+                "PUT /api/http {\"enabled\":false}",
+                "PUT /api/schedule {\"enabled\":false}",
+            ],
+            "400 之后余组照发（D-09）"
+        );
+        assert_eq!(
+            session.model.notice.as_ref().unwrap().text,
+            "保存完成：3 组成功，1 组被拒（见各组说明）；被拒的修改保留在草稿"
+        );
+        assert_eq!(
+            session.model.draft,
+            Draft {
+                control_enabled: Some(false),
+                target_cpu: Some(31.0),
+                ..Draft::default()
+            },
+            "只有被拒组的草稿保留"
+        );
+        assert_eq!(
+            session.model.save_notes.control.as_deref(),
+            Some(
+                "保存被拒：control.target_cpu：必须小于 min(target_cpu, 100 − target_cpu)，实际 5"
+            )
+        );
+        // 再按一次 w：只重发被拒的那一组
+        let mut session = session;
+        session.step(Some(Key::Up), 1_700_000_000_900);
+        session.step(Some(Key::Save), 1_700_000_001_000);
+        assert_eq!(
+            daemon.puts()[4..],
+            ["PUT /api/control {\"enabled\":false,\"target_cpu\":32.0}"],
+            "修正后只重发 control 组"
+        );
+    }
+
+    #[test]
+    fn a_transport_error_aborts_the_remaining_groups() {
+        let daemon = FakeDaemon {
+            control: RefCell::new(VecDeque::from([Err(ClientError::Connect(
+                "连不上守护进程".into(),
+            ))])),
+            ..FakeDaemon::online()
+        };
+        let (session, _) = play(&daemon, &EDIT_EVERYTHING);
+        assert_eq!(
+            daemon.puts(),
+            ["PUT /api/control {\"enabled\":false,\"target_cpu\":31.0}"],
+            "传输错误后余组一个不发（D-10）"
+        );
+        assert_eq!(
+            session.model.notice.as_ref().unwrap().text,
+            "保存中断：连不上守护进程；草稿保留"
+        );
+        assert_eq!(
+            session.model.draft,
+            Draft {
+                control_enabled: Some(false),
+                target_cpu: Some(31.0),
+                memory_enabled: None,
+                memory_target: Some(41.0),
+                http_enabled: Some(false),
+                schedule_enabled: Some(false),
+            },
+            "一个字段都不清"
+        );
+    }
+
+    #[test]
+    fn a_later_status_refresh_does_not_wash_the_draft_away() {
+        let daemon = FakeDaemon {
+            control: RefCell::new(VecDeque::from([rejects("control.target_cpu", "出界")])),
+            ..FakeDaemon::online()
+        };
+        let (mut session, _) = play(&daemon, &[Key::Edit, Key::Up, Key::Save]);
+        session.step(None, 1_700_000_001_100);
+        assert_eq!(
+            session.model.draft.target_cpu,
+            Some(31.0),
+            "下一秒的 GET /api/status 不冲掉未保存的草稿"
+        );
+        assert_eq!(session.model.mode, Mode::Edit);
+    }
+
+    #[test]
+    fn the_readonly_keys_explain_themselves_without_sending() {
+        let daemon = FakeDaemon::online();
+        let (session, _) = play(&daemon, &[Key::Toggle, Key::Up, Key::Http]);
+        assert!(daemon.puts().is_empty());
+        assert_eq!(
+            session.model.notice.as_ref().unwrap().text,
+            "只读模式：按 e 进入编辑后修改"
+        );
+    }
+
+    #[test]
+    fn the_full_journey_edits_switches_views_and_confirms_the_leave() {
+        let daemon = FakeDaemon::online();
+        let (session, console) = play(
+            &daemon,
+            &[Key::Edit, Key::Up, Key::SwitchView, Key::Escape, Key::Yes],
+        );
+        assert!(daemon.puts().is_empty(), "全程没保存");
+        // e 之后落在设置视图，Tab 去了展示视图，Esc 带脏草稿进确认，y 丢弃回查看
+        let views: Vec<(Mode, View)> = console
             .frames
             .iter()
-            .map(|frame| frame.status.as_ref().unwrap().memory.target_percent)
+            .map(|frame| (frame.mode, frame.view))
             .collect();
-        assert_eq!(shown, [40.0, 41.0, 40.0]);
+        assert_eq!(
+            views,
+            [
+                (Mode::View, View::Dash),
+                (Mode::Edit, View::Settings),
+                (Mode::Edit, View::Settings),
+                (Mode::Edit, View::Dash),
+                (Mode::Edit, View::Dash),
+                (Mode::View, View::Dash),
+            ]
+        );
+        assert!(session.model.draft.is_clean());
+        assert!(!session.model.should_quit, "Esc 的确认是回查看，不是退出");
+    }
+
+    #[test]
+    fn a_dirty_quit_confirms_first_and_can_be_cancelled() {
+        let daemon = FakeDaemon::online();
+        let (session, _) = play(&daemon, &[Key::Edit, Key::Up, Key::Quit, Key::No]);
+        assert!(!session.model.should_quit, "n 取消：面板还在");
+        assert_eq!(session.model.mode, Mode::Edit);
+        assert_eq!(session.model.draft.target_cpu, Some(31.0));
+        let (session, _) = play(&daemon, &[Key::Edit, Key::Up, Key::Quit, Key::Yes]);
+        assert!(session.model.should_quit, "y 照办：退出");
+        // Ctrl-C 不确认
+        let (session, _) = play(&daemon, &[Key::Edit, Key::Up, Key::ForceQuit]);
+        assert!(session.model.should_quit);
     }
 
     #[test]
@@ -572,77 +777,6 @@ mod tests {
                 "GET /api/events?limit=50",
                 "GET /api/history?from=1699999100000&to=1700000000000"
             ]
-        );
-    }
-
-    #[test]
-    fn keys_put_the_request_and_the_answer_replaces_the_control_section() {
-        let daemon = FakeDaemon {
-            control: RefCell::new(VecDeque::from([
-                FakeDaemon::accepts(ControlView {
-                    enabled: false,
-                    target_cpu: 30.0,
-                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
-                    overridden: true,
-                    ..Default::default()
-                }),
-                FakeDaemon::accepts(ControlView {
-                    enabled: false,
-                    target_cpu: 31.0,
-                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
-                    overridden: true,
-                    ..Default::default()
-                }),
-                FakeDaemon::accepts(ControlView {
-                    enabled: false,
-                    target_cpu: 32.0,
-                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
-                    overridden: true,
-                    ..Default::default()
-                }),
-            ])),
-            ..FakeDaemon::online()
-        };
-        let (_, console) = play(&daemon, &[Key::Toggle, Key::Up, Key::Up]);
-        let puts: Vec<String> = daemon
-            .requests()
-            .into_iter()
-            .filter(|request| request.starts_with("PUT"))
-            .collect();
-        assert_eq!(
-            puts,
-            [
-                "PUT /api/control {\"enabled\":false}",
-                "PUT /api/control {\"target_cpu\":31.0}",
-                "PUT /api/control {\"target_cpu\":32.0}"
-            ]
-        );
-        // 每次按键之后画的那一帧上，是守护进程应答里的值
-        let shown: Vec<(bool, f32)> = console
-            .frames
-            .iter()
-            .map(|frame| frame.shown_control())
-            .collect();
-        assert_eq!(
-            shown,
-            [(true, 30.0), (false, 30.0), (false, 31.0), (false, 32.0)]
-        );
-    }
-
-    #[test]
-    fn a_rejected_request_keeps_the_old_value_and_explains() {
-        let daemon = FakeDaemon {
-            control: RefCell::new(VecDeque::from([FakeDaemon::rejects(
-                "control.deadband",
-                "必须小于 min(target_cpu, 100 − target_cpu)，实际 5",
-            )])),
-            ..FakeDaemon::online()
-        };
-        let (session, console) = play(&daemon, &[Key::Up]);
-        assert_eq!(console.frames.last().unwrap().shown_control(), (true, 30.0));
-        assert_eq!(
-            session.model.notice.as_ref().unwrap().text,
-            "控制请求失败：control.deadband：必须小于 min(target_cpu, 100 − target_cpu)，实际 5"
         );
     }
 

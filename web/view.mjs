@@ -115,6 +115,28 @@ export function scheduleControlText(schedule) {
   return `${schedule.trigger}，时长 ${formatDuration(schedule.duration_ms)}；${state}${unsaved}`;
 }
 
+/** 设置弹窗中草稿控件的文字：状态行仍由生效值生成，箭头只显示本地未保存的改动。 */
+export function draftSwitchText(effective, draft, labels) {
+  const current = labels[effective ? "on" : "off"];
+  if (draft == null || draft === effective) return current;
+  return `${current} → ${labels[draft ? "on" : "off"]}`;
+}
+
+export function draftTargetText(effective, draft) {
+  const current = formatPercent(effective);
+  return draft == null || draft === effective ? `目标 ${current}` : `目标 ${current} → ${formatPercent(draft)}`;
+}
+
+export function unsavedText(isDirty) {
+  return isDirty ? "未保存" : "";
+}
+
+export function saveFooterText(isSaving) {
+  return isSaving ? "正在保存…" : "保存";
+}
+
+export const CLOSE_CONFIRM_TEXT = "有未保存的修改：关闭将丢弃。";
+
 /** 页首的一行：最近一次状态是什么时候生成的，守护进程跑了多久。 */
 export function sampledLine(status) {
   if (!status) return NO_STATUS;

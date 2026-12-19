@@ -22,6 +22,23 @@ cargo clippy --workspace --all-targets -- -D warnings            # 提交前必�
 cargo fmt --check                                                # 提交前必须干净；不干净就 cargo fmt
 ```
 
+网页没有构建链；CI 用显式文件清单运行 Node 测试：
+
+```bash
+node --test web/test/model.test.mjs web/test/csv.test.mjs web/test/chart.test.mjs \
+  web/test/view.test.mjs web/test/api.test.mjs web/test/latest.test.mjs \
+  web/test/page.test.mjs web/test/prefs.test.mjs
+```
+
+设置面板的人工验收清单：
+
+- 初始页面中两个弹窗都处于关闭态，设置弹窗不参与页面自然高度，也没有滚动条穿透。
+- 打开设置后修改 CPU、内存、HTTP 或运行计划；弹窗内先显示草稿值和「未保存」徽标，状态行仍显示生效值。
+- 点击「放弃修改」恢复打开弹窗时的值；点击「保存」按控制、内存、HTTP、运行计划顺序提交，并在完成后显示保存组数。
+- 让某组返回拒绝响应，确认后续组仍提交、被拒组错误留在组内；模拟连接失败，确认后续组停止且草稿保留。
+- 有未保存修改时用 `Esc`、遮罩和「关闭」，确认条提供继续编辑、放弃并关闭、保存；用浏览器真实按键验证 `Esc`。
+- 关闭弹窗后页面滚动锁解除；重新打开时建立新草稿会话。
+
 提交前例程还包括两个 musl 目标连测试一起交叉编译（也当编译检查用）：
 
 ```bash

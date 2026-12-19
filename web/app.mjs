@@ -9,14 +9,29 @@ import { exportFileName, historyCsv } from "./csv.mjs";
 import { coresTitle, renderCores } from "./cores.mjs";
 import { byId, el } from "./dom.mjs";
 import { latestRequests } from "./latest.mjs";
-import { DEFAULT_WINDOW, WINDOWS, cpuRows, formatPercent, memoryRows, nextTarget, parseRange, windowRange } from "./model.mjs";
+import {
+  DEFAULT_WINDOW,
+  WINDOWS,
+  cpuRows,
+  dirtyGroups,
+  draftFrom,
+  formatPercent,
+  memoryRows,
+  nextTarget,
+  parseRange,
+  patchesFor,
+  windowRange,
+} from "./model.mjs";
 import { loadPrefs, savePrefs } from "./prefs.mjs";
 import {
   chips,
+  CLOSE_CONFIRM_TEXT,
   configControlText,
   cpuBand,
   cpuLegend,
   cpuTable,
+  draftSwitchText,
+  draftTargetText,
   eventTable,
   httpControlText,
   infoGroups,
@@ -30,6 +45,8 @@ import {
   renderTable,
   renderTiles,
   sampledLine,
+  saveFooterText,
+  unsavedText,
   scheduleControlText,
   tiles,
   unlockPageScroll,
@@ -53,13 +70,22 @@ let state = {
   range: null,
   cpuAsTable: false,
   memoryAsTable: false,
+  /** 设置弹窗打开时存在的本地草稿；关闭后丢弃。 */
+  draft: null,
+  saveErrors: {},
+  saving: false,
+  settingsSession: 0,
 };
 /** 留着的提示：到 `until` 为止。 */
 let notice = null;
+/** 设置弹窗内的一行状态：保存结果在弹窗开着时也看得见。 */
+let settingsNotice = "";
+/** 保存应答刚换过的状态段：并发的旧 GET 不得盖回去。 */
+let savedStatus = { control: null, memory: null, http: null, schedule: null };
+/** 保存收尾想自动关弹窗时，等下一次状态对齐再关。 */
+let pendingSaveClose = false;
 /** 两张图；uPlot 没加载上时是 `null`。 */
 let charts = null;
-let schedulePending = false;
-let scheduleNotice = "";
 
 function set(patch) {
   state = { ...state, ...patch };
@@ -124,72 +150,89 @@ function renderStatus() {
   renderMemory(status?.memory ?? null);
   renderHttp(status?.http ?? null);
   renderSchedule(status?.schedule ?? null);
+  byId("settings-save").textContent = saveFooterText(state.saving);
+  byId("settings-save").disabled = state.saving || !state.draft;
+  byId("settings-discard").disabled = state.saving || !state.draft;
   const cores = status?.snapshot?.cpu_cores ?? [];
   byId("cores-title").textContent = coresTitle(cores);
   renderCores(byId("cores"), cores);
 }
 
-function renderControl(control) {
-  byId("toggle").disabled = !control;
-  byId("toggle").textContent = control?.enabled ? "暂停维持" : "开启维持";
-  byId("target").textContent = control ? `目标 ${formatPercent(control.target_cpu)}` : "目标 —";
-  // 到了有效边界（守护进程把死区与目标软上限并在一起下发）对应的那一头按不动；
-  // 应答没带边界时两头都按不动——端上不自带兜底公式
-  byId("target-down").disabled =
-    !control || nextTarget(control.target_cpu, control.target_bounds, -1) === null;
-  byId("target-up").disabled =
-    !control || nextTarget(control.target_cpu, control.target_bounds, 1) === null;
-  byId("control-flag").hidden = !control?.overridden;
+function draftValue(field, effective) {
+  return state.draft?.[field] ?? effective;
 }
 
-/** 设置弹窗的内存组：按钮换文案，目标步进与状态行一并刷新。 */
+function isDirty(group) {
+  return state.draft != null && dirtyGroups(state.draft, state.status).includes(group);
+}
+
+function renderDraftFlag(id, dirty) {
+  const flag = byId(id);
+  flag.hidden = !dirty;
+  flag.setAttribute("aria-label", unsavedText(dirty));
+}
+
+function renderControl(control) {
+  const enabled = control && draftValue("control_enabled", control.enabled);
+  const target = control && draftValue("target_cpu", control.target_cpu);
+  byId("toggle").disabled = !control || state.saving;
+  byId("toggle").textContent = control
+    ? draftSwitchText(control.enabled, enabled, { on: "暂停维持", off: "开启维持" })
+    : "开启维持";
+  byId("target").textContent = control ? draftTargetText(control.target_cpu, target) : "目标 —";
+  byId("target-down").disabled =
+    state.saving || !control || nextTarget(target, control.target_bounds, -1) === null;
+  byId("target-up").disabled =
+    state.saving || !control || nextTarget(target, control.target_bounds, 1) === null;
+  byId("control-flag").hidden = !control?.overridden;
+  renderDraftFlag("control-draft-flag", isDirty("control"));
+  byId("control-error").textContent = state.saveErrors.control ?? "";
+}
+
+/** 设置弹窗的内存组：状态行念生效值，控件展示草稿值。 */
 function renderMemory(memory) {
-  byId("memory-toggle").disabled = !memory;
-  byId("memory-toggle").textContent = memory?.enabled ? "关闭内存维持" : "开启内存维持";
-  byId("memory-target").textContent = memory
-    ? `目标 ${formatPercent(memory.target_percent)}`
-    : "目标 —";
-  // 到了上下限，对应的那一头按不动
+  const enabled = memory && draftValue("memory_enabled", memory.enabled);
+  const target = memory && draftValue("memory_target", memory.target_percent);
+  byId("memory-toggle").disabled = !memory || state.saving;
+  byId("memory-toggle").textContent = memory
+    ? draftSwitchText(memory.enabled, enabled, { on: "关闭内存维持", off: "开启内存维持" })
+    : "开启内存维持";
+  byId("memory-target").textContent = memory ? draftTargetText(memory.target_percent, target) : "目标 —";
   byId("memory-target-down").disabled =
-    !memory || nextTarget(memory.target_percent, memory.target_bounds, -1) === null;
+    state.saving || !memory || nextTarget(target, memory.target_bounds, -1) === null;
   byId("memory-target-up").disabled =
-    !memory || nextTarget(memory.target_percent, memory.target_bounds, 1) === null;
+    state.saving || !memory || nextTarget(target, memory.target_bounds, 1) === null;
   byId("memory-state").textContent = memory ? memoryControlText(memory) : "—";
   byId("memory-flag").hidden = !memory?.overridden;
+  renderDraftFlag("memory-draft-flag", isDirty("memory"));
+  byId("memory-error").textContent = state.saveErrors.memory ?? "";
 }
 
-/** 设置弹窗的 HTTP 组：按钮换文案，状态行念开关与监听地址。 */
+/** 设置弹窗的 HTTP 组：状态行念生效值，开关按钮展示草稿值。 */
 function renderHttp(http) {
-  byId("http-toggle").disabled = !http;
-  byId("http-toggle").textContent = http?.enabled ? "关闭 HTTP" : "开启 HTTP";
+  const enabled = http && draftValue("http_enabled", http.enabled);
+  byId("http-toggle").disabled = !http || state.saving;
+  byId("http-toggle").textContent = http
+    ? draftSwitchText(http.enabled, enabled, { on: "关闭 HTTP", off: "开启 HTTP" })
+    : "开启 HTTP";
   byId("http-state").textContent = http ? httpControlText(http) : "—";
   byId("http-flag").hidden = !http?.overridden;
+  renderDraftFlag("http-draft-flag", isDirty("http"));
+  byId("http-error").textContent = state.saveErrors.http ?? "";
 }
 
 function renderSchedule(schedule) {
-  byId("schedule-toggle").disabled = !schedule || schedulePending;
-  byId("schedule-toggle").textContent = schedulePending ? "正在更新…" : schedule?.enabled ? "停用计划" : "启用计划";
+  const enabled = schedule && draftValue("schedule_enabled", schedule.enabled);
+  byId("schedule-toggle").disabled = !schedule || state.saving;
+  byId("schedule-toggle").textContent = state.saving
+    ? "正在保存…"
+    : schedule
+      ? draftSwitchText(schedule.enabled, enabled, { on: "停用计划", off: "启用计划" })
+      : "启用计划";
   byId("schedule-state").textContent = scheduleControlText(schedule);
-  byId("schedule-notice").textContent = scheduleNotice;
-}
-
-async function toggleSchedule() {
-  const schedule = state.status?.schedule;
-  if (!schedule || schedulePending) return;
-  schedulePending = true;
-  scheduleNotice = "";
-  renderSchedule(schedule);
-  try {
-    const view = await setSchedule({ enabled: !schedule.enabled });
-    if (state.status) set({ status: { ...state.status, schedule: view } });
-    dismissNotice();
-  } catch (error) {
-    scheduleNotice = `计划请求失败：${error.message}`;
-    fail("计划请求", error);
-  } finally {
-    schedulePending = false;
-    renderStatus();
-  }
+  renderDraftFlag("schedule-draft-flag", isDirty("schedule"));
+  byId("schedule-error").textContent = state.saveErrors.schedule ?? "";
+  byId("settings-notice").textContent = settingsNotice;
 }
 
 function renderEvents() {
@@ -257,8 +300,14 @@ const historyGate = gate("取历史");
 
 const refreshStatus = () =>
   statusGate(getStatus, (status) => {
-    set({ status });
+    // 保存会话里，各组应答刚换过的段不让并发的旧 GET 整体盖回去：
+    // 只拿新应答补没碰过的段，否则刚保存的组会闪回「未保存」、自动关闭也不成立。
+    set({ status: mergeSavedSections(status, savedStatus) });
     renderStatus();
+    if (pendingSaveClose && !state.saving && dirtyGroups(state.draft, state.status).length === 0) {
+      pendingSaveClose = false;
+      closeSettings();
+    }
   });
 
 const refreshEvents = () =>
@@ -282,69 +331,139 @@ const refreshHistory = () =>
     },
   );
 
-/** 发一个控制修改。应答直接换掉状态里的那一段（TUI 相同）：界面上的数字以守护进程说的为准。 */
-async function send(patch) {
-  try {
-    const control = await setControl(patch);
-    if (!state.status) return;
-    set({ status: { ...state.status, control } });
-    dismissNotice();
-    renderStatus();
-    // 目标线跟着动
-    renderHistory();
-  } catch (error) {
-    fail("控制请求", error);
-  }
+/** 弹窗内的配置键只改本地草稿，保存时才调用 API。 */
+function updateDraft(field, value, group) {
+  if (!state.draft) return;
+  set({ draft: { ...state.draft, [field]: value }, saveErrors: { ...state.saveErrors, [group]: "" } });
+  renderStatus();
 }
 
 function toggleControl() {
   const control = state.status?.control;
-  if (control) return send({ enabled: !control.enabled });
-}
-
-/** 内存开关与目标共用：应答换掉状态里的内存段（TUI 相同）。 */
-async function sendMemory(patch) {
-  try {
-    const view = await setMemory(patch);
-    if (!state.status) return;
-    set({ status: { ...state.status, memory: view } });
-    dismissNotice();
-    renderStatus();
-  } catch (error) {
-    fail("内存请求", error);
-  }
+  if (control) updateDraft("control_enabled", !draftValue("control_enabled", control.enabled), "control");
 }
 
 function toggleMemory() {
   const memory = state.status?.memory;
-  if (memory) return sendMemory({ enabled: !memory.enabled });
+  if (memory) updateDraft("memory_enabled", !draftValue("memory_enabled", memory.enabled), "memory");
 }
 
 function nudgeMemory(step) {
   const memory = state.status?.memory;
-  const target = memory && nextTarget(memory.target_percent, memory.target_bounds, step);
-  if (target != null) return sendMemory({ target_percent: target });
+  const current = memory && draftValue("memory_target", memory.target_percent);
+  const target = memory && nextTarget(current, memory.target_bounds, step);
+  if (target != null) updateDraft("memory_target", target, "memory");
 }
 
-/** HTTP 开关：关掉后本页面也跟着失联，恢复路径在设置弹窗里常驻警示。 */
-async function toggleHttp() {
+function toggleHttp() {
   const http = state.status?.http;
-  if (!http) return;
-  try {
-    const view = await setHttp({ enabled: !http.enabled });
-    if (!state.status) return;
-    set({ status: { ...state.status, http: view } });
-    dismissNotice();
-    renderStatus();
-  } catch (error) {
-    fail("HTTP 请求", error);
-  }
+  if (http) updateDraft("http_enabled", !draftValue("http_enabled", http.enabled), "http");
+}
+
+function toggleSchedule() {
+  const schedule = state.status?.schedule;
+  if (schedule) updateDraft("schedule_enabled", !draftValue("schedule_enabled", schedule.enabled), "schedule");
 }
 
 function nudge(step) {
   const control = state.status?.control;
-  const target = control && nextTarget(control.target_cpu, control.target_bounds, step);
-  if (target != null) return send({ target_cpu: target });
+  const current = control && draftValue("target_cpu", control.target_cpu);
+  const target = control && nextTarget(current, control.target_bounds, step);
+  if (target != null) updateDraft("target_cpu", target, "control");
+}
+
+/** 一次新 GET 与保存应答的合并：保存应答更新的段以应答为准（它们更新）。 */
+function mergeSavedSections(status, saved) {
+  const merged = { ...status };
+  for (const group of ["control", "memory", "http", "schedule"]) {
+    if (saved[group] != null) merged[group] = saved[group];
+  }
+  return merged;
+}
+
+/** 弹窗内的一行状态：写在弹窗里，也带上页面的提示行。 */
+function settingsSay(text) {
+  settingsNotice = text;
+  byId("settings-notice").textContent = text;
+  if (text) show(text);
+}
+
+function replaceSavedGroup(group, view, session) {
+  if (!state.status || !state.draft || state.settingsSession !== session) return;
+  savedStatus = { ...savedStatus, [group]: view };
+  const nextStatus = { ...state.status };
+  const nextDraft = { ...state.draft };
+  if (group === "control") {
+    nextStatus.control = view;
+    nextDraft.control_enabled = view.enabled;
+    nextDraft.target_cpu = view.target_cpu;
+  } else if (group === "memory") {
+    nextStatus.memory = view;
+    nextDraft.memory_enabled = view.enabled;
+    nextDraft.memory_target = view.target_percent;
+  } else if (group === "http") {
+    nextStatus.http = view;
+    nextDraft.http_enabled = view.enabled;
+  } else {
+    nextStatus.schedule = view;
+    nextDraft.schedule_enabled = view.enabled;
+  }
+  set({ status: nextStatus, draft: nextDraft, saveErrors: { ...state.saveErrors, [group]: "" } });
+}
+
+const putters = { control: setControl, memory: setMemory, http: setHttp, schedule: setSchedule };
+
+async function saveSettings(closeAfter = false) {
+  if (state.saving || !state.draft) return;
+  if (!state.status) {
+    settingsSay("还没有拿到守护进程的状态，稍等一下再保存。");
+    return;
+  }
+  const session = state.settingsSession;
+  const patches = patchesFor(state.draft, state.status);
+  if (patches.length === 0) {
+    settingsSay("没有要保存的修改");
+    if (closeAfter) closeSettings();
+    return;
+  }
+  set({ saving: true });
+  settingsSay("正在保存…");
+  renderStatus();
+  let saved = 0;
+  let rejected = 0;
+  let aborted = null;
+  for (const { group, patch } of patches) {
+    if (state.settingsSession !== session) return;
+    try {
+      const view = await putters[group](patch);
+      replaceSavedGroup(group, view, session);
+      saved += 1;
+    } catch (error) {
+      if (error.status !== 0) {
+        set({ saveErrors: { ...state.saveErrors, [group]: `保存被拒：${error.message}` } });
+        rejected += 1;
+      } else {
+        aborted = error;
+        break;
+      }
+    }
+  }
+  if (state.settingsSession !== session) return;
+  set({ saving: false });
+  savedStatus = { control: null, memory: null, http: null, schedule: null };
+  renderStatus();
+  if (aborted) {
+    settingsSay(`保存中断：${aborted.message}；草稿保留`);
+  } else if (rejected > 0) {
+    settingsSay(`保存完成：${saved} 组成功，${rejected} 组被拒；被拒的修改保留在草稿`);
+  } else {
+    settingsSay(`已保存 ${saved} 组修改`);
+    renderHistory();
+  }
+  if (closeAfter && !aborted && rejected === 0) {
+    if (dirtyGroups(state.draft, state.status).length === 0) closeSettings();
+    else pendingSaveClose = true;
+  }
 }
 
 /** 换时间窗：回到跟着时间走的区间。换了区间马上取一次新数据，偏好里记住这个窗。 */
@@ -413,15 +532,47 @@ function toggleTable(kind) {
 /** 配置来源块每次打开只读一次；重新打开只接收这一次的应答，避免较慢的旧请求覆盖新内容。 */
 const configRequests = latestRequests();
 
-/** 设置弹窗的接线：入口点开；Esc、点遮罩、「关闭」都能收掉。焦点进出交给 dialog 元素：
- * 打开时进弹窗，关闭时浏览器把焦点还给触发按钮。仪表盘在弹窗开着时照常刷新。 */
+/** 关闭设置弹窗；关闭生命周期结束时草稿自然丢弃。 */
+function closeSettings() {
+  byId("settings-modal").close();
+}
+
+function requestSettingsClose() {
+  if (state.saving) return;
+  if (state.draft && dirtyGroups(state.draft, state.status).length > 0) {
+    const bar = byId("settings-confirm");
+    bar.querySelector("span").textContent = CLOSE_CONFIRM_TEXT;
+    bar.hidden = false;
+    byId("confirm-keep").focus();
+    return;
+  }
+  closeSettings();
+}
+
+function discardDraftAndClose() {
+  if (state.saving) return;
+  set({ draft: null, saveErrors: {} });
+  byId("settings-confirm").hidden = true;
+  closeSettings();
+}
+
+function discardDraft() {
+  set({ draft: draftFrom(state.status), saveErrors: {} });
+  byId("settings-confirm").hidden = true;
+  settingsSay("");
+  renderStatus();
+}
+
+/** 设置弹窗打开即建立草稿会话；所有关闭路径都经过未保存确认。 */
 function bindSettingsModal() {
   const modal = byId("settings-modal");
   byId("show-settings").addEventListener("click", () => {
+    set({ draft: draftFrom(state.status), saveErrors: {}, saving: false, settingsSession: state.settingsSession + 1 });
+    byId("settings-confirm").hidden = true;
+    settingsSay("");
+    renderStatus();
     lockPageScroll(document.documentElement, window.innerWidth);
     modal.showModal();
-    // 生效配置的来源（/api/info 的实例段）：旧守护进程没有这个接口（404）时说明版本过旧，
-    // 其余功能不受影响——与运行时信息弹窗的降级同口径
     configRequests.send(
       getInfo,
       (info) => {
@@ -435,13 +586,32 @@ function bindSettingsModal() {
       },
     );
   });
-  byId("settings-close").addEventListener("click", () => modal.close());
-  // 点在弹窗内容之外（::backdrop 上）也当关闭：这样的点击事件落在 dialog 元素自己身上
-  modal.addEventListener("click", (event) => {
-    if (event.target === modal) modal.close();
+  byId("settings-close").addEventListener("click", requestSettingsClose);
+  byId("settings-save").addEventListener("click", () => saveSettings(false));
+  byId("settings-discard").addEventListener("click", discardDraft);
+  byId("confirm-keep").addEventListener("click", () => { byId("settings-confirm").hidden = true; });
+  byId("confirm-discard").addEventListener("click", discardDraftAndClose);
+  byId("confirm-save").addEventListener("click", () => saveSettings(true));
+  modal.addEventListener("cancel", (event) => {
+    if (state.saving) {
+      event.preventDefault();
+      return;
+    }
+    if (state.draft && dirtyGroups(state.draft, state.status).length > 0) {
+      event.preventDefault();
+      requestSettingsClose();
+    }
   });
-  // 收弹窗的路（Esc、点遮罩、「关闭」）都汇到 close 事件，在这里解开页面的滚动锁
-  modal.addEventListener("close", () => unlockPageScroll(document.documentElement));
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) requestSettingsClose();
+  });
+  modal.addEventListener("close", () => {
+    set({ draft: null, saveErrors: {}, saving: false, settingsSession: state.settingsSession + 1 });
+    pendingSaveClose = false;
+    savedStatus = { control: null, memory: null, http: null, schedule: null };
+    byId("settings-confirm").hidden = true;
+    unlockPageScroll(document.documentElement);
+  });
 }
 
 /** 每次打开只读一次；重新打开时只接收这一次的应答，避免较慢的旧请求覆盖新内容。 */

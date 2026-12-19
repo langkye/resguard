@@ -111,11 +111,38 @@ test("the three settings groups carry an unsaved-change flag, hidden by default"
 
 test("schedule controls are in the settings dialog and the toggle is wired", () => {
   const dialog = page.slice(page.indexOf('<dialog'), page.indexOf('</dialog>'));
-  for (const id of ["schedule-toggle", "schedule-state", "schedule-notice"]) {
+  for (const id of ["schedule-toggle", "schedule-state", "schedule-error", "settings-notice"]) {
     assert.ok(dialog.includes(`id="${id}"`), `缺少 ${id}`);
   }
   assert.match(dialog, /运行计划/);
   assert.match(app, /byId\("schedule-toggle"\)\.addEventListener\("click", toggleSchedule\)/);
+});
+
+test("the settings dialog carries a save footer and a dirty-close confirm bar", () => {
+  const dialog = page.slice(page.indexOf('<dialog'), page.indexOf('</dialog>'));
+  for (const id of [
+    "settings-save",
+    "settings-discard",
+    "settings-confirm",
+    "confirm-keep",
+    "confirm-discard",
+    "confirm-save",
+    "control-draft-flag",
+    "memory-draft-flag",
+    "http-draft-flag",
+    "schedule-draft-flag",
+    "control-error",
+    "memory-error",
+    "http-error",
+  ]) {
+    assert.equal(pageIds().filter((x) => x === id).length, 1, `id=${id} 恰好一个`);
+    assert.ok(dialog.includes(`id="${id}"`), `${id} 在设置弹窗里`);
+  }
+  assert.match(page, /修改先暂存，保存后生效/);
+  assert.match(page, /有未保存的修改：关闭将丢弃。/);
+  for (const id of ["control-draft-flag", "memory-draft-flag", "http-draft-flag", "schedule-draft-flag"]) {
+    assert.match(page, new RegExp(`id="${id}" class="flag unsaved" hidden`), `${id} 默认藏起`);
+  }
 });
 
 test("the settings dialog is a real modal layered over the dashboard", () => {

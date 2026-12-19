@@ -119,3 +119,69 @@ export function nextTarget(target, bounds, step) {
   const candidate = step > 0 ? Math.floor(target) + 1 : Math.ceil(target) - 1;
   return candidate >= bounds.low && candidate <= bounds.high ? candidate : null;
 }
+
+/**
+ * 从一次状态应答建立设置弹窗的草稿快照。`null` 表示守护进程没有这项状态，
+ * 例如没有配置运行计划；它不会被当成可保存的修改。
+ */
+export function draftFrom(status) {
+  return {
+    control_enabled: status?.control?.enabled ?? null,
+    target_cpu: status?.control?.target_cpu ?? null,
+    memory_enabled: status?.memory?.enabled ?? null,
+    memory_target: status?.memory?.target_percent ?? null,
+    http_enabled: status?.http?.enabled ?? null,
+    schedule_enabled: status?.schedule?.enabled ?? null,
+  };
+}
+
+const GROUPS = ["control", "memory", "http", "schedule"];
+
+const groupChanged = (draft, status, group) => {
+  if (!draft || !status) return false;
+  if (group === "control") {
+    return status.control != null
+      && ((draft.control_enabled != null && draft.control_enabled !== status.control.enabled)
+        || (draft.target_cpu != null && draft.target_cpu !== status.control.target_cpu));
+  }
+  if (group === "memory") {
+    return status.memory != null
+      && ((draft.memory_enabled != null && draft.memory_enabled !== status.memory.enabled)
+        || (draft.memory_target != null && draft.memory_target !== status.memory.target_percent));
+  }
+  if (group === "http") return status.http != null && draft.http_enabled != null && draft.http_enabled !== status.http.enabled;
+  return status.schedule != null && draft.schedule_enabled != null && draft.schedule_enabled !== status.schedule.enabled;
+};
+
+/** 返回有未保存改动的组，顺序就是保存请求的顺序。 */
+export function dirtyGroups(draft, status) {
+  return GROUPS.filter((group) => groupChanged(draft, status, group));
+}
+
+/**
+ * 生成固定顺序的组补丁。每个元素只有一个 PUT 所需的 `path` 与 `patch`，
+ * 空组被省略；组内只带实际变化的字段。
+ */
+export function patchesFor(draft, status) {
+  if (!status) return [];
+  const patches = [];
+  if (groupChanged(draft, status, "control")) {
+    const patch = {};
+    if (draft.control_enabled != null && draft.control_enabled !== status.control.enabled) patch.enabled = draft.control_enabled;
+    if (draft.target_cpu != null && draft.target_cpu !== status.control.target_cpu) patch.target_cpu = draft.target_cpu;
+    patches.push({ group: "control", path: "/api/control", patch });
+  }
+  if (groupChanged(draft, status, "memory")) {
+    const patch = {};
+    if (draft.memory_enabled != null && draft.memory_enabled !== status.memory.enabled) patch.enabled = draft.memory_enabled;
+    if (draft.memory_target != null && draft.memory_target !== status.memory.target_percent) patch.target_percent = draft.memory_target;
+    patches.push({ group: "memory", path: "/api/memory", patch });
+  }
+  if (groupChanged(draft, status, "http")) {
+    patches.push({ group: "http", path: "/api/http", patch: { enabled: draft.http_enabled } });
+  }
+  if (groupChanged(draft, status, "schedule")) {
+    patches.push({ group: "schedule", path: "/api/schedule", patch: { enabled: draft.schedule_enabled } });
+  }
+  return patches;
+}

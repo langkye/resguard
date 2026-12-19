@@ -123,6 +123,14 @@ Without systemd, keep the foreground daemon under `nohup` or `tmux`:
 resguard daemon
 ```
 
+### Editing and saving in the panels
+
+The terminal panel starts in **View** mode, where configuration keys do not change the daemon. Press `e` to enter **Edit** mode. Switches and target steppers first change a draft, and the panel shows the effective value alongside the draft value. Press `w` to save the groups in control, memory, HTTP, and schedule order; the panel stays in Edit mode so you can continue adjusting settings.
+
+In Edit mode, `Esc` or `q` asks for confirmation when unsaved changes remain. `Ctrl-C` always exits immediately. `Tab` still switches between the dashboard and settings views while keeping the draft, and digits `1`–`5` change the time window immediately.
+
+Opening the web Settings dialog starts a draft session. Switches and target steppers only change the draft until you click **Save**; **Discard changes** restores the effective values from when the dialog opened. Closing a dialog with unsaved changes shows **Keep editing**, **Discard and close**, and **Save**. The dialog footer always says that changes are staged until they are saved.
+
 ## Commands
 
 `-h` (help), `-v` (version), and `-V` (runtime info) are global flags: they work before or after the subcommand. `resguard help [COMMAND]` is equivalent to `resguard -h`; with a subcommand name it prints that subcommand's help.

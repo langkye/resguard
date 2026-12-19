@@ -85,23 +85,31 @@
        Esc、点遮罩、「关闭」都能收掉；焦点进出由 dialog 元素与浏览器接管 -->
   <dialog id="settings-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-body">
+      <div id="settings-confirm" class="confirm-bar" role="alert" hidden>
+        <span>有未保存的修改：关闭将丢弃。</span>
+        <button id="confirm-keep" type="button">继续编辑</button>
+        <button id="confirm-discard" type="button">放弃并关闭</button>
+        <button id="confirm-save" type="button">保存</button>
+      </div>
       <div class="modal-head">
         <h2 id="settings-title">设置</h2>
         <button id="settings-close" type="button">关闭</button>
       </div>
+      <p class="modal-note">修改先暂存，保存后生效</p>
 
       <!-- 各组开关与状态独立呈现 -->
       <section class="panel" aria-labelledby="schedule-group-title">
-        <h2 id="schedule-group-title">运行计划</h2>
+        <h2 id="schedule-group-title">运行计划 <span id="schedule-draft-flag" class="flag unsaved" hidden><span class="flag-icon">!</span>未保存</span></h2>
         <p id="schedule-state" class="control-state">未配置运行计划</p>
         <div class="controls">
           <button id="schedule-toggle" type="button" disabled>启用计划</button>
         </div>
         <p>窗口内按手动开关维持，窗口外暂停维持；停用计划后恢复基础维持。计划参数请在配置文件中编辑。</p>
-        <p id="schedule-notice" role="status" aria-live="polite"></p>
+        <p id="schedule-error" class="group-error" role="status"></p>
+        <p id="settings-notice" class="control-state" role="status" aria-live="polite"></p>
       </section>
       <section class="panel" aria-labelledby="cpu-group-title">
-        <h2 id="cpu-group-title">CPU 控制</h2>
+        <h2 id="cpu-group-title">CPU 控制 <span id="control-draft-flag" class="flag unsaved" hidden><span class="flag-icon">!</span>未保存</span></h2>
         <div class="controls">
           <button id="toggle" type="button" disabled>开启维持</button>
           <span class="stepper" role="group" aria-label="目标 CPU">
@@ -111,10 +119,11 @@
           </span>
           <span id="control-flag" class="flag" hidden><span class="flag-icon">!</span>运行时修改，未写回</span>
         </div>
+        <p id="control-error" class="group-error" role="status"></p>
       </section>
 
       <section class="panel" aria-labelledby="memory-group-title">
-        <h2 id="memory-group-title">内存控制</h2>
+        <h2 id="memory-group-title">内存控制 <span id="memory-draft-flag" class="flag unsaved" hidden><span class="flag-icon">!</span>未保存</span></h2>
         <div class="controls">
           <button id="memory-toggle" type="button" disabled>开启内存维持</button>
           <span class="stepper" role="group" aria-label="目标内存">
@@ -125,16 +134,18 @@
           <span id="memory-state" class="control-state">—</span>
           <span id="memory-flag" class="flag" hidden><span class="flag-icon">!</span>运行时修改，未写回</span>
         </div>
+        <p id="memory-error" class="group-error" role="status"></p>
       </section>
 
       <section class="panel" aria-labelledby="http-group-title">
-        <h2 id="http-group-title">HTTP 服务</h2>
+        <h2 id="http-group-title">HTTP 服务 <span id="http-draft-flag" class="flag unsaved" hidden><span class="flag-icon">!</span>未保存</span></h2>
         <div class="controls">
           <button id="http-toggle" type="button" disabled>开启 HTTP</button>
           <span id="http-state" class="control-state">—</span>
           <span id="http-flag" class="flag" hidden><span class="flag-icon">!</span>运行时修改，未写回</span>
         </div>
         <p class="warning">关闭后本页面与 API 都不可达，恢复需在机器上执行 resguard http on</p>
+        <p id="http-error" class="group-error" role="status"></p>
       </section>
 
       <!-- 生效配置的来源：与运行时信息弹窗同一个接口（/api/info 的实例段），打开弹窗时取一次 -->
@@ -142,6 +153,10 @@
         <h2 id="config-group-title">配置来源</h2>
         <p id="config-state" class="control-state">—</p>
       </section>
+      <div class="modal-foot">
+        <button id="settings-save" type="button">保存</button>
+        <button id="settings-discard" type="button">放弃修改</button>
+      </div>
     </div>
   </dialog>
 

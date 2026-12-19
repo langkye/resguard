@@ -1,6 +1,8 @@
 //! TUI 的画面：把 `Model` 画到一帧上。只读模型，不做 IO。
 //! 自上而下：标题行、状态两行、CPU 趋势图、内存趋势图、各核条形图、事件列表、快捷键行。
 //! 图表与事件列表分掉剩下的高度，比例是 3 : 2 : 1。
+//! 模式化（设计 D-12/D-13）：键行行首是模式标签；编辑模式的设置组画草稿箭头
+//! （原值与箭头次要色、草稿值加粗），查看模式的设置组不画组内键位、标题下有全局说明。
 
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
@@ -10,7 +12,7 @@ use ratatui::widgets::{Axis, Block, Chart, Dataset, GraphType, Paragraph};
 use ratatui::Frame;
 use resguard_api::proto::{HistoryPointDto, HttpView, StatusResponse};
 
-use super::model::{Model, View, Window};
+use super::model::{Group, Mode, Model, View, Window};
 use super::theme;
 use crate::fmt::{bytes, pct, ratio, zone_label};
 use crate::timefmt;
@@ -20,11 +22,11 @@ const METER_WIDTH: u16 = 17;
 /// 各核条形图最多占几行：核很多的机器只画排得下的前几个，把高度留给图表。
 const MAX_METER_ROWS: usize = 4;
 
-/// 画一帧：展示视图沿用既有布局；设置视图是三组开关与提示。
+/// 画一帧：展示视图沿用既有布局；设置视图按模式画四组开关与提示。
 pub fn draw(frame: &mut Frame, model: &Model, now_ms: i64) {
     match model.view {
         View::Dash => draw_dash(frame, model, now_ms),
-        View::Settings => draw_settings(frame, model),
+        View::Settings => draw_settings(frame, model, now_ms),
     }
 }
 
@@ -58,46 +60,39 @@ fn draw_dash(frame: &mut Frame, model: &Model, now_ms: i64) {
     frame.render_widget(meters_block(&cores, meters.width), meters);
     frame.render_widget(Paragraph::new("事件（倒序）"), events_title);
     frame.render_widget(event_lines(model), events);
-    frame.render_widget(keys_line(), keys);
+    frame.render_widget(keys_line(model), keys);
 }
 
-/// 设置视图：标题、CPU／内存／HTTP 三组开关与提示、全局快捷键行（规格 §4.2）。
-fn draw_settings(frame: &mut Frame, model: &Model) {
-    let [header, cpu, memory, http, schedule, _hint, keys] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(2),
-        Constraint::Length(2),
-        Constraint::Length(3),
-        Constraint::Length(3),
-        Constraint::Fill(1),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
-    frame.render_widget(settings_header(model), header);
-    frame.render_widget(cpu_group(model), cpu);
-    frame.render_widget(memory_group(model), memory);
-    frame.render_widget(http_group(model), http);
-    let detail = model
-        .status
-        .as_ref()
-        .and_then(|s| s.schedule.as_ref())
-        .map_or_else(
-            || "未配置运行计划".into(),
-            crate::commands::text::schedule_text,
-        );
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from("运行计划"),
-            Line::from(detail),
-            Line::from("  p 启停    计划参数在配置文件中编辑"),
-        ]),
-        schedule,
-    );
-    frame.render_widget(keys_line(), keys);
+/// 设置视图：标题（查看模式带全局说明）、四组开关（编辑模式带草稿箭头与组内键位）、
+/// 提示/确认、全局快捷键行（规格 §4.2 与设计 D-13）。各组高度随行数走，别裁掉说明行。
+fn draw_settings(frame: &mut Frame, model: &Model, now_ms: i64) {
+    let header = header_lines(model);
+    let cpu = cpu_lines(model);
+    let memory = memory_lines(model);
+    let http = http_lines(model);
+    let schedule = schedule_lines(model);
+    let [header_area, cpu_area, memory_area, http_area, schedule_area, hint, keys] =
+        Layout::vertical([
+            Constraint::Length(header.len() as u16),
+            Constraint::Length(cpu.len() as u16),
+            Constraint::Length(memory.len() as u16),
+            Constraint::Length(http.len() as u16),
+            Constraint::Length(schedule.len() as u16),
+            Constraint::Fill(1),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
+    frame.render_widget(Paragraph::new(header), header_area);
+    frame.render_widget(Paragraph::new(cpu), cpu_area);
+    frame.render_widget(Paragraph::new(memory), memory_area);
+    frame.render_widget(Paragraph::new(http), http_area);
+    frame.render_widget(Paragraph::new(schedule), schedule_area);
+    frame.render_widget(Paragraph::new(prompt_text(model, now_ms)), hint);
+    frame.render_widget(keys_line(model), keys);
 }
 
-/// 设置视图的标题行；状态未到时第二行说明在等什么。
-fn settings_header(model: &Model) -> Paragraph<'static> {
+/// 设置视图的标题行；状态未到时说明在等什么，查看模式加一行全局说明（D-13）。
+fn header_lines(model: &Model) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(Span::styled(
         "ResGuard 设置",
         Style::new().add_modifier(Modifier::BOLD),
@@ -105,15 +100,10 @@ fn settings_header(model: &Model) -> Paragraph<'static> {
     if model.status.is_none() {
         lines.push(Line::from("还没有拿到守护进程的状态"));
     }
-    Paragraph::new(lines)
-}
-
-/// 设置视图里的一组：名字、当前状态、当前值，第二行是这一组的键位提示。
-fn settings_group(name: &str, state: &str, detail: &str, keys: &str) -> Paragraph<'static> {
-    Paragraph::new(vec![
-        Line::from(format!("{name}    {state}    {detail}")),
-        Line::from(format!("  {keys}")),
-    ])
+    if model.mode == Mode::View {
+        lines.push(Line::from("查看模式：按 e 开始编辑，改动保存后生效"));
+    }
+    lines
 }
 
 /// overridden 的文字标记：纯文本，不加色——警告色的加粗留给事件与提示行（黄字在白底终端看不见），
@@ -126,57 +116,163 @@ fn unsaved(overridden: bool) -> &'static str {
     }
 }
 
-fn cpu_group(model: &Model) -> Paragraph<'static> {
-    let (state, detail) = match model.status.as_ref().map(|status| &status.control) {
-        Some(control) => (
-            if control.enabled {
-                "运行中"
-            } else {
-                "已暂停"
-            },
-            format!(
-                "目标 {}%（死区 {}%）{}",
-                pct(control.target_cpu),
+/// 草稿箭头（D-13）：原值与箭头用次要色，草稿值加粗（默认前景色）。
+fn arrow(from: &str, to: &str) -> Vec<Span<'static>> {
+    let secondary = Style::new().fg(theme::SECONDARY);
+    vec![
+        Span::styled(from.to_owned(), secondary),
+        Span::styled(" → ".to_owned(), secondary),
+        Span::styled(to.to_owned(), Style::new().add_modifier(Modifier::BOLD)),
+    ]
+}
+
+/// 开关的显示：有草稿改动画箭头，否则就是当前状态。
+fn bool_arrow(
+    effective: bool,
+    draft: Option<bool>,
+    on: &'static str,
+    off: &'static str,
+) -> Vec<Span<'static>> {
+    let current = if effective { on } else { off };
+    match draft {
+        Some(next) if next != effective => arrow(current, if next { on } else { off }),
+        _ => vec![Span::raw(current)],
+    }
+}
+
+/// 目标的显示：有草稿改动画箭头（`30.0 → 31.0`），否则就是当前值。
+fn target_arrow(effective: f32, draft: Option<f32>) -> Vec<Span<'static>> {
+    match draft {
+        Some(next) if next != effective => arrow(&pct(effective), &pct(next)),
+        _ => vec![Span::raw(pct(effective))],
+    }
+}
+
+/// 组块的收尾行：编辑模式的键位提示（查看模式不画，D-13）与保存说明（D-09/D-11）。
+fn group_tail(model: &Model, group: Group, keys_hint: &str) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if model.mode == Mode::Edit {
+        lines.push(Line::from(format!("  {keys_hint}")));
+    }
+    if let Some(note) = model.save_notes.note(group) {
+        lines.push(Line::from(format!("  {note}")));
+    }
+    lines
+}
+
+fn cpu_lines(model: &Model) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    match model.status.as_ref().map(|status| &status.control) {
+        Some(control) => {
+            let mut spans = vec![Span::raw("CPU 控制    ")];
+            spans.extend(bool_arrow(
+                control.enabled,
+                model.draft.control_enabled,
+                "运行中",
+                "已暂停",
+            ));
+            spans.push(Span::raw("    目标 "));
+            spans.extend(target_arrow(control.target_cpu, model.draft.target_cpu));
+            spans.push(Span::raw(format!(
+                "%（死区 {}%）{}",
                 pct(control.deadband),
                 unsaved(control.overridden)
-            ),
-        ),
-        None => ("—", "目标 —".to_owned()),
-    };
-    settings_group("CPU 控制", state, &detail, "s 启停    +/- 目标")
+            )));
+            lines.push(Line::from(spans));
+        }
+        None => lines.push(Line::from("CPU 控制    —    目标 —")),
+    }
+    lines.extend(group_tail(model, Group::Control, "s 启停    +/- 目标"));
+    lines
 }
 
-fn memory_group(model: &Model) -> Paragraph<'static> {
-    let (state, detail) = match model.status.as_ref().map(|status| &status.memory) {
-        Some(memory) => (
-            if memory.enabled { "开启" } else { "关闭" },
-            format!(
-                "目标 {}%（死区 {}%）{}",
-                pct(memory.target_percent),
+fn memory_lines(model: &Model) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    match model.status.as_ref().map(|status| &status.memory) {
+        Some(memory) => {
+            let mut spans = vec![Span::raw("内存控制    ")];
+            spans.extend(bool_arrow(
+                memory.enabled,
+                model.draft.memory_enabled,
+                "开启",
+                "关闭",
+            ));
+            spans.push(Span::raw("    目标 "));
+            spans.extend(target_arrow(
+                memory.target_percent,
+                model.draft.memory_target,
+            ));
+            spans.push(Span::raw(format!(
+                "%（死区 {}%）{}",
                 pct(memory.deadband_percent),
                 unsaved(memory.overridden)
-            ),
-        ),
-        None => ("—", "目标 —".to_owned()),
-    };
-    settings_group("内存控制", state, &detail, "m 启停    ←/→ 目标")
+            )));
+            lines.push(Line::from(spans));
+        }
+        None => lines.push(Line::from("内存控制    —    目标 —")),
+    }
+    lines.extend(group_tail(model, Group::Memory, "m 启停    ←/→ 目标"));
+    lines
 }
 
-/// HTTP 组自带第二行警示：这是开关的自锁语义——关掉后本界面也失联（规格 §4.2）。
-fn http_group(model: &Model) -> Paragraph<'static> {
-    let (state, detail) = match model.status.as_ref().map(|status| &status.http) {
-        Some(http) => (
-            if http.enabled { "开启" } else { "关闭" },
-            format!("监听 {}{}", http.listen, unsaved(http.overridden)),
-        ),
-        None => ("—", "监听 —".to_owned()),
-    };
-    settings_group(
-        "HTTP 服务",
-        state,
-        &detail,
+fn http_lines(model: &Model) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    match model.status.as_ref().map(|status| &status.http) {
+        Some(http) => {
+            let mut spans = vec![Span::raw("HTTP 服务    ")];
+            spans.extend(bool_arrow(
+                http.enabled,
+                model.draft.http_enabled,
+                "开启",
+                "关闭",
+            ));
+            spans.push(Span::raw(format!(
+                "    监听 {}{}",
+                http.listen,
+                unsaved(http.overridden)
+            )));
+            lines.push(Line::from(spans));
+        }
+        None => lines.push(Line::from("HTTP 服务    —    监听 —")),
+    }
+    // HTTP 组自带警示：这是开关的自锁语义——关掉后本界面也失联（规格 §4.2）
+    lines.extend(group_tail(
+        model,
+        Group::Http,
         "h 启停    关闭后本界面与网页都会失联，恢复：resguard http on",
-    )
+    ));
+    lines
+}
+
+fn schedule_lines(model: &Model) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::from("运行计划")];
+    match model
+        .status
+        .as_ref()
+        .and_then(|status| status.schedule.as_ref())
+    {
+        Some(schedule) => {
+            let detail = crate::commands::text::schedule_text(schedule);
+            match model.draft.schedule_enabled {
+                Some(next) if next != schedule.enabled => {
+                    let mut spans = arrow(
+                        if schedule.enabled { "启用" } else { "停用" },
+                        if next { "启用" } else { "停用" },
+                    );
+                    spans.push(Span::raw(format!("；{detail}")));
+                    lines.push(Line::from(spans));
+                }
+                _ => lines.push(Line::from(detail)),
+            }
+        }
+        None => lines.push(Line::from("未配置运行计划")),
+    }
+    lines.extend(group_tail(
+        model,
+        Group::Schedule,
+        "p 启停    计划参数在配置文件中编辑",
+    ));
+    lines
 }
 
 /// 一条虚线拆成几段：作图区大约每 4 格一段。边框、纵轴与刻度占去几列。
@@ -233,13 +329,9 @@ fn memory_now(status: &StatusResponse) -> String {
     }
 }
 
-/// 状态两行：第一行是状态，第二行是提示（没有提示、或提示过了保留期时是空的）。
+/// 状态两行：第一行是状态，第二行是提示。确认态的问句优先（D-02：回答前一直在），
+/// 否则是没过保留期的普通提示。
 fn state_lines(model: &Model, now_ms: i64) -> Paragraph<'static> {
-    let notice = model
-        .notice
-        .as_ref()
-        .filter(|notice| now_ms < notice.until_ms)
-        .map_or_else(String::new, |notice| notice.text.clone());
     let mut lines = vec![Line::from(state_parts(model).join("   "))];
     if let Some(s) = model.status.as_ref().and_then(|s| s.schedule.as_ref()) {
         lines.push(Line::from(format!(
@@ -247,8 +339,20 @@ fn state_lines(model: &Model, now_ms: i64) -> Paragraph<'static> {
             crate::commands::text::schedule_text(s)
         )));
     }
-    lines.push(Line::from(notice));
+    lines.push(Line::from(prompt_text(model, now_ms)));
     Paragraph::new(lines)
+}
+
+/// 提示行该画的一句话：确认态的问句盖过 8 秒提示。
+fn prompt_text(model: &Model, now_ms: i64) -> String {
+    if let Some(confirm) = model.confirm {
+        return confirm.text().to_owned();
+    }
+    model
+        .notice
+        .as_ref()
+        .filter(|notice| now_ms < notice.until_ms)
+        .map_or_else(String::new, |notice| notice.text.clone())
 }
 
 fn state_parts(model: &Model) -> Vec<String> {
@@ -567,27 +671,59 @@ fn clock(ms: i64) -> String {
     timefmt::local(ms)[11..19].to_owned()
 }
 
-/// 快捷键行（两视图共用）：`Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   p 计划   1–5 时间窗   q 退出`。键名加粗。
-fn keys_line() -> Line<'static> {
+/// 快捷键行（D-12）：行首是模式标签。查看模式 `[查看]` 默认前景色；编辑模式 `[编辑]` /
+/// `[编辑·未保存]` REVERSED+BOLD（vim `-- INSERT --` 的终端惯例，任何底色都看得清）。
+/// 编辑行把四个开关并作 `s/m/h/p`、两组步进并作 `+/-/←/→`：80 列里放不下逐个展开的键行，
+/// 逐键的说明在各组组内（设置视图）与 README 的键位表里。`1–5` 两模式都有效，写在文档里。
+fn keys_line(model: &Model) -> Line<'static> {
     let key = Style::new().add_modifier(Modifier::BOLD);
-    Line::from(vec![
-        Span::styled("Tab", key),
-        Span::raw(" 设置   "),
-        Span::styled("s", key),
-        Span::raw(" 启停   "),
-        Span::styled("+/-", key),
-        Span::raw(" 目标   "),
-        Span::styled("m", key),
-        Span::raw(" 内存   "),
-        Span::styled("h", key),
-        Span::raw(" HTTP   "),
-        Span::styled("p", key),
-        Span::raw(" 计划   "),
-        Span::styled("1–5", key),
-        Span::raw(" 时间窗   "),
-        Span::styled("q", key),
-        Span::raw(" 退出"),
-    ])
+    let mut spans = vec![mode_tag(model), Span::raw(" ")];
+    match model.mode {
+        Mode::View => {
+            spans.extend(vec![
+                Span::styled("Tab", key),
+                Span::raw(" 视图   "),
+                Span::styled("1–5", key),
+                Span::raw(" 时间窗   "),
+                Span::styled("e", key),
+                Span::raw(" 编辑   "),
+                Span::styled("q", key),
+                Span::raw(" 退出"),
+            ]);
+        }
+        Mode::Edit => {
+            spans.extend(vec![
+                Span::styled("s/m/h/p", key),
+                Span::raw(" 启停  "),
+                Span::styled("+/-/←/→", key),
+                Span::raw(" 目标  "),
+                Span::styled("w", key),
+                Span::raw(" 保存  "),
+                Span::styled("Tab", key),
+                Span::raw(" 视图  "),
+                Span::styled("Esc", key),
+                Span::raw(" 完成  "),
+                Span::styled("q", key),
+                Span::raw(" 退出"),
+            ]);
+        }
+    }
+    Line::from(spans)
+}
+
+/// 键行行首的模式标签段（D-12）。
+fn mode_tag(model: &Model) -> Span<'static> {
+    match model.mode {
+        Mode::View => Span::raw("[查看]"),
+        Mode::Edit => Span::styled(
+            if model.draft.is_clean() {
+                "[编辑]"
+            } else {
+                "[编辑·未保存]"
+            },
+            Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -599,11 +735,11 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
     use ratatui::Terminal;
-    use resguard_api::proto::{ControlView, EventDto, MemoryView};
+    use resguard_api::proto::{ControlView, EventDto, MemoryView, TargetBounds};
     use resguard_core::model::Snapshot;
-    use unicode_width::UnicodeWidthStr;
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-    use super::super::model::{Key, NOTICE_MS};
+    use super::super::model::{Key, Mode, SaveNotes, NOTICE_MS};
 
     const NOW_MS: i64 = 1_700_000_000_000;
     const WIDTH: u16 = 100;
@@ -642,6 +778,7 @@ mod tests {
                         max_workers: 4,
                         zone: "inside".into(),
                         d: 1.5,
+                        target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                         ..Default::default()
                     },
                     memory: MemoryView {
@@ -649,6 +786,7 @@ mod tests {
                         target_percent: 40.0,
                         deadband_percent: 3.0,
                         held_bytes: 1 << 30,
+                        target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                         ..Default::default()
                     },
                     uptime_ms: 185_000,
@@ -676,6 +814,11 @@ mod tests {
             ])
     }
 
+    /// 压一次键，拿模型。
+    fn press(model: Model, key: Key) -> Model {
+        model.on_key(key, NOW_MS).0
+    }
+
     /// 把 `model` 画到一块 `width` × `height` 的测试终端上，返回画完的缓冲区。
     fn render(model: &Model, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -687,17 +830,20 @@ mod tests {
     /// 宽字符（比如中文）在缓冲区里占两格、续格是空白：按符号宽度跳过续格，拼回原文。
     fn render_lines(buffer: &Buffer) -> Vec<String> {
         (0..buffer.area.height)
-            .map(|y| {
-                let mut line = String::new();
-                let mut x = 0;
-                while x < buffer.area.width {
-                    let symbol = buffer[(x, y)].symbol();
-                    line.push_str(symbol);
-                    x += symbol.width().max(1) as u16;
-                }
-                line.trim_end().to_owned()
-            })
+            .map(|y| render_lines_of_row(buffer, y).trim_end().to_owned())
             .collect()
+    }
+
+    /// 单行的文字（render_lines 的行版）。
+    fn render_lines_of_row(buffer: &Buffer, y: u16) -> String {
+        let mut line = String::new();
+        let mut x = 0;
+        while x < buffer.area.width {
+            let symbol = buffer[(x, y)].symbol();
+            line.push_str(symbol);
+            x += symbol.width().max(1) as u16;
+        }
+        line
     }
 
     /// 画着盲文点（图表里的线）、前景色是 `color` 的格子：每行几个。
@@ -792,6 +938,26 @@ mod tests {
             ))[2],
             ""
         );
+    }
+
+    #[test]
+    fn the_confirm_question_takes_the_notice_line_until_answered() {
+        let confirming = press(
+            press(press(press(model(), Key::Edit), Key::SwitchView), Key::Up),
+            Key::Escape,
+        );
+        assert!(confirming.view == View::Dash, "夹具在展示视图上");
+        let lines = render_lines(&render(&confirming, WIDTH, HEIGHT));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "有未保存的修改：回到查看将丢弃草稿。y 确认，n 继续编辑"),
+            "{lines:?}"
+        );
+        // 回答之后问句让位
+        let answered = press(confirming, Key::No);
+        let lines = render_lines(&render(&answered, WIDTH, HEIGHT));
+        assert!(!lines.iter().any(|line| line.contains("未保存的修改")));
     }
 
     #[test]
@@ -907,7 +1073,7 @@ mod tests {
         let base = base.with_status(status, NOW_MS);
         let text = render_lines(&render(&base, WIDTH, HEIGHT)).join("\n");
         assert!(text.contains("计划") && text.contains("活跃"), "{text}");
-        let (settings, _) = base.on_key(Key::SwitchView, NOW_MS);
+        let settings = press(base, Key::Edit);
         let text = render_lines(&render(&settings, WIDTH, HEIGHT)).join("\n");
         assert!(
             text.contains("运行计划") && text.contains("every 2h"),
@@ -934,9 +1100,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let (flagged_model, _) = Model::new()
-            .with_status(flagged, NOW_MS)
-            .on_key(Key::SwitchView, NOW_MS);
+        let flagged_model = press(Model::new().with_status(flagged, NOW_MS), Key::SwitchView);
         let text = render_lines(&render(&flagged_model, WIDTH, HEIGHT)).join("\n");
         assert_eq!(
             text.matches("（运行时修改，未写回）").count(),
@@ -944,14 +1108,14 @@ mod tests {
             "三组都有标记：{text}"
         );
         // 正常状态一个标记都没有
-        let (clean, _) = model().on_key(Key::SwitchView, NOW_MS);
+        let clean = press(model(), Key::SwitchView);
         let text = render_lines(&render(&clean, WIDTH, HEIGHT)).join("\n");
         assert!(!text.contains("未写回"), "{text}");
     }
 
     #[test]
-    fn the_settings_view_shows_the_three_groups_and_the_global_key_row() {
-        let (model, _) = model().on_key(Key::SwitchView, NOW_MS);
+    fn the_settings_view_shows_the_four_groups_and_the_global_key_row() {
+        let model = press(model(), Key::Edit);
         let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
         for fragment in [
             "ResGuard 设置",
@@ -966,7 +1130,7 @@ mod tests {
 
     #[test]
     fn the_settings_view_shows_live_values_and_the_dash_view_is_unchanged() {
-        let (model, _) = model().on_key(Key::SwitchView, NOW_MS);
+        let model = press(model(), Key::Edit);
         let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
         for fragment in [
             "运行中",
@@ -979,18 +1143,149 @@ mod tests {
         // 设置视图里没有趋势图与事件列表
         assert!(!text.contains("CPU 趋势"), "设置视图不该有趋势图：{text}");
         // Tab 回到展示视图：事件标题还在，布局没被改坏
-        let (model, _) = model.on_key(Key::SwitchView, NOW_MS);
+        let model = press(model, Key::SwitchView);
         let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
         assert!(text.contains("事件（倒序）"), "{text}");
     }
 
     #[test]
-    fn the_keys_line_is_exact() {
+    fn the_view_mode_settings_explain_themselves_and_drop_the_key_hints() {
+        let model = press(model(), Key::SwitchView);
+        assert_eq!(model.mode, Mode::View);
+        let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
+        assert!(
+            text.contains("查看模式：按 e 开始编辑，改动保存后生效"),
+            "{text}"
+        );
+        for hint in ["s 启停", "m 启停", "h 启停", "p 启停"] {
+            assert!(!text.contains(hint), "查看模式不画组内键位：{hint} 出现了");
+        }
+        // 数值照常显示
+        assert!(text.contains("目标 30.0%（死区 5.0%）"), "{text}");
+    }
+
+    #[test]
+    fn the_edit_mode_draws_draft_arrows() {
+        let base = model();
+        let mut model = press(base.clone(), Key::Edit);
+        model = press(model, Key::Up); // CPU 目标 → 31
+        model = press(model, Key::MemoryUp); // 内存目标 → 41
+        let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
+        assert!(
+            text.contains("目标 30.0 → 31.0%（死区 5.0%）"),
+            "CPU 草稿箭头：{text}"
+        );
+        assert!(
+            text.contains("目标 40.0 → 41.0%（死区 3.0%）"),
+            "内存草稿箭头：{text}"
+        );
+        // 开关的草稿箭头
+        let mut toggled = press(base, Key::Edit);
+        toggled = press(toggled, Key::Memory);
+        let text = render_lines(&render(&toggled, WIDTH, HEIGHT)).join("\n");
+        assert!(text.contains("开启 → 关闭"), "{text}");
+    }
+
+    #[test]
+    fn the_draft_arrow_greys_the_original_and_bolds_the_draft() {
+        let model = press(press(model(), Key::Edit), Key::Up);
+        let buffer = render(&model, WIDTH, HEIGHT);
+        // 找到画着草稿箭头的那一行与两个格子：原值（次要色）与草稿值（加粗）
+        let y = (0..buffer.area.height)
+            .find(|&y| render_lines_of_row(&buffer, y).contains("30.0 → 31.0"))
+            .expect("找到画箭头的行");
+        let line = render_lines_of_row(&buffer, y);
+        let column_of = |needle: &str| -> u16 {
+            let at = line.find(needle).expect("片段在这一行");
+            line[..at]
+                .chars()
+                .map(|c| c.width().unwrap_or(1))
+                .sum::<usize>() as u16
+        };
+        let original = &buffer[(column_of("30.0"), y)];
+        assert_eq!(original.fg, theme::SECONDARY, "原值用次要色");
+        let draft = &buffer[(column_of("31.0"), y)];
+        assert!(
+            draft.modifier.contains(Modifier::BOLD),
+            "草稿值加粗：{draft:?}"
+        );
+    }
+
+    #[test]
+    fn a_rejected_group_gets_its_own_note_line() {
+        let base = press(press(model(), Key::Edit), Key::Up);
+        let noted = Model {
+            save_notes: SaveNotes {
+                control: Some(
+                    "保存被拒：control.target_cpu：必须小于 min(target_cpu, 100 − target_cpu)，实际 5"
+                        .into(),
+                ),
+                ..SaveNotes::default()
+            },
+            ..base
+        };
+        let text = render_lines(&render(&noted, WIDTH, HEIGHT)).join("\n");
+        assert!(
+            text.contains(
+                "  保存被拒：control.target_cpu：必须小于 min(target_cpu, 100 − target_cpu)，实际 5"
+            ),
+            "{text}"
+        );
+        // D-11 的「已生效但未写回」说明同样画在组里
+        let unwritten = Model {
+            save_notes: SaveNotes {
+                memory: Some("已生效，但未写回配置文件（重启后回到文件值）".into()),
+                ..SaveNotes::default()
+            },
+            ..press(model(), Key::Edit)
+        };
+        let text = render_lines(&render(&unwritten, WIDTH, HEIGHT)).join("\n");
+        assert!(
+            text.contains("  已生效，但未写回配置文件（重启后回到文件值）"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_keys_line_is_exact_per_mode() {
+        // 查看模式
         let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
         assert_eq!(
             lines[usize::from(HEIGHT) - 1],
-            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   p 计划   1–5 时间窗   q 退出"
+            "[查看] Tab 视图   1–5 时间窗   e 编辑   q 退出"
         );
+        // 编辑模式（干净）与有草稿的变体
+        let editing = press(model(), Key::Edit);
+        let lines = render_lines(&render(&editing, WIDTH, HEIGHT));
+        assert_eq!(
+            lines[usize::from(HEIGHT) - 1],
+            "[编辑] s/m/h/p 启停  +/-/←/→ 目标  w 保存  Tab 视图  Esc 完成  q 退出"
+        );
+        let dirty = press(editing, Key::Up);
+        let lines = render_lines(&render(&dirty, WIDTH, HEIGHT));
+        assert_eq!(
+            lines[usize::from(HEIGHT) - 1],
+            "[编辑·未保存] s/m/h/p 启停  +/-/←/→ 目标  w 保存  Tab 视图  Esc 完成  q 退出"
+        );
+    }
+
+    #[test]
+    fn the_mode_tag_is_reversed_and_bold_in_edit_mode() {
+        let editing = press(model(), Key::Edit);
+        let buffer = render(&editing, WIDTH, HEIGHT);
+        let last = buffer.area.height - 1;
+        for x in 0..2 {
+            let cell = &buffer[(x, last)];
+            assert!(
+                cell.modifier.contains(Modifier::REVERSED)
+                    && cell.modifier.contains(Modifier::BOLD),
+                "[编辑] 标签要 REVERSED+BOLD：({x}, {last}) 是 {cell:?}"
+            );
+        }
+        // 查看模式是默认前景色
+        let buffer = render(&model(), WIDTH, HEIGHT);
+        let cell = &buffer[(0, buffer.area.height - 1)];
+        assert_eq!(cell.modifier, Modifier::empty());
     }
 
     #[test]
@@ -998,9 +1293,20 @@ mod tests {
         let lines = render_lines(&render(&model(), 80, 24));
         assert!(lines[0].starts_with("ResGuard"), "{lines:?}");
         assert!(lines[1].contains("死区内"), "{lines:?}");
-        assert_eq!(
-            lines[23],
-            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   p 计划   1–5 时间窗   q 退出"
+        assert_eq!(lines[23], "[查看] Tab 视图   1–5 时间窗   e 编辑   q 退出");
+        // 编辑模式的键行在 80 列里也放得下（设计风险表的对策）
+        let editing = press(press(model(), Key::Edit), Key::Up);
+        let lines = render_lines(&render(&editing, 80, 24));
+        assert!(
+            lines[23].starts_with("[编辑·未保存] s/m/h/p 启停"),
+            "{:?}",
+            lines[23]
         );
+        assert!(lines[23].ends_with("q 退出"), "{:?}", lines[23]);
+        // 100×30 的设置视图：四组俱全
+        let text = render_lines(&render(&editing, 100, 30)).join("\n");
+        for group in ["CPU 控制", "内存控制", "HTTP 服务", "运行计划"] {
+            assert!(text.contains(group), "缺「{group}」：{text}");
+        }
     }
 }

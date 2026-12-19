@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { formatTime } from "../model.mjs";
 import {
   chips,
+  CLOSE_CONFIRM_TEXT,
   configControlText,
   cpuBand,
+  draftSwitchText,
+  draftTargetText,
   cpuLegend,
   cpuTable,
   eventTable,
@@ -14,7 +17,9 @@ import {
   memoryControlText,
   memoryTable,
   sampledLine,
+  saveFooterText,
   tiles,
+  unsavedText,
 } from "../view.mjs";
 
 const GIB = 2 ** 30;
@@ -487,4 +492,16 @@ test("configControlText names the source level, the path and the runtime-copy no
   assert.equal(configControlText({ config_path: path, config_source: "mystery" }), `mystery ${path}`);
   assert.equal(configControlText({ config_path: path }), `未知 ${path}`);
   assert.equal(configControlText(null), "—");
+});
+
+test("draft setting text distinguishes effective values from local changes", () => {
+  assert.equal(draftSwitchText(true, true, { on: "开启", off: "关闭" }), "开启");
+  assert.equal(draftSwitchText(true, false, { on: "开启", off: "关闭" }), "开启 → 关闭");
+  assert.equal(draftTargetText(30, 30), "目标 30.0%");
+  assert.equal(draftTargetText(30, 31), "目标 30.0% → 31.0%");
+  assert.equal(unsavedText(true), "未保存");
+  assert.equal(unsavedText(false), "");
+  assert.equal(saveFooterText(false), "保存");
+  assert.equal(saveFooterText(true), "正在保存…");
+  assert.equal(CLOSE_CONFIRM_TEXT, "有未保存的修改：关闭将丢弃。");
 });
