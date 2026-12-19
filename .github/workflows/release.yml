@@ -1,0 +1,62 @@
+name: Release
+
+# 推 v* tag 触发：交叉编译两个 musl 静态产物，连同 systemd 单元与 SHA256SUMS
+# 一起挂到 GitHub release。只建草稿、永不自动发布：草稿由人核过资产（指纹逐项
+# 对得上 SHA256SUMS）之后再手动 publish，工作流里没有任何非 draft 的创建路径。
+# 构建 pipeline 与 ci.yml 的 build 作业一致：zig 安装走 scripts/ci-install-zig.sh
+# （按官方 index.json 的 sha256 校验发行包），工具链版本由仓库根 rust-toolchain.toml 钉定。
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 工具链版本以 rust-toolchain.toml 为准：rustup 的目录级覆盖优先于 rustup default，
+      # 在仓库目录里跑的 cargo/rustup 都解析到钉定的版本。这里按 ci.yml build 作业的
+      # 同样写法声明两个 musl target。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+
+      - name: 安装 zig 0.17.1（官方发行包，按 index.json 校验 sha256）
+        run: bash scripts/ci-install-zig.sh 0.17.1 "$RUNNER_TEMP/zig"
+
+      - name: 安装 cargo-zigbuild
+        uses: taiki-e/install-action@cargo-zigbuild
+
+      - name: 交叉编译静态产物
+        run: bash scripts/build-static.sh
+
+      - name: 生成 SHA256SUMS
+        run: |
+          cd dist
+          # 显式按固定顺序列出文件名，保证逐字节可复现；文件名也是 ASCII 升序。
+          sha256sum resguard-linux-amd64 resguard-linux-arm64 resguard.service > SHA256SUMS
+
+      - name: 创建草稿 release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --title "ResGuard $GITHUB_REF_NAME" \
+            --notes "（草稿由 CI 生成；正式发布说明在发布时人工填写。）"
+
+      - name: 上传资产到草稿
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            dist/resguard-linux-amd64 \
+            dist/resguard-linux-arm64 \
+            dist/resguard.service \
+            dist/SHA256SUMS
