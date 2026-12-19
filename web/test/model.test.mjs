@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   DEFAULT_WINDOW,
-  TARGET_RANGE,
   WINDOWS,
   cpuRows,
   formatAxisTime,
@@ -82,22 +81,32 @@ test("times are shown in local time and axis labels grow a date as the ticks spr
   assert.equal(formatAxisTime(ms, 2 * 24 * 60 * 60_000), "12-15");
 });
 
-test("the target moves one percent and stops at the ends of its range", () => {
-  assert.deepEqual(TARGET_RANGE, [1, 99]);
-  assert.equal(nextTarget(30, 1), 31);
-  assert.equal(nextTarget(30, -1), 29);
-  assert.equal(nextTarget(99, 1), null);
-  assert.equal(nextTarget(1, -1), null);
+test("the target walks integer steps inside the daemon's bounds", () => {
+  // 边界来自守护进程的 target_bounds（单一来源）：死区与目标软上限已在守护进程一侧并好
+  const cpu = { low: 6, high: 90 };
+  assert.equal(nextTarget(30, cpu, 1), 31);
+  assert.equal(nextTarget(30, cpu, -1), 29);
+  assert.equal(nextTarget(89, cpu, 1), 90);
+  assert.equal(nextTarget(90, cpu, 1), null, "上界（软上限并进来）：按钮该灰");
+  assert.equal(nextTarget(90, cpu, -1), 89);
+  assert.equal(nextTarget(6, cpu, -1), null, "下界（死区导出）");
+  assert.equal(nextTarget(6, cpu, 1), 7);
+  // 内存目标走同一条路，边界换成内存那份
+  const memory = { low: 1, high: 80 };
+  assert.equal(nextTarget(40, memory, 1), 41);
+  assert.equal(nextTarget(80, memory, 1), null);
+  assert.equal(nextTarget(1, memory, -1), null);
 });
 
-test("the target also stops at the soft cap from the status view", () => {
-  // 上限来自视图里的 max_target_cpu（守护进程算好的生效值）：到它为止，往回不受影响
-  assert.equal(nextTarget(30, 1, 90), 31);
-  assert.equal(nextTarget(89, 1, 90), 90);
-  assert.equal(nextTarget(90, 1, 90), null, "已经在软上限：按钮该灰");
-  assert.equal(nextTarget(90, -1, 90), 89);
-  // 不带上限（内存目标那两条路）：维持全范围
-  assert.equal(nextTarget(98, 1), 99);
-  // 上限不会越过全范围的硬顶
-  assert.equal(nextTarget(98, 1, 120), 99);
+test("fractional file targets snap to integers on the first step", () => {
+  const bounds = { low: 6, high: 90 };
+  assert.equal(nextTarget(30.5, bounds, 1), 31);
+  assert.equal(nextTarget(30.5, bounds, -1), 30);
+});
+
+test("without bounds the stepping is inert", () => {
+  // 旧应答缺 target_bounds：没有本地兜底公式，步进不可用
+  assert.equal(nextTarget(30, null, 1), null);
+  assert.equal(nextTarget(30, undefined, -1), null);
+  assert.equal(nextTarget(30, {}, 1), null);
 });

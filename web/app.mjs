@@ -131,10 +131,12 @@ function renderControl(control) {
   byId("toggle").disabled = !control;
   byId("toggle").textContent = control?.enabled ? "暂停维持" : "开启维持";
   byId("target").textContent = control ? `目标 ${formatPercent(control.target_cpu)}` : "目标 —";
-  // 到了上下限，对应的那一头按不动；上限用视图里的生效软上限（缺省字段时退回全范围）
-  byId("target-down").disabled = !control || nextTarget(control.target_cpu, -1) === null;
+  // 到了有效边界（守护进程把死区与目标软上限并在一起下发）对应的那一头按不动；
+  // 应答没带边界时两头都按不动——端上不自带兜底公式
+  byId("target-down").disabled =
+    !control || nextTarget(control.target_cpu, control.target_bounds, -1) === null;
   byId("target-up").disabled =
-    !control || nextTarget(control.target_cpu, 1, control.max_target_cpu) === null;
+    !control || nextTarget(control.target_cpu, control.target_bounds, 1) === null;
 }
 
 /** 设置弹窗的内存组：按钮换文案，目标步进与状态行一并刷新。 */
@@ -145,8 +147,10 @@ function renderMemory(memory) {
     ? `目标 ${formatPercent(memory.target_percent)}`
     : "目标 —";
   // 到了上下限，对应的那一头按不动
-  byId("memory-target-down").disabled = !memory || nextTarget(memory.target_percent, -1) === null;
-  byId("memory-target-up").disabled = !memory || nextTarget(memory.target_percent, 1) === null;
+  byId("memory-target-down").disabled =
+    !memory || nextTarget(memory.target_percent, memory.target_bounds, -1) === null;
+  byId("memory-target-up").disabled =
+    !memory || nextTarget(memory.target_percent, memory.target_bounds, 1) === null;
   byId("memory-state").textContent = memory ? memoryControlText(memory) : "—";
 }
 
@@ -312,7 +316,8 @@ function toggleMemory() {
 }
 
 function nudgeMemory(step) {
-  const target = state.status && nextTarget(state.status.memory.target_percent, step);
+  const memory = state.status?.memory;
+  const target = memory && nextTarget(memory.target_percent, memory.target_bounds, step);
   if (target != null) return sendMemory({ target_percent: target });
 }
 
@@ -333,7 +338,7 @@ async function toggleHttp() {
 
 function nudge(step) {
   const control = state.status?.control;
-  const target = control && nextTarget(control.target_cpu, step, control.max_target_cpu);
+  const target = control && nextTarget(control.target_cpu, control.target_bounds, step);
   if (target != null) return send({ target_cpu: target });
 }
 

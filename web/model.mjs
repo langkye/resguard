@@ -13,9 +13,6 @@ export const WINDOWS = [
 /** 默认时间窗，与 TUI 相同。 */
 export const DEFAULT_WINDOW = "min15";
 
-/** 目标 CPU 百分比的可调范围，与守护进程的校验一致（`limits::TARGET_CPU`）。 */
-export const TARGET_RANGE = [1, 99];
-
 /** 一分钟。轴上刻度不到一分钟时要写出秒。 */
 const MINUTE = 60_000;
 /** 半小时。刻度不短于它时要写出日期。 */
@@ -114,11 +111,11 @@ export function formatAxisTime(ms, stepMs) {
   return stepMs < DAY ? `${day} ${time}` : day;
 }
 
-/** 目标挪一步（一个百分点）。`max` 是这一端目标的软上限：CPU 用状态里守护进程算好的
- * `max_target_cpu`，不传就是全范围的硬顶（内存目标走的这条）。已经到边上时返回 `null`：按钮这时应该是灰的。 */
-export function nextTarget(target, step, max = TARGET_RANGE[1]) {
-  const [min, hardMax] = TARGET_RANGE;
-  const top = Math.min(max, hardMax);
-  const nudged = Math.min(top, Math.max(min, target + step));
-  return nudged === target ? null : nudged;
+/** 目标挪一步（一个百分点）。边界来自守护进程下发的 `target_bounds`（单一来源，已把死区
+ * 与目标软上限并在一起）：应答没带边界、或下一步出界时返回 `null`——按钮这时应该是灰的、
+ * 请求不该发，端上不自带兜底公式。分数目标（只能来自配置文件里的值）第一步就归整到整数。 */
+export function nextTarget(target, bounds, step) {
+  if (!bounds) return null;
+  const candidate = step > 0 ? Math.floor(target) + 1 : Math.ceil(target) - 1;
+  return candidate >= bounds.low && candidate <= bounds.high ? candidate : null;
 }
