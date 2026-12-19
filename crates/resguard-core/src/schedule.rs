@@ -91,7 +91,7 @@ impl EveryStep {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trigger {
     Every { step: EveryStep, raw: String },
-    Cron { pattern: Cron, raw: String },
+    Cron { pattern: Box<Cron>, raw: String },
     At { naive: NaiveDateTime, raw: String },
 }
 
@@ -120,7 +120,7 @@ impl Trigger {
         }
         if let Some(raw) = cron {
             return Ok(Trigger::Cron {
-                pattern: Cron::from_str(raw.trim()).map_err(|e| e.to_string())?,
+                pattern: Box::new(Cron::from_str(raw.trim()).map_err(|e| e.to_string())?),
                 raw: raw.trim().to_owned(),
             });
         }
@@ -197,11 +197,15 @@ fn next_after<Tz: TimeZone>(trigger: &Trigger, after_ms: i64, tz: &Tz) -> Option
     match trigger {
         Trigger::Every { step, .. } => next_every(*step, after_ms, tz),
         Trigger::Cron { pattern, .. } => {
-            let after = instant(after_ms, tz)?;
-            pattern
-                .find_next_occurrence(&after, false)
-                .ok()
-                .map(|found| found.timestamp_millis())
+            let mut after = instant(after_ms, tz)?;
+            loop {
+                let found = pattern.find_next_occurrence(&after, false).ok()?;
+                // croner 会把 DST 缺失时刻顺延到缺口之后；计划约定是跳过该次不存在的触发。
+                if pattern.is_time_matching(&found).ok()? {
+                    return Some(found.timestamp_millis());
+                }
+                after = found;
+            }
         }
         Trigger::At { naive, .. } => {
             let at = resolve(naive, tz)?;
@@ -224,13 +228,12 @@ fn next_every<Tz: TimeZone>(step: EveryStep, after_ms: i64, tz: &Tz) -> Option<i
                 let Some(day) = date.checked_add_signed(Duration::days(offset)) else {
                     continue;
                 };
-                let Some(midnight) = midnight_of(day, tz) else {
-                    continue;
-                };
+                let midnight = day.and_hms_opt(0, 0, 0)?;
                 let mut elapsed = 0;
                 while elapsed < DAY_MS {
-                    let ts = midnight + elapsed;
-                    if ts > after_ms {
+                    // 在本地墙钟上加步长后再解析时区，不能在 Unix 零点上加毫秒：DST 日会漂一小时。
+                    let naive = midnight.checked_add_signed(Duration::milliseconds(elapsed))?;
+                    if let Some(ts) = resolve(&naive, tz).filter(|ts| *ts > after_ms) {
                         return Some(ts);
                     }
                     elapsed += step_ms;

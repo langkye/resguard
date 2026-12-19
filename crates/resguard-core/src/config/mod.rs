@@ -335,8 +335,11 @@ fn validate_schedule(cfg: &Config) -> Result<(), ConfigError> {
             message,
         })?
     };
-    if let crate::schedule::Trigger::Every { step, raw } = &trigger {
-        let every = step.ms();
+    if let crate::schedule::Trigger::Every { raw, .. } = &trigger {
+        let every = crate::schedule::parse_duration(raw).map_err(|message| ConfigError {
+            field: "schedule.every".into(),
+            message,
+        })?;
         if !(limits::SCHEDULE_EVERY.0..=limits::SCHEDULE_EVERY.1).contains(&every) {
             return Err(ConfigError {
                 field: "schedule.every".into(),
@@ -628,6 +631,18 @@ http_listen = "127.0.0.1:7788"
         // 边界上的值放行：1m / 31d / 1s / 7d / duration 恰好小于 every
         parse("[[schedule]]\nevery = \"1m\"\nduration = \"59s\"\n").unwrap();
         parse("[[schedule]]\nevery = \"31d\"\nduration = \"7d\"\n").unwrap();
+    }
+
+    #[test]
+    fn enormous_schedule_intervals_are_rejected_without_panicking() {
+        for raw in [
+            "9223372036854775807h",
+            "99999999999999999w",
+            "9223372036854775807m",
+        ] {
+            let text = format!("[[schedule]]\nevery = {raw:?}\nduration = \"1s\"\n");
+            assert_eq!(parse(&text).unwrap_err().field, "schedule.every");
+        }
     }
 
     #[test]
