@@ -1,6 +1,6 @@
 # ResGuard 系统实例：开机自启、常驻。安装步骤见 README「快速开始」。
 #
-# 这个单元以 root 运行。规格 §5.1 把系统实例的 socket 定在 /run/resguard.sock，
+# 这个单元以 root 运行。系统实例的 socket 定在 /run/resguard.sock，
 # 那个目录只有 root 能建文件。socket 的权限是 0600，所以终端面板与命令行要用 sudo；
 # 其他用户看面板走网页（sudo resguard http on，然后打开 http://127.0.0.1:7788）。
 
@@ -15,7 +15,7 @@ Type=simple
 ExecStart=/usr/local/bin/resguard daemon
 Restart=always
 RestartSec=2
-# 守护进程收到 SIGTERM 后 2 秒内退出（子计划 3 Task 33）；卡住时不让关机等太久
+# 守护进程收到 SIGTERM 后 2 秒内退出；卡住时不让关机等太久
 TimeoutStopSec=10
 
 # 系统服务没有 HOME，而库文件的默认路径以 ~ 开头。把家指到这里，就不必为了它另写配置
