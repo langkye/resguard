@@ -17,7 +17,7 @@ use resguard_api::{proto::Backend, router::api_router, web};
 use resguard_core::{collector, config, time::now_ms};
 
 use super::{
-    config_file::{self, describe_source, Source, Unusable},
+    config_file::{self, describe_source, is_root, Source, Unusable},
     core::{DaemonCore, Event, Parts},
     instance::InstanceMeta,
     lock::{self, InstanceLock, LockError},
@@ -181,13 +181,6 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
         config_file,
         _lock: instance,
     })
-}
-
-/// 以 root 运行的是系统实例（总览 D-19）：没有配置文件时，运行时修改写到系统级位置。
-fn is_root() -> bool {
-    // SAFETY: geteuid 只读进程自己的有效用户号，不碰内存，哪儿都能调。
-    let euid = unsafe { libc::geteuid() };
-    euid == 0
 }
 
 /// `store.path` 的三种形态落成实际路径（规格 §5.1）：绝对原样；`~` 开头展开到 HOME；
