@@ -297,7 +297,7 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::VecDeque;
 
-    use resguard_api::proto::ErrorBody;
+    use resguard_api::proto::{ErrorBody, TargetBounds};
 
     use super::super::model::Window;
 
@@ -313,19 +313,20 @@ mod tests {
     }
 
     impl FakeDaemon {
-        /// 控制开着、目标 30%（软上限 99）；内存开着、目标 40%。
+        /// 控制开着、目标 30%，步进边界 1–99（全范围）；内存开着、目标 40%。
         fn online() -> Self {
             Self {
                 status: StatusResponse {
                     control: ControlView {
                         enabled: true,
                         target_cpu: 30.0,
-                        max_target_cpu: 99.0,
+                        target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                         ..Default::default()
                     },
                     memory: MemoryView {
                         enabled: true,
                         target_percent: 40.0,
+                        target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                         ..Default::default()
                     },
                     ..Default::default()
@@ -414,6 +415,8 @@ mod tests {
                     .target_percent
                     .applied(Some(self.status.memory.target_percent))
                     .unwrap(),
+                // 边界由配置决定，应答原样带回夹具里的那份
+                target_bounds: self.status.memory.target_bounds,
                 ..Default::default()
             })
         }
@@ -579,21 +582,21 @@ mod tests {
                 FakeDaemon::accepts(ControlView {
                     enabled: false,
                     target_cpu: 30.0,
-                    max_target_cpu: 99.0,
+                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                     overridden: true,
                     ..Default::default()
                 }),
                 FakeDaemon::accepts(ControlView {
                     enabled: false,
                     target_cpu: 31.0,
-                    max_target_cpu: 99.0,
+                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                     overridden: true,
                     ..Default::default()
                 }),
                 FakeDaemon::accepts(ControlView {
                     enabled: false,
                     target_cpu: 32.0,
-                    max_target_cpu: 99.0,
+                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                     overridden: true,
                     ..Default::default()
                 }),

@@ -3,9 +3,8 @@
 
 use crate::client::ClientError;
 use resguard_api::proto::{
-    ControlView, EventDto, HistoryPointDto, HttpView, MemoryView, StatusResponse,
+    ControlView, EventDto, HistoryPointDto, HttpView, MemoryView, StatusResponse, TargetBounds,
 };
-use resguard_core::config::limits;
 
 /// 时间窗：规格 §5.3 的快捷键 `1`–`5`。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -324,19 +323,10 @@ impl Model {
         };
         let request = match key {
             Key::Toggle => Some(Request::SetEnabled(!control.enabled)),
-            // 上限用视图里的生效值（守护进程算好的软上限），下限仍是全范围下界
-            Key::Up => nudged(
-                control.target_cpu,
-                1.0,
-                (limits::TARGET_CPU.0, control.max_target_cpu),
-            )
-            .map(Request::SetTarget),
-            Key::Down => nudged(
-                control.target_cpu,
-                -1.0,
-                (limits::TARGET_CPU.0, control.max_target_cpu),
-            )
-            .map(Request::SetTarget),
+            Key::Up => nudged(control.target_cpu, control.target_bounds.as_ref(), 1.0)
+                .map(Request::SetTarget),
+            Key::Down => nudged(control.target_cpu, control.target_bounds.as_ref(), -1.0)
+                .map(Request::SetTarget),
             _ => None,
         };
         (self, request)
@@ -351,9 +341,9 @@ impl Model {
             );
         };
         let request = match key {
-            Key::MemoryUp => nudged(memory.target_percent, 1.0, limits::TARGET_PERCENT)
+            Key::MemoryUp => nudged(memory.target_percent, memory.target_bounds.as_ref(), 1.0)
                 .map(Request::SetMemoryTarget),
-            Key::MemoryDown => nudged(memory.target_percent, -1.0, limits::TARGET_PERCENT)
+            Key::MemoryDown => nudged(memory.target_percent, memory.target_bounds.as_ref(), -1.0)
                 .map(Request::SetMemoryTarget),
             _ => None,
         };
@@ -361,10 +351,18 @@ impl Model {
     }
 }
 
-/// 目标挪 `delta` 个百分点，夹在 `range` 之内；已经到边上时没有可发的值。
-fn nudged(target: f32, delta: f32, range: (f32, f32)) -> Option<f32> {
-    let value = (target + delta).clamp(range.0, range.1);
-    (value != target).then_some(value)
+/// 目标挪一步（一个百分点）。边界来自守护进程下发的 `target_bounds`（单一来源，已把死区
+/// 与目标软上限并在一起）：没带边界、或下一步出界时没有可发的值。分数目标（只能来自
+/// 配置文件里的值）第一步就归整到整数——整数步进让「边界上按键无动作」有唯一确定的判定。
+fn nudged(target: f32, bounds: Option<&TargetBounds>, delta: f32) -> Option<f32> {
+    let bounds = bounds?;
+    let candidate = if delta > 0.0 {
+        target.floor() + 1.0
+    } else {
+        target.ceil() - 1.0
+    };
+    let (low, high) = (bounds.low as f32, bounds.high as f32);
+    (candidate >= low && candidate <= high).then_some(candidate)
 }
 
 #[cfg(test)]
@@ -374,14 +372,19 @@ mod tests {
 
     const NOW_MS: i64 = 1_700_000_000_000;
 
-    /// 守护进程说：控制开着，目标 `target_cpu`%（软上限 99：夹具不带软上限语义）。
+    /// 守护进程说：控制开着，目标 `target_cpu`%，步进边界 1–99（全范围夹具）。
     fn at(target_cpu: f32) -> Model {
+        at_with(target_cpu, TargetBounds { low: 1, high: 99 })
+    }
+
+    /// 守护进程说：控制开着，目标 `target_cpu`%，步进边界 `bounds`。
+    fn at_with(target_cpu: f32, bounds: TargetBounds) -> Model {
         Model::new().with_status(
             StatusResponse {
                 control: ControlView {
                     enabled: true,
                     target_cpu,
-                    max_target_cpu: 99.0,
+                    target_bounds: Some(bounds),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -461,34 +464,87 @@ mod tests {
     }
 
     #[test]
-    fn the_target_also_stops_at_the_soft_cap_from_the_view() {
-        // 视图里的 max_target_cpu 是守护进程算好的生效上限：上键到它为止，下键不受影响
-        let at_cap = |target_cpu: f32| {
-            Model::new().with_status(
-                StatusResponse {
-                    control: ControlView {
-                        enabled: true,
-                        target_cpu,
-                        max_target_cpu: 90.0,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                NOW_MS,
-            )
-        };
+    fn the_target_stops_at_the_daemons_effective_bounds() {
+        // 死区 5 加缺省软上限 90 在守护进程一侧并成 6–90：上键到 90 为止，6 之下也按不动
+        let bounds = TargetBounds { low: 6, high: 90 };
         assert_eq!(
-            at_cap(89.0).on_key(Key::Up, NOW_MS).1,
+            at_with(89.0, bounds).on_key(Key::Up, NOW_MS).1,
             Some(Request::SetTarget(90.0))
         );
         assert_eq!(
-            at_cap(90.0).on_key(Key::Up, NOW_MS).1,
+            at_with(90.0, bounds).on_key(Key::Up, NOW_MS).1,
             None,
-            "已经在软上限：没有请求可发"
+            "已经在上界：没有请求可发"
         );
         assert_eq!(
-            at_cap(90.0).on_key(Key::Down, NOW_MS).1,
+            at_with(90.0, bounds).on_key(Key::Down, NOW_MS).1,
             Some(Request::SetTarget(89.0))
+        );
+        assert_eq!(
+            at_with(6.0, bounds).on_key(Key::Down, NOW_MS).1,
+            None,
+            "已经在下界：没有请求可发"
+        );
+        assert_eq!(
+            at_with(6.0, bounds).on_key(Key::Up, NOW_MS).1,
+            Some(Request::SetTarget(7.0))
+        );
+    }
+
+    #[test]
+    fn a_fractional_target_snaps_to_an_integer_on_the_first_step() {
+        let bounds = TargetBounds { low: 6, high: 90 };
+        assert_eq!(
+            at_with(30.5, bounds).on_key(Key::Up, NOW_MS).1,
+            Some(Request::SetTarget(31.0))
+        );
+        assert_eq!(
+            at_with(30.5, bounds).on_key(Key::Down, NOW_MS).1,
+            Some(Request::SetTarget(30.0))
+        );
+    }
+
+    #[test]
+    fn without_bounds_the_stepping_is_inert() {
+        // 旧守护进程的应答缺 target_bounds：两头都不发请求，没有本地兜底公式
+        let model = Model::new().with_status(
+            StatusResponse {
+                control: ControlView {
+                    enabled: true,
+                    target_cpu: 30.0,
+                    ..Default::default()
+                },
+                memory: MemoryView {
+                    enabled: true,
+                    target_percent: 40.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            NOW_MS,
+        );
+        assert_eq!(model.on_key(Key::Up, NOW_MS).1, None);
+        assert_eq!(
+            Model::new()
+                .with_status(
+                    StatusResponse {
+                        control: ControlView {
+                            enabled: true,
+                            target_cpu: 30.0,
+                            ..Default::default()
+                        },
+                        memory: MemoryView {
+                            enabled: true,
+                            target_percent: 40.0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    NOW_MS,
+                )
+                .on_key(Key::MemoryUp, NOW_MS)
+                .1,
+            None
         );
     }
 
@@ -537,13 +593,14 @@ mod tests {
         assert_eq!(request, Some(Request::SetHttpEnabled(false)));
     }
 
-    /// 守护进程说：内存开着，目标 `target_percent`%。
+    /// 守护进程说：内存开着，目标 `target_percent`%（步进边界 1–99：全范围夹具）。
     fn at_memory(target_percent: f32) -> Model {
         Model::new().with_status(
             StatusResponse {
                 memory: MemoryView {
                     enabled: true,
                     target_percent,
+                    target_bounds: Some(TargetBounds { low: 1, high: 99 }),
                     ..Default::default()
                 },
                 ..Default::default()
