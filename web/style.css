@@ -383,8 +383,12 @@ td:last-child {
   background: var(--chart-machine);
 }
 
-/* 设置弹窗（规格 §4.1）：盖在仪表盘上，开着时仪表盘照常刷新；颜色走变量，两套主题都成立 */
+/* 设置弹窗（规格 §4.1）：盖在仪表盘上，开着时仪表盘照常刷新；颜色走变量，两套主题都成立。
+ * 纵向 flex + max-height：弹窗高度到顶后由 .modal-body 收下来滚（浏览器给 dialog 自带的
+ * overflow: auto 只认整只弹窗，会把标题一起滚走，滚动链也拦不住，所以自己摆布局） */
 .modal {
+  display: flex;
+  flex-direction: column;
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   padding: 0;
@@ -400,8 +404,20 @@ td:last-child {
 }
 
 .modal-body {
+  /* flex 子项默认不肯收缩到内容以下，min-height 归零后它才会把滚动留给自己 */
+  min-height: 0;
   padding: 12px 16px 16px;
   overflow: auto;
+  /* 滚到头就把滚动吃掉，不再顺着滚动链传给底下的页面；滚轮、触摸板、触摸拖动同此规则 */
+  overscroll-behavior: contain;
+}
+
+/* 弹窗开着时 app.mjs 给 <html> 挂这个类，页面整个不滚：弹窗内容不足一屏、自身不滚时，
+ * 光靠上面的规则挡不住穿透（键盘翻页、在弹窗上继续滚动都会落回页面），只能把页面锁死。
+ * overflow 写在根元素上由视口接管，滚动位置保持不动；经典滚动条的平台滚动条会消失，
+ * 引起的横移由 app.mjs 在挂类前按滚动条宽度补一段右内边距抵掉 */
+.scroll-locked {
+  overflow: hidden;
 }
 
 .modal-head {

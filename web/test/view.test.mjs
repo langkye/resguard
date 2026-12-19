@@ -430,3 +430,39 @@ test("renderInfoGroups paints the groups as text content, one block per group", 
     delete globalThis.document;
   }
 });
+
+test("lockPageScroll locks the page and pads for the disappearing scrollbar", async () => {
+  const { lockPageScroll, unlockPageScroll, SCROLL_LOCKED_CLASS } = await import("../view.mjs");
+  // 够用的假根元素：只记类名与内边距，锁/解只碰这两处
+  const fakeRoot = (clientWidth) => {
+    const classes = new Set();
+    return {
+      clientWidth,
+      style: {},
+      classes,
+      classList: {
+        add: (name) => classes.add(name),
+        remove: (name) => classes.delete(name),
+      },
+    };
+  };
+
+  // 经典滚动条：视口 1280，根元素量出来 1265 → 滚动条 15px，锁上时补 15px，页面内容不横移
+  const classic = fakeRoot(1265);
+  lockPageScroll(classic, 1280);
+  assert.ok(classic.classes.has(SCROLL_LOCKED_CLASS), "锁上页面滚动");
+  assert.equal(classic.style.paddingRight, "15px", "按滚动条宽度补右内边距");
+  unlockPageScroll(classic);
+  assert.ok(!classic.classes.has(SCROLL_LOCKED_CLASS), "解开页面滚动");
+  assert.equal(classic.style.paddingRight, "", "内边距一并退掉");
+
+  // overlay 滚动条：宽度量出来是 0，什么都不用补
+  const overlay = fakeRoot(1280);
+  lockPageScroll(overlay, 1280);
+  assert.equal(overlay.style.paddingRight, "0px", "无滚动条就不用补");
+
+  // 量出负数（不该发生）也不写成负的内边距
+  const odd = fakeRoot(1010);
+  lockPageScroll(odd, 1000);
+  assert.equal(odd.style.paddingRight, "0px", "下限是 0");
+});

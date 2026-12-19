@@ -130,3 +130,34 @@ test("the app opens the settings dialog on top of the live dashboard", () => {
   assert.equal(app.includes("switchView"), false, "双视图切换没了");
   assert.equal(app.includes("show-dash"), false, "show-dash 的接线没了");
 });
+
+test("an open modal must not let the page scroll underneath: rules and wiring in place", () => {
+  const css = file("style.css");
+  // 弹窗高度封顶后由 modal-body 自己滚：flex 列布局 + min-height: 0 才会把滚动留在 body 里，
+  // 否则内容把弹窗撑高、滚动落在浏览器给 dialog 自带的 overflow: auto 上，滚动链拦不住
+  assert.match(
+    css,
+    /\.modal \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*max-height: calc\(100vh - 32px\);/s,
+    ".modal 要是封顶的纵向 flex",
+  );
+  // 弹窗自己的滚动容器滚到头，滚动不再顺着链传给页面
+  assert.match(
+    css,
+    /\.modal-body \{[^}]*min-height: 0;[^}]*overflow: auto;[^}]*overscroll-behavior: contain;/s,
+    ".modal-body 要切断滚动链",
+  );
+  // 弹窗开着时挂在 <html> 上的类把页面整个锁死（内容不足一屏时的穿透也靠它）
+  assert.match(css, /\.scroll-locked \{[^}]*overflow: hidden;/s, "锁页面的类要有 overflow: hidden");
+  // 两个弹窗都接线：打开前锁、close 事件解（Esc、点遮罩、「关闭」都汇到 close）；
+  // lookbehind 把 unlockPageScroll 排除在 lockPageScroll 的计数外
+  assert.equal(
+    app.match(/(?<![A-Za-z])lockPageScroll\(document\.documentElement/g)?.length,
+    2,
+    "设置与运行时信息两个弹窗打开前都要锁页面",
+  );
+  assert.equal(
+    app.match(/(?<![A-Za-z])unlockPageScroll\(document\.documentElement/g)?.length,
+    2,
+    "两个弹窗的 close 都要解开页面滚动",
+  );
+});

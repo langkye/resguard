@@ -291,6 +291,28 @@ export function renderInfoGroups(container, groups) {
   container.replaceChildren(...groups.map(group));
 }
 
+/** 弹窗开着时挂在 <html> 上锁住页面滚动的类名；规则在 style.css 的 `.scroll-locked`。 */
+export const SCROLL_LOCKED_CLASS = "scroll-locked";
+
+/**
+ * 弹窗打开前把页面滚动锁死。这一步要上 JS 的原因：光靠 CSS 挡不住「弹窗内容不足一屏、
+ * 自身不滚」时的穿透（`overscroll-behavior` 只管得住正在滚的容器），只能去锁页面；而锁页面
+ * 在经典滚动条的平台会让滚动条消失、内容横移，`scrollbar-gutter: stable` 又得常驻占位、
+ * 改变平时的布局，只能在打开这一刻量出滚动条宽度补一段右内边距。
+ * @param Element root       根元素（<html>）
+ * @param number  viewportPx 此刻视口的宽度（window.innerWidth，含滚动条）
+ */
+export function lockPageScroll(root, viewportPx) {
+  root.style.paddingRight = `${Math.max(0, viewportPx - root.clientWidth)}px`;
+  root.classList.add(SCROLL_LOCKED_CLASS);
+}
+
+/** 弹窗关闭后原样解开：类与内边距都退掉。锁住期间页面停在原位，滚动位置不用恢复。 */
+export function unlockPageScroll(root) {
+  root.classList.remove(SCROLL_LOCKED_CLASS);
+  root.style.paddingRight = "";
+}
+
 /** CPU 图的图例，与 TUI 相同的四项。`colors` 里有 `machine`、`own`、`reference` 三个颜色。 */
 export function cpuLegend(colors) {
   return [

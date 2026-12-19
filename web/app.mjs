@@ -18,17 +18,19 @@ import {
   eventTable,
   httpControlText,
   infoGroups,
-  renderInfoGroups,
+  lockPageScroll,
   memoryBand,
   memoryControlText,
   memoryTable,
   renderChips,
+  renderInfoGroups,
   renderLegend,
   renderTable,
   renderTiles,
   sampledLine,
   scheduleControlText,
   tiles,
+  unlockPageScroll,
 } from "./view.mjs";
 
 /** 状态与事件多久取一次，历史多久取一次。与 TUI 相同。 */
@@ -401,12 +403,17 @@ function toggleTable(kind) {
  * 打开时进弹窗，关闭时浏览器把焦点还给触发按钮。仪表盘在弹窗开着时照常刷新。 */
 function bindSettingsModal() {
   const modal = byId("settings-modal");
-  byId("show-settings").addEventListener("click", () => modal.showModal());
+  byId("show-settings").addEventListener("click", () => {
+    lockPageScroll(document.documentElement, window.innerWidth);
+    modal.showModal();
+  });
   byId("settings-close").addEventListener("click", () => modal.close());
   // 点在弹窗内容之外（::backdrop 上）也当关闭：这样的点击事件落在 dialog 元素自己身上
   modal.addEventListener("click", (event) => {
     if (event.target === modal) modal.close();
   });
+  // 收弹窗的路（Esc、点遮罩、「关闭」）都汇到 close 事件，在这里解开页面的滚动锁
+  modal.addEventListener("close", () => unlockPageScroll(document.documentElement));
 }
 
 /** 每次打开只读一次；重新打开时只接收这一次的应答，避免较慢的旧请求覆盖新内容。 */
@@ -418,6 +425,7 @@ function bindInfoModal() {
   opener.addEventListener("click", () => {
     content.textContent = "正在读取…";
     content.setAttribute("aria-busy", "true");
+    lockPageScroll(document.documentElement, window.innerWidth);
     modal.showModal();
     requests.send(getInfo, (info) => {
       renderInfoGroups(content, infoGroups(info));
@@ -431,7 +439,12 @@ function bindInfoModal() {
   modal.addEventListener("click", (event) => {
     if (event.target === modal) modal.close();
   });
-  modal.addEventListener("close", () => opener.focus());
+  // 与设置弹窗相同：close 事件收拢所有关闭路径，在这里解开页面的滚动锁；
+  // focus 带 preventScroll：归还焦点不该把页首的入口按钮滚进视口、带翻页面位置
+  modal.addEventListener("close", () => {
+    unlockPageScroll(document.documentElement);
+    opener.focus({ preventScroll: true });
+  });
 }
 
 /** 系统主题换了（浅色 ↔ 暗色）：图的颜色是建图时定的，拆掉重建。 */
