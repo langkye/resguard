@@ -66,7 +66,7 @@ scripts/dev.sh                     # 同上，另把输出落一份到 var/logs/
 
 SQLite 库默认在 `~/.local/share/resguard/history.db`（WAL 模式，运行中旁边有 `-wal` / `-shm`）。默认路径是配置 `[store] path` 的字面值、只按 `~` 展开到 `$HOME`；要改就改配置，本仓库不读 `$XDG_DATA_HOME`。
 
-八个 API 端点。方法不符回答 405；`PUT` / `POST` 必须带 JSON 请求体，不带参数就传 `{}`；请求体里没写的字段保持不变：
+九个 API 端点。方法不符回答 405；`PUT` / `POST` 必须带 JSON 请求体，不带参数就传 `{}`；请求体里没写的字段保持不变：
 
 ```bash
 SOCK="$XDG_RUNTIME_DIR/resguard.sock"
@@ -79,6 +79,9 @@ curl --silent --unix-socket "$SOCK" "http://localhost/api/history?from=$(( $(dat
 
 # 最近事件：limit 默认 100、上限 1000，越界是 400（GET）
 curl --silent --unix-socket "$SOCK" "http://localhost/api/events?limit=10"
+
+# 运行时信息：版本与构建 / 主机 / 实例三组只读元数据，不含配置内容与凭证（GET）
+curl --silent --unix-socket "$SOCK" http://localhost/api/info
 
 # 修改运行时目标：只带要改的字段（PUT；改成功会写回配置文件并记一条事件）
 curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/control \
@@ -124,8 +127,8 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 
 已实现并可用：
 
-- `resguard daemon`（以及内部子命令 `resguard worker`）、Unix socket 与 HTTP 的八个 API 端点
-- 命令行 `resguard status`、`resguard http on|off`、`resguard memory on|off|target PERCENT`、`resguard schedule on|off`、`resguard cleanup`；TUI `resguard tui`（`p` 键切换计划）；网页面板与 `GET /`
+- `resguard daemon`（以及内部子命令 `resguard worker`）、Unix socket 与 HTTP 的九个 API 端点
+- 命令行 `resguard status`、`resguard http on|off`、`resguard memory on|off|target PERCENT`、`resguard schedule on|off`、`resguard cleanup`；运行时信息 `resguard -V`（`resguard -v` 一行版本；`resguard tui --info` 同义且无需 TTY，守护进程未运行时实例段如实标注）；TUI `resguard tui`（`p` 键切换计划）；网页面板与 `GET /`
 - 单条运行计划（固定速率 / cron / 一次性时刻 + 窗口时长）、完整热重载；配置和语义见 [README 的运行计划](../README.md#运行计划)
 - 配置热重载（SIGHUP 与文件监听）、SQLite 存储、自动清理
 - systemd 单元文件 `packaging/resguard.service`（已在真装 systemd 的容器里按真实安装路径逐项检查）

@@ -55,6 +55,7 @@ ResGuard is built for these: **low footprint, single binary, no external depende
 - **Memory line-holding**: a single holder process that only reads its own RSS each second and faults pages back in on demand — near-zero steady-state cost
 - **Safety boundary**: spawns/kills only its own processes; the memory holder runs with `oom_score_adj=1000` and yields unconditionally under memory pressure; HTTP binds 127.0.0.1 only; `flock` single-instance guard in the runtime directory
 - **Panels**: both the TUI and the web panel are pure clients — toggle them freely, the daemon keeps working
+- **Runtime info**: `resguard -V` and a web header dialog give a read-only build / host / instance snapshot, ready to paste into an issue
 - **Data**: SQLite (WAL), 1-second sampling, 7-day retention by default, automatic downsampling and cleanup
 - **Orphan protection**: a crashed parent never leaves runaway busy loops behind
 - **No-toolchain web UI**: static HTML + vendored uPlot, no Node required
@@ -125,8 +126,11 @@ resguard daemon
 ## Commands
 
 ```
+resguard -v                          # one-line version (--version)
+resguard -V                          # full read-only runtime info (--info); works even with the daemon down
 resguard daemon [--config PATH]      # the daemon, runs in the foreground
 resguard tui                         # terminal panel
+resguard tui --info                  # same as -V (alias tui -V): prints and exits, no TTY needed
 resguard status [--json]             # one-shot query, script-friendly
 resguard http on|off                 # toggle the HTTP service
 resguard schedule on|off             # toggle the run schedule
@@ -134,6 +138,20 @@ resguard memory on|off|target PERCENT # toggle memory line-holding or set its ta
 resguard cleanup [--older-than DAYS] # manual history cleanup
 resguard worker --role cpu|mem       # internal: load child process
 ```
+
+### Runtime info
+
+`resguard -V` (`--info`) prints read-only runtime info: a one-line version first (same as `-v`), then three groups of `key: value` lines with paths printed verbatim for easy copy-paste:
+
+- **Build**: this binary's version, profile (debug / release), target platform
+- **Host**: hostname, OS and kernel, architecture, CPU model, logical/physical core counts, physical memory, non-loopback IP addresses
+- **Instance (daemon)**: the daemon's version, PID, start time, working directory, runtime directory, socket, effective config file, HTTP panel state, and data directory, plus a ready-to-run `resguard tui` command that connects to the instance
+
+Build and host are collected locally and always print. The instance group states its status honestly: "not running" with the socket paths it tried when the daemon is unreachable, and "daemon too old for the runtime-info endpoint" when an older daemon answers 404. Either way the command still exits 0 — paste the whole output into an issue. A version mismatch between daemon and CLI adds a "you may have upgraded without restarting" note.
+
+`resguard tui --info` (alias `tui -V`) prints exactly the same output as `-V` and exits — no terminal panel, no TTY required.
+
+The web panel header has a "Runtime info" button next to "Settings": it opens a dialog with the same three groups as a snapshot, fetched once per open, no auto-refresh.
 
 ## Configuration
 

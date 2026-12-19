@@ -53,6 +53,7 @@ ResGuard 就是为这些场景准备的：**低占用、单二进制、无外部
 - **内存维持**：单 holder 进程，每秒只读自身 RSS、缺页才补页，稳态开销趋近于零
 - **安全边界**：只 spawn/kill 自己的进程；内存 holder `oom_score_adj=1000`，内存紧张时无条件让位；HTTP 只绑 127.0.0.1；运行时目录 `flock` 单实例保护
 - **面板**：TUI 和网页都是纯客户端，可随时开关，不影响守护进程工作
+- **运行时信息**：`resguard -V` 与网页页头弹窗给出版本 / 主机 / 实例三组只读快照，方便贴进 issue 排查环境
 - **数据**：SQLite（WAL），1 秒采样，默认保留 7 天，自动降采样与清理
 - **孤儿保护**：父进程崩溃也不会留下失控的 busy loop
 - **无构建链网页**：纯静态 HTML + vendored uPlot，不需要 Node
@@ -123,8 +124,11 @@ resguard daemon
 ## 命令
 
 ```
+resguard -v                          # 一行版本号（--version 同义）
+resguard -V                          # 完整运行时信息（--info 同义）：只读，守护进程没在运行也照常输出
 resguard daemon [--config PATH]     # 守护进程，前台运行，交给 systemd
 resguard tui                         # 终端面板
+resguard tui --info                  # 同 -V（tui -V 同义）：打印后退出，不进面板、无需终端
 resguard status [--json]             # 一次性查询，适合脚本
 resguard http on|off                 # 开关 HTTP 服务
 resguard schedule on|off             # 开关运行计划
@@ -132,6 +136,20 @@ resguard memory on|off|target PERCENT # 开关内存维持或改内存目标
 resguard cleanup [--older-than DAYS] # 手动清理历史数据
 resguard worker --role cpu|mem       # 内部使用：负载子进程
 ```
+
+### 运行时信息
+
+`resguard -V`（`--info` 同义）打印只读的运行时信息：首行是一行版本号（与 `-v` 相同），随后分三组，每行「键: 值」，路径原样输出、可直接复制：
+
+- **版本与构建**：这条命令自己的版本、构建类型（debug / release）、目标平台
+- **主机**：主机名、操作系统与内核、架构、CPU 型号、逻辑/物理核数、物理内存、非回环 IP 地址
+- **实例（守护进程）**：守护进程的版本、PID、启动时间、工作目录、运行时目录、Socket、生效配置文件、HTTP 面板状态、数据目录，末尾附一条连上该实例的 `resguard tui` 命令
+
+版本与主机两组本机就能取到，始终打印；实例组如实写明状态——守护进程没在运行时显示「未运行」与尝试过的 socket 路径，旧版本守护进程没有这个接口（404）时显示「守护进程版本过旧，不支持运行时信息接口」。两种情况都照常退出 0，把输出整段贴进 issue 就够排查环境。守护进程版本与本命令不同时另有一行「可能是升级后没有重启」的提示。
+
+`resguard tui --info`（`tui -V` 同义）输出与 `-V` 完全相同：打印后退出，不进终端面板、无需 TTY。
+
+网页面板页头的「运行时信息」按钮在「设置」旁边：点开是同样三组的快照弹窗，每次打开取一次，不自动刷新。
 
 ## 配置
 

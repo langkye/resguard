@@ -203,6 +203,7 @@ Unix socket 和 HTTP 共用同一套路由。
 | GET | `/api/status` | 当前快照 + 控制状态 + worker 数 + HTTP 开关状态 |
 | GET | `/api/history?from=&to=` | 历史点，自动选 1m 聚合或原始表 |
 | GET | `/api/events?limit=` | 最近事件 |
+| GET | `/api/info` | 只读运行时信息：版本与构建 / 主机 / 实例（守护进程）三组，不含配置内容与凭证 |
 | PUT | `/api/control` | 启停维持 `{"enabled":true}`；改目标 `{"target_cpu":30}`。目标受软上限约束：显式的 `control.max_target_cpu`，没写时缺省 `max(90, target_cpu)`；生效上限见状态视图的 `control.max_target_cpu`，只经配置文件修改 |
 | PUT | `/api/http` | 开关 HTTP `{"enabled":false}` |
 | PUT | `/api/memory` | 开关与内存目标 `{"enabled":true,"target_percent":45}` |
