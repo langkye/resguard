@@ -34,72 +34,38 @@
   <text x="816" y="123" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="end">WORKERS · DUTY CYCLE</text>
   <text x="476" y="154" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5">BELOW TARGET</text>
   <text x="816" y="154" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="end">ON TARGET</text>
-    <clipPath id="cpu-clip-l-0"><rect x="476.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-l-1"><rect x="501.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-l-2"><rect x="526.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-l-3"><rect x="551.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-l-4"><rect x="576.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-l-5"><rect x="601.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <g clip-path="url(#cpu-clip-l-0)">
-      <path d="M 478 256 L 478 246 Q 478 243 481 243 L 491 243 Q 494 243 494 246 L 494 256 Z" fill="#338ced"/>
-    </g>
-    <g clip-path="url(#cpu-clip-l-1)">
-      <path d="M 503 256 L 503 239 Q 503 236 506 236 L 516 236 Q 519 236 519 239 L 519 256 Z" fill="#338ced"/>
-    </g>
-    <g clip-path="url(#cpu-clip-l-2)">
-      <path d="M 528 256 L 528 250 Q 528 247 531 247 L 541 247 Q 544 247 544 250 L 544 256 Z" fill="#338ced"/>
-    </g>
-    <g clip-path="url(#cpu-clip-l-3)">
-      <path d="M 553 256 L 553 242 Q 553 239 556 239 L 566 239 Q 569 239 569 242 L 569 256 Z" fill="#338ced"/>
-    </g>
-    <g clip-path="url(#cpu-clip-l-4)">
-      <path d="M 578 256 L 578 252 Q 578 249 581 249 L 591 249 Q 594 249 594 252 L 594 256 Z" fill="#338ced"/>
-    </g>
-    <g clip-path="url(#cpu-clip-l-5)">
-      <path d="M 603 256 L 603 248 Q 603 245 606 245 L 616 245 Q 619 245 619 248 L 619 256 Z" fill="#338ced"/>
-    </g>
-    <rect x="476" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="501" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="526" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="551" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="576" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="601" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <clipPath id="cpu-clip-r-0"><rect x="671.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-r-1"><rect x="696.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-r-2"><rect x="721.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-r-3"><rect x="746.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-r-4"><rect x="771.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <clipPath id="cpu-clip-r-5"><rect x="796.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
-    <g clip-path="url(#cpu-clip-r-0)">
-      <path d="M 673 256 L 673 246 Q 673 243 676 243 L 686 243 Q 689 243 689 246 L 689 256 Z" fill="#338ced"/>
-      <path d="M 673 241 L 673 175 Q 673 172 676 172 L 686 172 Q 689 172 689 175 L 689 241 Z" fill="#e76624"/>
-    </g>
-    <g clip-path="url(#cpu-clip-r-1)">
-      <path d="M 698 256 L 698 239 Q 698 236 701 236 L 711 236 Q 714 236 714 239 L 714 256 Z" fill="#338ced"/>
-      <path d="M 698 234 L 698 175 Q 698 172 701 172 L 711 172 Q 714 172 714 175 L 714 234 Z" fill="#e76624"/>
-    </g>
-    <g clip-path="url(#cpu-clip-r-2)">
-      <path d="M 723 256 L 723 250 Q 723 247 726 247 L 736 247 Q 739 247 739 250 L 739 256 Z" fill="#338ced"/>
-      <path d="M 723 245 L 723 175 Q 723 172 726 172 L 736 172 Q 739 172 739 175 L 739 245 Z" fill="#e76624"/>
-    </g>
-    <g clip-path="url(#cpu-clip-r-3)">
-      <path d="M 748 256 L 748 242 Q 748 239 751 239 L 761 239 Q 764 239 764 242 L 764 256 Z" fill="#338ced"/>
-      <path d="M 748 237 L 748 175 Q 748 172 751 172 L 761 172 Q 764 172 764 175 L 764 237 Z" fill="#e76624"/>
-    </g>
-    <g clip-path="url(#cpu-clip-r-4)">
-      <path d="M 773 256 L 773 252 Q 773 249 776 249 L 786 249 Q 789 249 789 252 L 789 256 Z" fill="#338ced"/>
-      <path d="M 773 247 L 773 175 Q 773 172 776 172 L 786 172 Q 789 172 789 175 L 789 247 Z" fill="#e76624"/>
-    </g>
-    <g clip-path="url(#cpu-clip-r-5)">
-      <path d="M 798 256 L 798 248 Q 798 245 801 245 L 811 245 Q 814 245 814 248 L 814 256 Z" fill="#338ced"/>
-      <path d="M 798 243 L 798 175 Q 798 172 801 172 L 811 172 Q 814 172 814 175 L 814 243 Z" fill="#e76624"/>
-    </g>
-    <rect x="671" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="696" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="721" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="746" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="771" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <rect x="796" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
+    <rect x="476" y="172" width="145" height="84" fill="#303030" fill-opacity="0.35"/>
+    <path d="M 476 256 L 476 246 Q 476 243 479 243 L 493 243 Q 496 243 496 246 L 496 256 Z" fill="#338ced"/>
+    <path d="M 501 256 L 501 239 Q 501 236 504 236 L 518 236 Q 521 236 521 239 L 521 256 Z" fill="#338ced"/>
+    <path d="M 526 256 L 526 250 Q 526 247 529 247 L 543 247 Q 546 247 546 250 L 546 256 Z" fill="#338ced"/>
+    <path d="M 551 256 L 551 242 Q 551 239 554 239 L 568 239 Q 571 239 571 242 L 571 256 Z" fill="#338ced"/>
+    <path d="M 576 256 L 576 252 Q 576 249 579 249 L 593 249 Q 596 249 596 252 L 596 256 Z" fill="#338ced"/>
+    <path d="M 601 256 L 601 248 Q 601 245 604 245 L 618 245 Q 621 245 621 248 L 621 256 Z" fill="#338ced"/>
+    <path d="M 476 172 L 476 164 Q 476 160 480 160 L 492 160 Q 496 160 496 164 L 496 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 501 172 L 501 164 Q 501 160 505 160 L 517 160 Q 521 160 521 164 L 521 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 526 172 L 526 164 Q 526 160 530 160 L 542 160 Q 546 160 546 164 L 546 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 551 172 L 551 164 Q 551 160 555 160 L 567 160 Q 571 160 571 164 L 571 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 576 172 L 576 164 Q 576 160 580 160 L 592 160 Q 596 160 596 164 L 596 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 601 172 L 601 164 Q 601 160 605 160 L 617 160 Q 621 160 621 164 L 621 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <rect x="671" y="172" width="145" height="84" fill="#303030" fill-opacity="0.35"/>
+    <path d="M 671 256 L 671 246 Q 671 243 674 243 L 688 243 Q 691 243 691 246 L 691 256 Z" fill="#338ced"/>
+    <path d="M 671 241 L 671 175 Q 671 172 674 172 L 688 172 Q 691 172 691 175 L 691 241 Z" fill="#e76624"/>
+    <path d="M 696 256 L 696 239 Q 696 236 699 236 L 713 236 Q 716 236 716 239 L 716 256 Z" fill="#338ced"/>
+    <path d="M 696 234 L 696 175 Q 696 172 699 172 L 713 172 Q 716 172 716 175 L 716 234 Z" fill="#e76624"/>
+    <path d="M 721 256 L 721 250 Q 721 247 724 247 L 738 247 Q 741 247 741 250 L 741 256 Z" fill="#338ced"/>
+    <path d="M 721 245 L 721 175 Q 721 172 724 172 L 738 172 Q 741 172 741 175 L 741 245 Z" fill="#e76624"/>
+    <path d="M 746 256 L 746 242 Q 746 239 749 239 L 763 239 Q 766 239 766 242 L 766 256 Z" fill="#338ced"/>
+    <path d="M 746 237 L 746 175 Q 746 172 749 172 L 763 172 Q 766 172 766 175 L 766 237 Z" fill="#e76624"/>
+    <path d="M 771 256 L 771 252 Q 771 249 774 249 L 788 249 Q 791 249 791 252 L 791 256 Z" fill="#338ced"/>
+    <path d="M 771 247 L 771 175 Q 771 172 774 172 L 788 172 Q 791 172 791 175 L 791 247 Z" fill="#e76624"/>
+    <path d="M 796 256 L 796 248 Q 796 245 799 245 L 813 245 Q 816 245 816 248 L 816 256 Z" fill="#338ced"/>
+    <path d="M 796 243 L 796 175 Q 796 172 799 172 L 813 172 Q 816 172 816 175 L 816 243 Z" fill="#e76624"/>
+    <path d="M 671 172 L 671 164 Q 671 160 675 160 L 687 160 Q 691 160 691 164 L 691 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 696 172 L 696 164 Q 696 160 700 160 L 712 160 Q 716 160 716 164 L 716 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 721 172 L 721 164 Q 721 160 725 160 L 737 160 Q 741 160 741 164 L 741 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 746 172 L 746 164 Q 746 160 750 160 L 762 160 Q 766 160 766 164 L 766 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 771 172 L 771 164 Q 771 160 775 160 L 787 160 Q 791 160 791 164 L 791 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <path d="M 796 172 L 796 164 Q 796 160 800 160 L 812 160 Q 816 160 816 164 L 816 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
     <line x1="468" y1="172" x2="824" y2="172" stroke="#9c9c9c" stroke-width="1.5" stroke-dasharray="5 4"/>
   <text x="646" y="166" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="middle">TARGET</text>
     <line x1="629" y1="214" x2="661" y2="214" stroke="#9c9c9c" stroke-width="1.5" marker-end="url(#arr)"/>
