@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: "20"
       - run: cargo test --workspace
-      - run: node --test web/test/model.test.mjs web/test/csv.test.mjs web/test/chart.test.mjs web/test/view.test.mjs web/test/api.test.mjs web/test/latest.test.mjs web/test/page.test.mjs
+      - run: node --test web/test/model.test.mjs web/test/csv.test.mjs web/test/chart.test.mjs web/test/view.test.mjs web/test/api.test.mjs web/test/latest.test.mjs web/test/page.test.mjs web/test/prefs.test.mjs
       - run: bash scripts/build-static.test.sh
 
   build:

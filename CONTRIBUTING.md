@@ -26,7 +26,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                              # Rust 单元与集成测试
 node --test web/test/model.test.mjs web/test/csv.test.mjs web/test/chart.test.mjs \
      web/test/view.test.mjs web/test/api.test.mjs web/test/latest.test.mjs \
-     web/test/page.test.mjs                         # 网页面板测试
+     web/test/page.test.mjs web/test/prefs.test.mjs   # 网页面板测试
 ```
 
 改了 Rust 代码时，还要把两个 musl 目标连测试一起交叉编译过一遍：

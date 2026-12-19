@@ -10,6 +10,7 @@ import { coresTitle, renderCores } from "./cores.mjs";
 import { byId, el } from "./dom.mjs";
 import { latestRequests } from "./latest.mjs";
 import { DEFAULT_WINDOW, WINDOWS, cpuRows, formatPercent, memoryRows, nextTarget, parseRange, windowRange } from "./model.mjs";
+import { loadPrefs, savePrefs } from "./prefs.mjs";
 import {
   chips,
   cpuBand,
@@ -345,9 +346,10 @@ function nudge(step) {
   if (target != null) return send({ target_cpu: target });
 }
 
-/** 换时间窗：回到跟着时间走的区间。换了区间马上取一次新数据。 */
+/** 换时间窗：回到跟着时间走的区间。换了区间马上取一次新数据，偏好里记住这个窗。 */
 function chooseWindow(id) {
   set({ window: id, range: null });
+  savePrefs(window.localStorage, { window: id });
   byId("range-from").value = "";
   byId("range-to").value = "";
   renderPresets();
@@ -488,6 +490,9 @@ function bind() {
 }
 
 async function start() {
+  // 记住的时间窗要在第一次渲染（含建图取区间）之前装进状态；白名单在 prefs.mjs 里兜住
+  const prefs = loadPrefs(window.localStorage);
+  if (prefs.window) set({ window: prefs.window });
   if (!window.uPlot) {
     show("图表库没加载上（取不到 /vendor/uplot.iife.min.js），趋势图先不画");
   } else {
