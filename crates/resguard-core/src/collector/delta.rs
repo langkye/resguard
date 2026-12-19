@@ -161,8 +161,9 @@ mod tests {
 
     #[test]
     fn second_reading_equals_the_interval_truth_for_a_full_core_second() {
-        // 勘误 E-150 的单位口径：macOS 采集器修后传入的是 Mach tick（125/3 ns/tick），
-        // 一个 worker 满烧 1 秒 = 24_000_000 tick。第二拍读数必须恰为满核的整机占比 100/14。
+        // macOS 采集器传入的 rusage 时间单位是 Mach tick（Apple Silicon 实测 125/3 ns/tick；
+        // 早期版本把它当纳秒算，自贡献被低估 41.67 倍）：一个 worker 满烧 1 秒 = 24_000_000 tick。
+        // 第二拍读数必须恰为满核的整机占比 100/14。
         let unit_ms = (125.0 / 3.0) * 1e-6;
         let mut delta = ProcDelta::default();
         assert_eq!(delta.push(9, 0, unit_ms, 0, 14), None);

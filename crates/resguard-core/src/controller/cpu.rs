@@ -13,7 +13,7 @@ pub const GAIN_HALF_LIFE_TICKS: f32 = 10.0;
 pub const MIN_D_FOR_GAIN_UPDATE: f32 = 0.1;
 pub const GAIN_MIN: f32 = 0.01;
 pub const GAIN_MAX: f32 = 100.0;
-/// 增益下限 = 理论值（`100 / ncpu`）的比例。观测被系统性低估时（勘误 E-150），
+/// 增益下限 = 理论值（`100 / ncpu`）的比例。观测被系统性低估时（如 macOS 把 rusage 的 Mach tick 当纳秒、低估 41.67 倍），
 /// EMA 会把增益拖向「低估值 / D」的吸引子。下限把估计钉在半理论值，
 /// 控制步长至多为采用理论增益时的两倍；误差较大或 max_workers 较小时仍可能触顶。
 /// 该护栏在测量回归仿真中阻止自持硬切换；真实增益低于下限时会低估所需 D，收敛较慢。
@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn gain_never_sinks_below_the_floor() {
         // 持续读不到自贡献（读数 0）时，估计落到下限（25 的 GAIN_FLOOR_RATIO 倍）就停，
-        // 不再向 GAIN_MIN 滑：这是 {0, max} 硬切换极限环的护栏（勘误 E-150）。
+        // 不再向 GAIN_MIN 滑：这是 {0, max} 硬切换极限环的护栏（macOS 单位缺陷曾把增益拖到 0.08 触发它）。
         let mut current = state(1.0, 25.0);
         for _ in 0..200 {
             current = step(current, &snap(30.0, 0.0), &cfg(), 0, true).0;

@@ -387,7 +387,7 @@ fn splitting_a_simulation_run_does_not_invent_a_layout_change() {
 
 #[test]
 fn a_persistently_under_reading_measurement_does_not_collapse_the_gain() {
-    // 勘误 E-150：macOS 采集器曾把 rusage tick 当纳秒，自贡献系统性低估 41.67 倍，
+    // macOS 采集器曾把 rusage tick（Mach 绝对时间单位）当纳秒，自贡献系统性低估 41.67 倍，
     // 增益估计被拖到 0.08、D 滑进 {0, max} 硬切换极限环。这里用归因尺度 1/41.67
     // 复刻同款测量回归（布局变化拍读 0），护栏必须把增益钉在下限、维持 D 在中间值。
     let mut sim = CpuSim::new(14, 50.0);

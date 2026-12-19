@@ -18,8 +18,8 @@ use crate::model::Snapshot;
 
 /// `proc_pid_rusage` 的时间单位是 Mach 绝对时间 tick，不是文档口径的纳秒：Apple Silicon 上
 /// 1 tick = numer/denom ns（本机实测 125/3 ≈ 41.67 ns），Intel 上 timebase 为 1/1 时恰好等于
-/// 1 ns。毫秒换算必须走 `mach_timebase_info`，写死纳秒会把自贡献低估数十倍
-/// （勘误 E-150：0↔max_workers 硬切换振荡的根因）。
+/// 1 ns。毫秒换算必须走 `mach_timebase_info`：写死纳秒曾把自贡献低估 41.67 倍，
+/// 增益估计随之塌缩，在 Apple Silicon 上造成 0↔max_workers 硬切换振荡。
 /// 读不到有效 timebase 时记为 0，由采样路径显式报告失败，避免静默退回错误单位。
 const NS_TO_MS: f64 = 0.000_001;
 
@@ -87,7 +87,7 @@ pub struct MacCollector {
     ticks: TickUnwrap,
     ncpu: usize,
     page_size: u64,
-    /// `proc_pid_rusage` 时间单位的毫秒数：构造时读一次 timebase（勘误 E-150）。
+    /// `proc_pid_rusage` 时间单位的毫秒数：构造时读一次 timebase（tick 被当纳秒会低估 41.67 倍）。
     rusage_unit_ms: f64,
 }
 
@@ -400,7 +400,7 @@ mod tests {
         ps_cputime_ms(&String::from_utf8_lossy(&output.stdout)).expect("ps 读不出 cputime")
     }
 
-    /// 勘误 E-150 的对账测试：子进程满烧 0.5 秒后暂停，其区间真值由 `ps -o time=`
+    /// rusage 单位的对账测试：子进程满烧 0.5 秒后暂停，其区间真值由 `ps -o time=`
     /// 独立测得；采集器的 `load_worker` 必须达到真值的一半以上。
     /// 修复前（tick 被当纳秒）只有真值的 1/41.67，此测试必红。
     #[test]
