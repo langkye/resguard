@@ -90,4 +90,14 @@ mod tests {
         let removed = crate::config::parse("").unwrap();
         assert!(restart_required(&base, &removed).is_empty());
     }
+
+    #[test]
+    fn a_changed_target_cap_is_hot_reloaded_not_restart_required() {
+        // 目标软上限跟着 [control] 一起热重载：调大调小都不用重启
+        let base = crate::config::parse("[control]\nmax_target_cpu = 90.0\n").unwrap();
+        let raised = crate::config::parse("[control]\nmax_target_cpu = 96.0\n").unwrap();
+        let dropped = crate::config::parse("[control]\n").unwrap();
+        assert!(restart_required(&base, &raised).is_empty());
+        assert!(restart_required(&raised, &dropped).is_empty());
+    }
 }

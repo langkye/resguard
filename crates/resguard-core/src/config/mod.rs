@@ -34,6 +34,11 @@ pub struct ControlSection {
     pub max_workers: u32,
     /// Phase 1 忽略（可选 cgroup 硬上限推迟到 Phase 2，定案 1b）。
     pub max_cpu_share: f32,
+    /// 目标软上限（%）：`target_cpu` 与各端运行时调目标都不得超过它。没写时缺省
+    /// `max(90, target_cpu)`——升级到带软上限的版本，老配置的高目标（如 95）不报错，上限即当前目标。
+    /// 只经配置文件修改（`ControlPatch` 不含此字段）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_target_cpu: Option<f32>,
 }
 
 impl Default for ControlSection {
@@ -44,7 +49,38 @@ impl Default for ControlSection {
             deadband: 5.0,
             max_workers: 0,
             max_cpu_share: 0.0,
+            max_target_cpu: None,
         }
+    }
+}
+
+impl ControlSection {
+    /// 生效的目标上限：显式写的 `max_target_cpu` 严格生效；没写时按本节的 `target_cpu`
+    /// 取 `max(90, target_cpu)`（升级安全：上限不低于配置里已有的目标）。
+    pub fn effective_max_target_cpu(&self) -> f32 {
+        self.max_target_cpu
+            .unwrap_or(self.target_cpu.max(limits::DEFAULT_MAX_TARGET_CPU))
+    }
+
+    /// 校验 `target` 不超过以本节为锚的生效上限。配置文件校验时锚就是文件自身（缺省上限
+    /// 恒不低于文件里的目标，天然满足）；运行时改目标时锚是配置文件里的节——新目标不算数，
+    /// 否则缺省上限按新目标现算，对 PUT 就永远不设防了。
+    pub fn ensure_target_within_cap(&self, target: f32) -> Result<(), ConfigError> {
+        let cap = self.effective_max_target_cpu();
+        if target <= cap {
+            return Ok(());
+        }
+        let (provenance, verb) = match self.max_target_cpu {
+            Some(_) => (format!("control.max_target_cpu = {cap:.1}"), "调大"),
+            None if cap == limits::DEFAULT_MAX_TARGET_CPU => ("缺省 90".to_owned(), "设置"),
+            None => (format!("上限随配置里的目标 {:.1}", self.target_cpu), "设置"),
+        };
+        Err(ConfigError {
+            field: "control.target_cpu".into(),
+            message: format!(
+                "{target:.1} 超过上限 {cap:.1}（{provenance}；需要更高目标时在配置文件{verb} control.max_target_cpu）"
+            ),
+        })
     }
 }
 
@@ -151,6 +187,9 @@ impl fmt::Display for ConfigError {
 /// 基线没有给出的取值范围（L9）集中在这里。
 pub mod limits {
     pub const TARGET_CPU: (f32, f32) = (1.0, 99.0);
+    pub const MAX_TARGET_CPU: (f32, f32) = (1.0, 99.0);
+    /// `max_target_cpu` 没写时的上限底数：生效上限 = max(90, target_cpu)。
+    pub const DEFAULT_MAX_TARGET_CPU: f32 = 90.0;
     pub const DEADBAND: (f32, f32) = (0.0, 20.0);
     pub const MAX_WORKERS: u32 = 1024;
     pub const MAX_CPU_SHARE: (f32, f32) = (0.0, 100.0);
@@ -188,6 +227,13 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
     let c = &cfg.control;
     in_range("control.target_cpu", c.target_cpu, limits::TARGET_CPU)?;
+    if let Some(cap) = c.max_target_cpu {
+        in_range("control.max_target_cpu", cap, limits::MAX_TARGET_CPU)?;
+    }
+    // 目标不得超过生效上限：显式上限在这里拦；缺省上限（没写时 = max(90, target_cpu)）
+    // 恒不低于文件里的目标，对配置文件天然满足（升级安全）。运行时改目标时由
+    // `Settings::set_control` 锚在配置文件上再校验一次。
+    c.ensure_target_within_cap(c.target_cpu)?;
     in_range("control.deadband", c.deadband, limits::DEADBAND)?;
     // 跨字段：死区上下界必须落在 0–100 内
     if c.deadband >= c.target_cpu.min(100.0 - c.target_cpu) {
@@ -525,6 +571,80 @@ http_listen = "127.0.0.1:7788"
             "memory.target_percent"
         );
         parse("[memory]\ntarget_percent = 80.0\n").unwrap();
+    }
+
+    #[test]
+    fn a_missing_max_target_cpu_defaults_to_max_of_90_and_the_target() {
+        // 没写就是缺省上限 max(90, target_cpu)：常规目标下限 90；老配置的高目标（如 95 配小死区）
+        // 升级到带软上限的版本不报错，上限即当前目标
+        let cfg = parse("[control]\ntarget_cpu = 30.0\n").unwrap();
+        assert_eq!(cfg.control.max_target_cpu, None);
+        assert_eq!(cfg.control.effective_max_target_cpu(), 90.0);
+        let old = parse("[control]\ntarget_cpu = 95.0\ndeadband = 4.0\n").unwrap();
+        assert_eq!(old.control.effective_max_target_cpu(), 95.0);
+        assert_eq!(parse("").unwrap().control.effective_max_target_cpu(), 90.0);
+    }
+
+    #[test]
+    fn an_explicit_max_target_cpu_is_used_verbatim() {
+        for cap in [1.0, 90.0, 99.0] {
+            // 目标取在上限上（死区跟着压小，别让交叉校验抢戏）：写多少就是多少
+            let text =
+                format!("[control]\ntarget_cpu = {cap}\ndeadband = 0.5\nmax_target_cpu = {cap}\n");
+            let cfg = parse(&text).unwrap();
+            assert_eq!(cfg.control.max_target_cpu, Some(cap), "{text}");
+            assert_eq!(cfg.control.effective_max_target_cpu(), cap, "{text}");
+        }
+        for bad in ["0.5", "100.0", "nan"] {
+            let text = format!("[control]\nmax_target_cpu = {bad}\n");
+            assert_eq!(err(&text).field, "control.max_target_cpu", "{text}");
+        }
+    }
+
+    #[test]
+    fn a_target_above_an_explicit_cap_is_rejected_with_guidance() {
+        let e = err("[control]\ntarget_cpu = 95.0\ndeadband = 2.0\nmax_target_cpu = 90.0\n");
+        assert_eq!(e.field, "control.target_cpu");
+        assert!(e.message.contains("超过上限 90.0"), "{e}");
+        assert!(e.message.contains("control.max_target_cpu"), "{e}");
+        // 恰好等于上限：放行
+        parse("[control]\ntarget_cpu = 90.0\nmax_target_cpu = 90.0\n").unwrap();
+    }
+
+    #[test]
+    fn a_target_above_the_default_cap_gets_the_pointer_to_the_config_file() {
+        // 缺省上限对配置文件恒满足（见上一条）；这条文案只在运行时改目标时出现——
+        // 守护进程拿配置文件里的节当锚（`Settings::set_control`），这里直接锚出两条。
+        let section = parse("[control]\ntarget_cpu = 30.0\n").unwrap().control;
+        let e = section.ensure_target_within_cap(91.0).unwrap_err();
+        assert_eq!(e.field, "control.target_cpu");
+        assert!(
+            e.message
+                .contains("91.0 超过上限 90.0（缺省 90；需要更高目标时在配置文件设置 control.max_target_cpu）"),
+            "{e}"
+        );
+        let old = parse("[control]\ntarget_cpu = 95.0\ndeadband = 4.0\n")
+            .unwrap()
+            .control;
+        let e = old.ensure_target_within_cap(96.0).unwrap_err();
+        assert!(e.message.contains("96.0 超过上限 95.0"), "{e}");
+        assert!(e.message.contains("目标 95.0"), "{e}");
+    }
+
+    #[test]
+    fn the_cap_and_the_deadband_cross_check_both_apply() {
+        // 目标越过了显式上限：先报更根本的那条
+        assert_eq!(
+            err("[control]\ntarget_cpu = 96.0\ndeadband = 5.0\nmax_target_cpu = 90.0\n").field,
+            "control.target_cpu"
+        );
+        // 目标在上限内：死区交叉校验照旧拦人
+        assert_eq!(
+            err("[control]\ntarget_cpu = 92.0\ndeadband = 8.0\nmax_target_cpu = 95.0\n").field,
+            "control.deadband"
+        );
+        // 两条都满足：放行
+        parse("[control]\ntarget_cpu = 92.0\ndeadband = 2.0\nmax_target_cpu = 95.0\n").unwrap();
     }
 
     #[test]
