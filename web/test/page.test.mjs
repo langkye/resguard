@@ -161,3 +161,15 @@ test("an open modal must not let the page scroll underneath: rules and wiring in
     "两个弹窗的 close 都要解开页面滚动",
   );
 });
+
+test("a closed modal is explicitly hidden: the flex rule must not defeat the browser default", () => {
+  // CI 没有浏览器，这条是对文件的样式契约，替代人工开页目检：.modal 的 display: flex（作者
+  // 来源）会压过浏览器默认的 dialog:not([open]) { display: none }，关闭态得有一条显式守卫，
+  // 否则没点开的弹窗按普通块参与布局，整组设置面板就漏在页底
+  const css = file("style.css");
+  assert.match(
+    css,
+    /\.modal:not\(\[open\]\) \{[^}]*display: none;/s,
+    ".modal 关闭态要有显式的 display: none 守卫",
+  );
+});
