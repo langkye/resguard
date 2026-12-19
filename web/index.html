@@ -22,7 +22,10 @@
     <p id="sampled" class="sampled">还没拿到守护进程的状态</p>
     <ul id="chips" class="chips" aria-label="服务状态"></ul>
     <!-- 设置弹窗的入口（规格 §4.1）：点开盖在仪表盘上的弹窗，关掉后焦点回到这里 -->
-    <button id="show-settings" class="open-settings" type="button" aria-haspopup="dialog">设置</button>
+    <div class="head-actions">
+      <button id="show-settings" type="button" aria-haspopup="dialog">设置</button>
+      <button id="show-info" type="button" aria-haspopup="dialog">运行时信息</button>
+    </div>
   </header>
 
   <!-- 出错与操作结果都写在这一行；读屏软件会念出来。仪表盘与设置弹窗共用，所以留在 main 之外 -->
@@ -130,6 +133,16 @@
         </div>
         <p class="warning">关闭后本页面与 API 都不可达，恢复需在机器上执行 resguard http on</p>
       </section>
+    </div>
+  </dialog>
+
+  <dialog id="info-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="info-title">
+    <div class="modal-body">
+      <div class="modal-head">
+        <h2 id="info-title">运行时信息</h2>
+        <button id="info-close" type="button" autofocus>关闭</button>
+      </div>
+      <div id="info-content" aria-live="polite" aria-busy="false"></div>
     </div>
   </dialog>
 

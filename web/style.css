@@ -68,8 +68,11 @@ h2 {
   margin-bottom: 12px;
 }
 
-/* 设置弹窗的入口（规格 §4.1）：推到页首右端 */
-.open-settings {
+/* 页首的两个弹窗入口靠右并排，窄屏时允许换行。 */
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-left: auto;
 }
 
@@ -419,4 +422,33 @@ td:last-child {
 
 .modal .panel:last-child {
   margin-bottom: 0;
+}
+
+.info-rows {
+  margin: 8px 0 0;
+}
+
+.info-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.info-row:last-child {
+  border-bottom: 0;
+}
+
+.info-key {
+  flex: 0 0 7em;
+  color: var(--ink-secondary);
+}
+
+.info-value {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

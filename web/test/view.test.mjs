@@ -195,3 +195,238 @@ test("the page head says when the status was taken and how long the daemon has r
     { label: "死区", color: "#666666", dashed: true },
   ]);
 });
+
+// ── 运行时信息（`GET /api/info`）：三组只读元数据 ────────────────────────────
+// 字段与 DTO 同形：①③ 组见 crates/resguard-api/src/info.rs，② 组见 resguard-core 的 HostInfo。
+// 实现还没进 view.mjs，这里动态引入：只有新测试红着，上面的老测试不受牵连。
+
+/** 一份健全的运行时信息。物理核数挑了 7、逻辑核数 10：别处都没这两个数字，断言不会误中。 */
+function runtimeInfo() {
+  return {
+    build: { version: "0.3.0", profile: "release", arch: "aarch64", os: "macos" },
+    host: {
+      hostname: "macmini",
+      os_name: "macOS 15.3.1",
+      kernel: "Darwin 24.3.0",
+      arch: "aarch64",
+      cpu_model: "Apple M4",
+      cpu_logical: 10,
+      cpu_physical: 7,
+      mem_total: 16 * GIB,
+      ips: [
+        { interface: "en0", address: "192.168.1.23" },
+        { interface: "en0", address: "2601:646::1" },
+      ],
+      ips_unavailable: null,
+    },
+    instance: {
+      version: "0.3.0",
+      profile: "release",
+      pid: 4242,
+      started_at_ms: new Date(2026, 11, 15, 9, 0, 0).getTime(),
+      cwd: "/opt/demo",
+      runtime_dir: "/run/user/501",
+      runtime_dir_is_fallback: false,
+      socket_path: "/run/user/501/resguard.sock",
+      config_path: "/Users/dev/.config/resguard/resguard.toml",
+      config_source: "用户级",
+      http: { enabled: true, listen: "127.0.0.1:7788", listening: true, overridden: false },
+      data_dir: "/Users/dev/.local/share/resguard",
+    },
+  };
+}
+
+const withHost = (info, patch) => ({ ...info, host: { ...info.host, ...patch } });
+const withInstance = (info, patch) => ({ ...info, instance: { ...info.instance, ...patch } });
+const withBuild = (info, patch) => ({ ...info, build: { ...info.build, ...patch } });
+const withHttp = (info, patch) => withInstance(info, { http: { ...info.instance.http, ...patch } });
+
+/** 某一组的行。组不在（实现没写或改了名）在这里就报，不悄悄测了个空。 */
+async function rowsOf(title, info = runtimeInfo()) {
+  const { infoGroups } = await import("../view.mjs");
+  const group = infoGroups(info).find((candidate) => candidate.title === title);
+  assert.ok(group, `缺少「${title}」组`);
+  return group.rows;
+}
+
+const hostRows = (info) => rowsOf("主机", info);
+const instanceRows = (info) => rowsOf("实例（守护进程）", info);
+/** 行拼成一段文字：断言只认「说了什么」，不钉每行的排法。 */
+const rowsText = (rows) => rows.map((row) => row.join(" ")).join("\n");
+
+test("runtime info comes as three titled groups of key-value rows", async () => {
+  const { infoGroups } = await import("../view.mjs");
+  const groups = infoGroups(runtimeInfo());
+  assert.deepEqual(groups.map(({ title }) => title), ["版本与构建", "主机", "实例（守护进程）"]);
+  for (const { title, rows } of groups) {
+    assert.ok(rows.length > 0, `「${title}」一行都没有`);
+    for (const row of rows) {
+      assert.ok(Array.isArray(row) && row.length === 2, "每行是 [键, 值] 两格");
+      const [key, value] = row;
+      assert.equal(typeof key, "string");
+      assert.ok(key.length > 0, "键是空的");
+      assert.ok(value != null && String(value).length > 0, `「${key}」：空值该在源头就写成「未知」这类话`);
+    }
+  }
+});
+
+test("the build group names version, profile and a friendly target platform", async () => {
+  const { infoGroups } = await import("../view.mjs");
+  const values = (await rowsOf("版本与构建")).map(([, value]) => String(value));
+  assert.ok(values.some((value) => value.includes("0.3.0")), "版本号");
+  assert.ok(values.some((value) => value.includes("release")), "构建类型");
+  // 目标平台：架构配上人读的系统名，不把 std::env::consts::OS 的原文甩给看的人
+  assert.ok(values.some((value) => value.includes("aarch64") && value.includes("macOS")), "macOS 要写成 macOS");
+  assert.equal(values.includes("macos"), false, "不该出现机器名 macos");
+  const linuxValues = infoGroups(withBuild(runtimeInfo(), { os: "linux" }))
+    .find(({ title }) => title === "版本与构建")
+    .rows.map(([, value]) => String(value));
+  assert.ok(linuxValues.some((value) => value.includes("aarch64") && value.includes("Linux")), "linux 同样要写成人读的名字");
+});
+
+test("the host group spells out the facts it knows", async () => {
+  const text = rowsText(await hostRows());
+  for (const fact of ["macmini", "macOS 15.3.1", "Darwin 24.3.0", "Apple M4", "aarch64", "16.0 GiB"]) {
+    assert.ok(text.includes(fact), `主机段要提到 ${fact}`);
+  }
+  assert.ok(text.includes("10"), "逻辑核数");
+  assert.ok(text.includes("7"), "物理核数");
+});
+
+test("host fields the daemon could not read say 未知, one row each", async () => {
+  const unknowns = async (info) => (await hostRows(info)).filter(([, value]) => value === "未知").length;
+  assert.equal(await unknowns(runtimeInfo()), 0, "健全的样本里不该有「未知」");
+  // 单独抠掉一项：恰好多出一行「未知」，别的一行不少
+  assert.equal(await unknowns(withHost(runtimeInfo(), { hostname: null })), 1, "主机名取不到");
+  assert.equal(await unknowns(withHost(runtimeInfo(), { mem_total: null })), 1, "内存总量取不到");
+  // 全取不到：每行还是能读的话，没有 null/undefined 漏出来
+  const nulled = withHost(runtimeInfo(), {
+    hostname: null,
+    os_name: null,
+    kernel: null,
+    cpu_model: null,
+    cpu_physical: null,
+    mem_total: null,
+  });
+  for (const [key, value] of await hostRows(nulled)) {
+    assert.ok(typeof value === "string" && value.length > 0, `「${key}」：空值要写成「未知」`);
+    assert.equal(/null|undefined/.test(value), false, `「${key}」：技术细节不该漏给看页面的人`);
+  }
+});
+
+test("addresses are listed per interface, or the reason they are missing", async () => {
+  const rows = await hostRows();
+  // 一行一个地址，行里带网卡名；IPv4 与全局 IPv6 都在列
+  assert.ok(rows.some((row) => row.join(" ").includes("en0") && row.join(" ").includes("192.168.1.23")), "IPv4 按网卡列");
+  assert.ok(rows.some((row) => row.join(" ").includes("en0") && row.join(" ").includes("2601:646::1")), "全局 IPv6 也在列");
+  // 枚举失败：如实转述原因，格式是「取不到（原因）」
+  const failedText = rowsText(await hostRows(withHost(runtimeInfo(), { ips: [], ips_unavailable: "系统调用 getifaddrs 失败：boom" })));
+  assert.ok(failedText.includes("取不到（"), "取不到要带全角括号");
+  assert.ok(failedText.includes("boom"), "原因要照抄");
+  // 枚举成功但没有符合条件的地址（防御分支：应答里两个都没给全）
+  const none = await hostRows(withHost(runtimeInfo(), { ips: [], ips_unavailable: null }));
+  assert.ok(none.some(([, value]) => value === "无符合条件的地址"));
+});
+
+test("the instance group reports pid, start time, paths and the config source", async () => {
+  const text = rowsText(await instanceRows());
+  assert.ok(text.includes("4242"), "PID");
+  assert.ok(text.includes(formatTime(new Date(2026, 11, 15, 9, 0, 0).getTime())), "启动时刻按本地时间写");
+  assert.ok(text.includes("/opt/demo"), "工作目录");
+  assert.ok(text.includes("/run/user/501/resguard.sock"), "套接字");
+  assert.ok(text.includes("用户级"), "配置来源");
+  assert.ok(text.includes("/Users/dev/.config/resguard/resguard.toml"), "生效的配置文件");
+  assert.ok(text.includes("/Users/dev/.local/share/resguard"), "数据目录");
+  // 工作目录取不到（已被删除）：与其他段同一句「未知」
+  const noCwd = rowsText(await instanceRows(withInstance(runtimeInfo(), { cwd: null })));
+  assert.ok(noCwd.includes("未知"), "cwd 取不到写「未知」");
+  assert.equal(/null/.test(noCwd), false);
+});
+
+test("the http row tells off, listening, not listening and unwritten changes apart", async () => {
+  const httpRow = async (http) => {
+    const row = (await instanceRows(withHttp(runtimeInfo(), http))).find(([key, value]) => /HTTP/.test(`${key} ${value}`));
+    assert.ok(row, "实例段要有一行说 HTTP 面板");
+    return row.join(" ");
+  };
+  assert.match(await httpRow({ enabled: false, listening: false, overridden: false }), /关/);
+  const on = await httpRow({ enabled: true, listening: true, overridden: false });
+  assert.match(on, /开/);
+  assert.match(on, /127\.0\.0\.1:7788/);
+  const deaf = await httpRow({ enabled: true, listening: false, overridden: false });
+  assert.match(deaf, /开/);
+  assert.match(deaf, /监听/);
+  assert.match(deaf, /没|未|不/, "开着但没在监听要说出来");
+  assert.match(await httpRow({ enabled: true, listening: true, overridden: true }), /修改未写回/);
+});
+
+test("the connect command points tui at the daemon's runtime dir, quoted when needed", async () => {
+  const command = async (info) => {
+    const row = (await instanceRows(info)).find(([, value]) => String(value).includes("resguard tui"));
+    assert.ok(row, "实例段要有一行给出接入命令");
+    return String(row[1]);
+  };
+  // 常规运行时目录：命令带 XDG_RUNTIME_DIR 前缀，路径简单时引不引随实现
+  const normal = await command(runtimeInfo());
+  assert.ok(normal.includes("XDG_RUNTIME_DIR="));
+  assert.ok(normal.includes("/run/user/501"));
+  assert.ok(normal.includes("resguard tui"));
+  // 目录带空格：必须按 shell 规则引起来，否则复制过去就断成两截
+  const spaced = await command(withInstance(runtimeInfo(), { runtime_dir: "/tmp/rare dir", socket_path: "/tmp/rare dir/resguard.sock" }));
+  const after = spaced.slice(spaced.indexOf("XDG_RUNTIME_DIR=") + "XDG_RUNTIME_DIR=".length);
+  assert.match(after, /^["']/, "带空格的目录要引起来");
+  assert.ok(spaced.includes("/tmp/rare dir"), "路径原文要在命令里");
+  // 走回退 /run：客户端本来就会去那里找，不用再指定；运行时目录那行要说明是回退
+  const fallbackInfo = withInstance(runtimeInfo(), { runtime_dir: "/run", runtime_dir_is_fallback: true, socket_path: "/run/resguard.sock" });
+  const plain = await command(fallbackInfo);
+  assert.equal(plain.includes("XDG_RUNTIME_DIR="), false, "回退时直接 resguard tui");
+  assert.match(rowsText(await instanceRows(fallbackInfo)), /回退/, "回退要有说明");
+  assert.doesNotMatch(rowsText(await instanceRows(runtimeInfo())), /回退/, "常规目录不提回退");
+});
+
+test("a daemon built from another version earns a caution row naming both", async () => {
+  const rows = await instanceRows(withInstance(runtimeInfo(), { version: "0.2.9" }));
+  const caution = rows.find(([key]) => key === "注意" || /注意/.test(key));
+  assert.ok(caution, "版本不一致要有一行「注意」");
+  assert.match(caution.join(" "), /0\.3\.0/, "面板自己的版本");
+  assert.match(caution.join(" "), /0\.2\.9/, "守护进程的版本");
+  assert.equal((await instanceRows(runtimeInfo())).some(([key]) => /注意/.test(key)), false, "版本一致就不添这一行");
+});
+
+test("renderInfoGroups paints the groups as text content, one block per group", async () => {
+  const { infoGroups, renderInfoGroups } = await import("../view.mjs");
+  // 够用的假 DOM：只记谁被画上去，够验证「文字经 textContent、一组一块」
+  const fakeElement = (tag) => {
+    const node = {
+      tag,
+      className: "",
+      textContent: "",
+      children: [],
+      replaced: [],
+      append(...kids) {
+        node.children.push(...kids.filter((kid) => kid != null));
+      },
+      replaceChildren(...kids) {
+        node.replaced = kids;
+      },
+    };
+    return node;
+  };
+  globalThis.document = { createElement: fakeElement };
+  try {
+    const groups = infoGroups(runtimeInfo());
+    const host = fakeElement("section");
+    renderInfoGroups(host, groups);
+    assert.equal(host.replaced.length, groups.length, "一组一个块，重画先清空");
+    const texts = (node) => [
+      ...(node.textContent ? [node.textContent] : []),
+      ...(node.children ?? []).flatMap(texts),
+      ...(node.replaced ?? []).flatMap(texts),
+    ];
+    const painted = texts(host).join("\n");
+    for (const title of ["版本与构建", "主机", "实例（守护进程）"]) assert.ok(painted.includes(title), `画上去要有「${title}」`);
+    for (const sample of ["4242", "macmini", "192.168.1.23", "16.0 GiB"]) assert.ok(painted.includes(sample), `画上去要有 ${sample}`);
+  } finally {
+    delete globalThis.document;
+  }
+});

@@ -68,6 +68,9 @@ function parseJson(text) {
 /** 最近一次状态（`GET /api/status`）。 */
 export const getStatus = () => call("/api/status");
 
+/** 运行时信息（`GET /api/info`）：构建、主机与守护进程实例元数据。 */
+export const getInfo = () => call("/api/info");
+
 /**
  * 历史数据（`GET /api/history?from=…&to=…`），按时间升序。
  * @param number from 区间起点（Unix 毫秒）

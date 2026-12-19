@@ -175,6 +175,122 @@ export function eventTable(events) {
   };
 }
 
+const infoKnown = (value) => value == null || value === "" ? "未知" : String(value);
+
+function infoOs(host) {
+  if (host.os_name && host.kernel) return `${host.os_name}（内核 ${host.kernel}）`;
+  if (host.os_name) return host.os_name;
+  if (host.kernel) return `未知（内核 ${host.kernel}）`;
+  return "未知";
+}
+
+function infoOsLabel(os) {
+  return { macos: "macOS", linux: "Linux", windows: "Windows" }[os] ?? infoKnown(os);
+}
+
+function infoHttp(http) {
+  let text = !http.enabled
+    ? "关闭"
+    : http.listening
+      ? `开（${http.listen}，监听中）`
+      : `开（${http.listen}，没在监听：端口被占用？）`;
+  if (http.overridden) text += "，修改未写回";
+  return text;
+}
+
+function shellQuote(path) {
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(path)
+    ? path
+    : `'${path.replaceAll("'", "'\\''")}'`;
+}
+
+function infoRuntimeDir(instance) {
+  return instance.runtime_dir_is_fallback
+    ? `${instance.runtime_dir}（回退，$XDG_RUNTIME_DIR 没设）`
+    : instance.runtime_dir;
+}
+
+function infoConfig(instance) {
+  return instance.config_path == null
+    ? "无（内置默认值）"
+    : `${instance.config_path}（${infoKnown(instance.config_source)}）`;
+}
+
+function infoConnectCommand(instance) {
+  if (instance.runtime_dir_is_fallback) return "resguard tui";
+  return `XDG_RUNTIME_DIR=${shellQuote(instance.runtime_dir)} resguard tui`;
+}
+
+function infoHostRows(host) {
+  const rows = [
+    ["主机名", infoKnown(host.hostname)],
+    ["操作系统", infoOs(host)],
+    ["架构", infoKnown(host.arch)],
+    ["CPU 型号", infoKnown(host.cpu_model)],
+    ["逻辑核数", infoKnown(host.cpu_logical)],
+    ["物理核数", infoKnown(host.cpu_physical)],
+    ["物理内存", host.mem_total == null ? "未知" : formatBytes(host.mem_total)],
+  ];
+  if (host.ips?.length) {
+    rows.push(...host.ips.map(({ interface: name, address }) => [`IP 地址（${infoKnown(name)}）`, infoKnown(address)]));
+  } else {
+    rows.push(["IP 地址", host.ips_unavailable ? `取不到（${host.ips_unavailable}）` : "无符合条件的地址"]);
+  }
+  return rows;
+}
+
+function infoInstanceRows(build, instance) {
+  const rows = [
+    ["状态", "运行中"],
+    ["版本", infoKnown(instance.version)],
+    ["构建类型", infoKnown(instance.profile)],
+    ["PID", infoKnown(instance.pid)],
+    ["启动时间", infoKnown(instance.started_at_ms == null ? null : formatTime(instance.started_at_ms))],
+    ["工作目录", infoKnown(instance.cwd)],
+    ["运行时目录", infoRuntimeDir(instance)],
+    ["Socket", infoKnown(instance.socket_path)],
+    ["配置文件", infoConfig(instance)],
+    ["HTTP 面板", infoHttp(instance.http)],
+    ["数据目录", infoKnown(instance.data_dir)],
+    ["连接命令", infoConnectCommand(instance)],
+  ];
+  if (instance.version !== build.version) {
+    rows.push(["注意", `守护进程版本 ${infoKnown(instance.version)} 与本命令 ${infoKnown(build.version)} 不同，可能是升级后没有重启`]);
+  }
+  return rows;
+}
+
+/** 运行时信息的三组键值，纯函数便于 Node 测试与网页复用。 */
+export function infoGroups(info) {
+  const { build, host, instance } = info;
+  return [
+    {
+      title: "版本与构建",
+      rows: [["版本", infoKnown(build.version)], ["构建类型", infoKnown(build.profile)], ["目标", `${infoKnown(build.arch)}（${infoOsLabel(build.os)}）`]],
+    },
+    { title: "主机", rows: infoHostRows(host) },
+    { title: "实例（守护进程）", rows: infoInstanceRows(build, instance) },
+  ];
+}
+
+/** 把运行时信息画成安全的文本行：所有值都经过 textContent，不解释守护进程返回的 HTML。 */
+export function renderInfoGroups(container, groups) {
+  const group = ({ title, rows }) => el(
+    "section",
+    "panel",
+    null,
+    el("h3", "", title),
+    el("div", "info-rows", null, ...rows.map(([key, value]) => el(
+      "div",
+      "info-row",
+      null,
+      el("span", "info-key", key),
+      el("span", "info-value", value),
+    ))),
+  );
+  container.replaceChildren(...groups.map(group));
+}
+
 /** CPU 图的图例，与 TUI 相同的四项。`colors` 里有 `machine`、`own`、`reference` 三个颜色。 */
 export function cpuLegend(colors) {
   return [

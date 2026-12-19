@@ -102,3 +102,14 @@ test("a port that answers something else, an empty error and a port nobody answe
   });
   await assert.rejects(getStatus(), { message: "连不上守护进程（Failed to fetch）。HTTP 接口开着吗？" });
 });
+
+test("getInfo reads the runtime info route with GET and hands the body back", async () => {
+  const { getInfo } = await import("../api.mjs");
+  const payload = { build: { version: "0.3.0" }, host: { cpu_logical: 10 }, instance: { pid: 4242 } };
+  const calls = stubFetch(() => jsonResponse(200, payload));
+  assert.deepEqual(await getInfo(), payload);
+  assert.deepEqual(
+    calls.map(({ url, init }) => [init?.method ?? "GET", url]),
+    [["GET", "/api/info"]],
+  );
+});

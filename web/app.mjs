@@ -3,7 +3,7 @@
 // 要真的浏览器，不在 Node 里测（执行约定第五条）：页面里的元素名与这里的 `byId` 对得上，
 // 由 page.test.mjs 核对；其余靠守护进程的集成测试与人工检查（Task 43）。
 
-import { getEvents, getHistory, getStatus, setControl, setHttp, setMemory, setSchedule } from "./api.mjs";
+import { getEvents, getHistory, getInfo, getStatus, setControl, setHttp, setMemory, setSchedule } from "./api.mjs";
 import { mountChart } from "./chart.mjs";
 import { exportFileName, historyCsv } from "./csv.mjs";
 import { coresTitle, renderCores } from "./cores.mjs";
@@ -17,6 +17,8 @@ import {
   cpuTable,
   eventTable,
   httpControlText,
+  infoGroups,
+  renderInfoGroups,
   memoryBand,
   memoryControlText,
   memoryTable,
@@ -407,6 +409,31 @@ function bindSettingsModal() {
   });
 }
 
+/** 每次打开只读一次；重新打开时只接收这一次的应答，避免较慢的旧请求覆盖新内容。 */
+function bindInfoModal() {
+  const modal = byId("info-modal");
+  const opener = byId("show-info");
+  const content = byId("info-content");
+  const requests = latestRequests();
+  opener.addEventListener("click", () => {
+    content.textContent = "正在读取…";
+    content.setAttribute("aria-busy", "true");
+    modal.showModal();
+    requests.send(getInfo, (info) => {
+      renderInfoGroups(content, infoGroups(info));
+      content.setAttribute("aria-busy", "false");
+    }, (error) => {
+      content.textContent = `取运行时信息失败：${error.message}`;
+      content.setAttribute("aria-busy", "false");
+    });
+  });
+  byId("info-close").addEventListener("click", () => modal.close());
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) modal.close();
+  });
+  modal.addEventListener("close", () => opener.focus());
+}
+
 /** 系统主题换了（浅色 ↔ 暗色）：图的颜色是建图时定的，拆掉重建。 */
 function redrawInNewTheme() {
   if (!charts) return;
@@ -418,6 +445,7 @@ function redrawInNewTheme() {
 
 function bind() {
   bindSettingsModal();
+  bindInfoModal();
   byId("toggle").addEventListener("click", toggleControl);
   byId("target-up").addEventListener("click", () => nudge(1));
   byId("target-down").addEventListener("click", () => nudge(-1));
