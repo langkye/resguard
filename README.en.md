@@ -196,7 +196,6 @@ Most documentation is written in Chinese ([docs index](docs/README.md)):
 - [Architecture](docs/architecture.md) — modules, data flow, control loops (diagrams 1–4)
 - [Development guide](docs/DEVELOPMENT.md) — toolchain, build & test, running the daemon, API examples
 - [Roadmap](docs/roadmap.md) — workflow stages and entry conditions (diagram 5)
-- [Design spec](docs/superpowers/specs/2026-12-14-resguard-design.md) — full design and decision log (Chinese)
 
 ## Community
 

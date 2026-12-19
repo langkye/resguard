@@ -192,7 +192,6 @@ http_listen = "127.0.0.1:7788"
 - [架构说明](docs/architecture.md) —— 模块划分、数据流、控制回路（含架构图 图1–图4）
 - [开发指南](docs/DEVELOPMENT.md) —— 环境准备、编译与测试、本地运行 daemon、API 示例与常见问题
 - [技术路线图](docs/roadmap.md) —— 工作流阶段与进入条件（图5）
-- [设计规格](docs/superpowers/specs/2026-12-14-resguard-design.md) —— 完整设计与决策记录
 
 ## 社区
 
