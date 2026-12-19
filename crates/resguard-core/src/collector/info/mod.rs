@@ -119,10 +119,8 @@ fn interface_addresses() -> Result<Vec<IpAddress>, String> {
                 match family {
                     libc::AF_INET => {
                         // SAFETY: sa_family == AF_INET 时按 sockaddr_in 读是合法的。
-                        let octets =
-                            unsafe { (*(addr as *const libc::sockaddr_in)).sin_addr.s_addr }
-                                .to_be_bytes();
-                        let ip = Ipv4Addr::from(octets);
+                        let ip =
+                            ipv4_from_sockaddr(unsafe { &*(addr as *const libc::sockaddr_in) });
                         if !ip.is_loopback() && !ip.is_unspecified() {
                             push_unique(&mut out, &interface, ip.to_string());
                         }
@@ -145,6 +143,10 @@ fn interface_addresses() -> Result<Vec<IpAddress>, String> {
     // SAFETY: 与 getifaddrs 配对释放；之后不再碰链表。
     unsafe { libc::freeifaddrs(head) };
     Ok(out)
+}
+
+fn ipv4_from_sockaddr(addr: &libc::sockaddr_in) -> Ipv4Addr {
+    Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr).to_be_bytes())
 }
 
 fn push_unique(list: &mut Vec<IpAddress>, interface: &str, address: String) {
@@ -298,6 +300,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ipv4_sockaddr_keeps_network_order_octets() {
+        // SAFETY: sockaddr_in is a plain C address struct; zero is a valid empty value,
+        // and the test sets the only field read by ipv4_from_sockaddr.
+        let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        addr.sin_addr.s_addr = u32::from_ne_bytes([192, 168, 31, 239]);
+        assert_eq!(ipv4_from_sockaddr(&addr), Ipv4Addr::new(192, 168, 31, 239));
     }
 
     #[test]
