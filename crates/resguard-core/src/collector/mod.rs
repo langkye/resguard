@@ -1,6 +1,7 @@
 //! 采集：每 1 秒产出一条 `Snapshot`。Linux 走 `/proc`，macOS 走 sysctl / mach。
 
 pub mod delta;
+pub mod info;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
