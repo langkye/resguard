@@ -34,38 +34,32 @@
   <text x="816" y="123" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="end">WORKERS · DUTY CYCLE</text>
   <text x="476" y="154" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5">BELOW TARGET</text>
   <text x="816" y="154" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="end">ON TARGET</text>
-    <rect x="476" y="172" width="145" height="84" fill="#303030" fill-opacity="0.35"/>
-    <path d="M 476 256 L 476 246 Q 476 243 479 243 L 493 243 Q 496 243 496 246 L 496 256 Z" fill="#338ced"/>
-    <path d="M 501 256 L 501 239 Q 501 236 504 236 L 518 236 Q 521 236 521 239 L 521 256 Z" fill="#338ced"/>
-    <path d="M 526 256 L 526 250 Q 526 247 529 247 L 543 247 Q 546 247 546 250 L 546 256 Z" fill="#338ced"/>
-    <path d="M 551 256 L 551 242 Q 551 239 554 239 L 568 239 Q 571 239 571 242 L 571 256 Z" fill="#338ced"/>
-    <path d="M 576 256 L 576 252 Q 576 249 579 249 L 593 249 Q 596 249 596 252 L 596 256 Z" fill="#338ced"/>
-    <path d="M 601 256 L 601 248 Q 601 245 604 245 L 618 245 Q 621 245 621 248 L 621 256 Z" fill="#338ced"/>
-    <path d="M 476 172 L 476 164 Q 476 160 480 160 L 492 160 Q 496 160 496 164 L 496 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 501 172 L 501 164 Q 501 160 505 160 L 517 160 Q 521 160 521 164 L 521 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 526 172 L 526 164 Q 526 160 530 160 L 542 160 Q 546 160 546 164 L 546 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 551 172 L 551 164 Q 551 160 555 160 L 567 160 Q 571 160 571 164 L 571 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 576 172 L 576 164 Q 576 160 580 160 L 592 160 Q 596 160 596 164 L 596 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 601 172 L 601 164 Q 601 160 605 160 L 617 160 Q 621 160 621 164 L 621 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <rect x="671" y="172" width="145" height="84" fill="#303030" fill-opacity="0.35"/>
-    <path d="M 671 256 L 671 246 Q 671 243 674 243 L 688 243 Q 691 243 691 246 L 691 256 Z" fill="#338ced"/>
-    <path d="M 671 241 L 671 175 Q 671 172 674 172 L 688 172 Q 691 172 691 175 L 691 241 Z" fill="#e76624"/>
-    <path d="M 696 256 L 696 239 Q 696 236 699 236 L 713 236 Q 716 236 716 239 L 716 256 Z" fill="#338ced"/>
-    <path d="M 696 234 L 696 175 Q 696 172 699 172 L 713 172 Q 716 172 716 175 L 716 234 Z" fill="#e76624"/>
-    <path d="M 721 256 L 721 250 Q 721 247 724 247 L 738 247 Q 741 247 741 250 L 741 256 Z" fill="#338ced"/>
-    <path d="M 721 245 L 721 175 Q 721 172 724 172 L 738 172 Q 741 172 741 175 L 741 245 Z" fill="#e76624"/>
-    <path d="M 746 256 L 746 242 Q 746 239 749 239 L 763 239 Q 766 239 766 242 L 766 256 Z" fill="#338ced"/>
-    <path d="M 746 237 L 746 175 Q 746 172 749 172 L 763 172 Q 766 172 766 175 L 766 237 Z" fill="#e76624"/>
-    <path d="M 771 256 L 771 252 Q 771 249 774 249 L 788 249 Q 791 249 791 252 L 791 256 Z" fill="#338ced"/>
-    <path d="M 771 247 L 771 175 Q 771 172 774 172 L 788 172 Q 791 172 791 175 L 791 247 Z" fill="#e76624"/>
-    <path d="M 796 256 L 796 248 Q 796 245 799 245 L 813 245 Q 816 245 816 248 L 816 256 Z" fill="#338ced"/>
-    <path d="M 796 243 L 796 175 Q 796 172 799 172 L 813 172 Q 816 172 816 175 L 816 243 Z" fill="#e76624"/>
-    <path d="M 671 172 L 671 164 Q 671 160 675 160 L 687 160 Q 691 160 691 164 L 691 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 696 172 L 696 164 Q 696 160 700 160 L 712 160 Q 716 160 716 164 L 716 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 721 172 L 721 164 Q 721 160 725 160 L 737 160 Q 741 160 741 164 L 741 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 746 172 L 746 164 Q 746 160 750 160 L 762 160 Q 766 160 766 164 L 766 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 771 172 L 771 164 Q 771 160 775 160 L 787 160 Q 791 160 791 164 L 791 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
-    <path d="M 796 172 L 796 164 Q 796 160 800 160 L 812 160 Q 816 160 816 164 L 816 172 Z" fill="none" stroke="#474747" stroke-width="1.25"/>
+    <clipPath id="cpu-clip-l"><rect x="476.75" y="160.75" width="143.5" height="94.5" rx="7.25"/></clipPath>
+    <g clip-path="url(#cpu-clip-l)">
+      <path d="M 479 256 L 479 246 Q 479 243 482 243 L 495 243 Q 498 243 498 246 L 498 256 Z" fill="#338ced"/>
+      <path d="M 503 256 L 503 239 Q 503 236 506 236 L 519 236 Q 522 236 522 239 L 522 256 Z" fill="#338ced"/>
+      <path d="M 527 256 L 527 250 Q 527 247 530 247 L 543 247 Q 546 247 546 250 L 546 256 Z" fill="#338ced"/>
+      <path d="M 551 256 L 551 242 Q 551 239 554 239 L 567 239 Q 570 239 570 242 L 570 256 Z" fill="#338ced"/>
+      <path d="M 575 256 L 575 252 Q 575 249 578 249 L 591 249 Q 594 249 594 252 L 594 256 Z" fill="#338ced"/>
+      <path d="M 599 256 L 599 248 Q 599 245 602 245 L 615 245 Q 618 245 618 248 L 618 256 Z" fill="#338ced"/>
+    </g>
+    <rect x="476" y="160" width="145" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
+    <clipPath id="cpu-clip-r"><rect x="671.75" y="160.75" width="143.5" height="94.5" rx="7.25"/></clipPath>
+    <g clip-path="url(#cpu-clip-r)">
+      <path d="M 674 256 L 674 246 Q 674 243 677 243 L 690 243 Q 693 243 693 246 L 693 256 Z" fill="#338ced"/>
+      <path d="M 674 241 L 674 175 Q 674 172 677 172 L 690 172 Q 693 172 693 175 L 693 241 Z" fill="#e76624"/>
+      <path d="M 698 256 L 698 239 Q 698 236 701 236 L 714 236 Q 717 236 717 239 L 717 256 Z" fill="#338ced"/>
+      <path d="M 698 234 L 698 175 Q 698 172 701 172 L 714 172 Q 717 172 717 175 L 717 234 Z" fill="#e76624"/>
+      <path d="M 722 256 L 722 250 Q 722 247 725 247 L 738 247 Q 741 247 741 250 L 741 256 Z" fill="#338ced"/>
+      <path d="M 722 245 L 722 175 Q 722 172 725 172 L 738 172 Q 741 172 741 175 L 741 245 Z" fill="#e76624"/>
+      <path d="M 746 256 L 746 242 Q 746 239 749 239 L 762 239 Q 765 239 765 242 L 765 256 Z" fill="#338ced"/>
+      <path d="M 746 237 L 746 175 Q 746 172 749 172 L 762 172 Q 765 172 765 175 L 765 237 Z" fill="#e76624"/>
+      <path d="M 770 256 L 770 252 Q 770 249 773 249 L 786 249 Q 789 249 789 252 L 789 256 Z" fill="#338ced"/>
+      <path d="M 770 247 L 770 175 Q 770 172 773 172 L 786 172 Q 789 172 789 175 L 789 247 Z" fill="#e76624"/>
+      <path d="M 794 256 L 794 248 Q 794 245 797 245 L 810 245 Q 813 245 813 248 L 813 256 Z" fill="#338ced"/>
+      <path d="M 794 243 L 794 175 Q 794 172 797 172 L 810 172 Q 813 172 813 175 L 813 243 Z" fill="#e76624"/>
+    </g>
+    <rect x="671" y="160" width="145" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
     <line x1="468" y1="172" x2="824" y2="172" stroke="#9c9c9c" stroke-width="1.5" stroke-dasharray="5 4"/>
   <text x="646" y="166" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="middle">TARGET</text>
     <line x1="629" y1="214" x2="661" y2="214" stroke="#9c9c9c" stroke-width="1.5" marker-end="url(#arr)"/>
