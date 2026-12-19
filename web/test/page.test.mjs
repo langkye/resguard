@@ -52,11 +52,16 @@ test("filters sit between cores and the cpu chart", () => {
   );
 });
 
-test("settings view holds cpu, memory, http groups; notice stays outside both views", () => {
+test("the events title reads 事件（倒序）and the old wording is gone", () => {
+  assert.ok(page.includes('id="events-title">事件（倒序）</h2>'), "事件区标题写「事件（倒序）」");
+  assert.equal(page.includes("新的在前"), false, "旧措辞已清出页面");
+});
+
+test("settings groups live in one modal dialog; notice stays outside main; no show toggle", () => {
   for (const id of [
-    "view-dash",
-    "view-settings",
-    "show-dash",
+    "settings-modal",
+    "settings-title",
+    "settings-close",
     "show-settings",
     "memory-toggle",
     "memory-state",
@@ -68,11 +73,34 @@ test("settings view holds cpu, memory, http groups; notice stays outside both vi
   ]) {
     assert.equal(pageIds().filter((x) => x === id).length, 1, `id=${id} 恰好一个`);
   }
-  assert.ok(page.indexOf('id="notice"') < page.indexOf('id="view-dash"'), "notice 在视图外");
+  // 弹窗盖着仪表盘，回到仪表盘不需要按钮：「展示」随双视图一起退场
+  assert.equal(page.includes("展示"), false, "「展示」按钮已移除");
+  assert.equal(page.includes("show-dash"), false, "show-dash 已移除");
+  assert.ok(page.indexOf('id="notice"') < page.indexOf("<main>"), "notice 在主内容之外");
 });
 
-test("the app switches views with hidden and aria-pressed", () => {
-  for (const needle of ['view-dash", ', "aria-pressed", "switchView"]) {
+test("the settings dialog is a real modal layered over the dashboard", () => {
+  assert.ok(
+    page.indexOf('id="settings-modal"') > page.indexOf("</main>"),
+    "弹窗在 main 之外：盖在仪表盘上，不是页面里的一块",
+  );
+  assert.ok(
+    page.includes(
+      '<dialog id="settings-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">',
+    ),
+    "弹窗是模态对话框：role、aria-modal、aria-labelledby 都在",
+  );
+  assert.match(
+    page,
+    /id="show-settings"[^>]*aria-haspopup="dialog"/,
+    "页首入口说明自己开的是弹窗",
+  );
+});
+
+test("the app opens the settings dialog on top of the live dashboard", () => {
+  for (const needle of ['byId("show-settings")', 'byId("settings-modal")', "showModal", "close()"]) {
     assert.ok(app.includes(needle), `app.mjs 应包含 ${needle}`);
   }
+  assert.equal(app.includes("switchView"), false, "双视图切换没了");
+  assert.equal(app.includes("show-dash"), false, "show-dash 的接线没了");
 });

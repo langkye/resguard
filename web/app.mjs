@@ -44,8 +44,6 @@ let state = {
   window: DEFAULT_WINDOW,
   /** 自己填的固定区间 `{ from, to }`；跟着时间走的时间窗下是 `null`。 */
   range: null,
-  /** 现在显示的是哪个视图：`dash` 展示，`settings` 配置（规格 §4.1）。 */
-  view: "dash",
   cpuAsTable: false,
   memoryAsTable: false,
 };
@@ -130,7 +128,7 @@ function renderControl(control) {
   byId("target-up").disabled = !control || nextTarget(control.target_cpu, 1) === null;
 }
 
-/** 设置视图的内存组：按钮换文案，目标步进与状态行一并刷新。 */
+/** 设置弹窗的内存组：按钮换文案，目标步进与状态行一并刷新。 */
 function renderMemory(memory) {
   byId("memory-toggle").disabled = !memory;
   byId("memory-toggle").textContent = memory?.enabled ? "关闭内存维持" : "开启内存维持";
@@ -143,7 +141,7 @@ function renderMemory(memory) {
   byId("memory-state").textContent = memory ? memoryControlText(memory) : "—";
 }
 
-/** 设置视图的 HTTP 组：按钮换文案，状态行念开关与监听地址。 */
+/** 设置弹窗的 HTTP 组：按钮换文案，状态行念开关与监听地址。 */
 function renderHttp(http) {
   byId("http-toggle").disabled = !http;
   byId("http-toggle").textContent = http?.enabled ? "关闭 HTTP" : "开启 HTTP";
@@ -283,7 +281,7 @@ function nudgeMemory(step) {
   if (target != null) return sendMemory({ target_percent: target });
 }
 
-/** HTTP 开关：关掉后本页面也跟着失联，恢复路径在设置视图里常驻警示。 */
+/** HTTP 开关：关掉后本页面也跟着失联，恢复路径在设置弹窗里常驻警示。 */
 async function toggleHttp() {
   const http = state.status?.http;
   if (!http) return;
@@ -365,21 +363,16 @@ function toggleTable(kind) {
   renderHistory();
 }
 
-/** 两个视图的容器 id：切换只改 hidden 与 aria-pressed（规格 §4.3：不重建状态）。 */
-const VIEW_IDS = { dash: "view-dash", settings: "view-settings" };
-
-/** 换视图：hidden 的视图照常被定时刷新更新，切回来就是新数据。 */
-function switchView(view) {
-  if (state.view === view) return;
-  set({ view });
-  renderView();
-}
-
-function renderView() {
-  for (const [name, id] of Object.entries(VIEW_IDS)) {
-    byId(id).hidden = state.view !== name;
-    byId(`show-${name}`).setAttribute("aria-pressed", String(state.view === name));
-  }
+/** 设置弹窗的接线：入口点开；Esc、点遮罩、「关闭」都能收掉。焦点进出交给 dialog 元素：
+ * 打开时进弹窗，关闭时浏览器把焦点还给触发按钮。仪表盘在弹窗开着时照常刷新。 */
+function bindSettingsModal() {
+  const modal = byId("settings-modal");
+  byId("show-settings").addEventListener("click", () => modal.showModal());
+  byId("settings-close").addEventListener("click", () => modal.close());
+  // 点在弹窗内容之外（::backdrop 上）也当关闭：这样的点击事件落在 dialog 元素自己身上
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) modal.close();
+  });
 }
 
 /** 系统主题换了（浅色 ↔ 暗色）：图的颜色是建图时定的，拆掉重建。 */
@@ -392,8 +385,7 @@ function redrawInNewTheme() {
 }
 
 function bind() {
-  byId("show-dash").addEventListener("click", () => switchView("dash"));
-  byId("show-settings").addEventListener("click", () => switchView("settings"));
+  bindSettingsModal();
   byId("toggle").addEventListener("click", toggleControl);
   byId("target-up").addEventListener("click", () => nudge(1));
   byId("target-down").addEventListener("click", () => nudge(-1));
@@ -420,7 +412,6 @@ async function start() {
     mountCharts();
   }
   renderPresets();
-  renderView();
   renderStatus();
   bind();
   // 等第一轮取完再起定时器。取不到不算失败：HTTP 接口还开着而守护进程已经不在时就是这样，页面要留着报错
