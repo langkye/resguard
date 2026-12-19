@@ -1,72 +1,55 @@
-# ResGuard logo 定稿交付报告
+# ResGuard logo 定稿交付报告（一体版）
 
-日期：2026-12-19。选定方向：round3 J，蓝 → 紫 → 橙渐变外砖、深色内衬、白色 RG 与橙色下划线。主稿采用 round3 已修正 G 横笔位置的版本。紫色仅用于 logo / 图标资产；本轮未修改产品 UI 的蓝橙 token。
-
-本轮完成定稿资产导出与实际渲染验证。16px 推荐方案 a「紧凑 RG」，已用于默认 16px PNG 和 favicon；方案 b「蓝橙硬分割 R」完整保留供用户比较。两版最终采用哪一个、社交图文字样式及 tagline，仍由用户验收确认。
+日期：2026-12-19（初稿定稿轮；本版为同日应用轮更新）。最终形态：round3 概念 J 的三色渐变外砖（蓝 → 紫 → 橙 135°）+ 深色内衬 + **JetBrains Mono SemiBold 白色 RG 与橙色终端下划线**（一体版）；产品名「ResGuard_」与 tagline「hold the line」以 JetBrains Mono 轮廓路径排字（条目 18 用户裁定：字体选 JetBrains Mono，砖内 RG_ 同步换 JB 字形）。16px/favicon 已定案 **b 蓝橙硬分割 R**。紫色仅用于 logo / 图标资产；产品 UI 面板 token 仍为蓝+橙双色，本轮未动产品代码与 README.md。
 
 ## 交付清单
 
-所有路径均相对于本报告所在目录。
+路径均相对本目录。
 
 | 类别 | 文件与用途 |
 | --- | --- |
-| J 主稿 | [j-final.svg](src/j-final.svg)、[深色变体](src/j-final-dark.svg)，256×256 viewBox |
-| 16px 方案 a | [紧凑 RG](src/j-16-compact.svg)、[深色](src/j-16-compact-dark.svg)，为 16px 新绘 |
-| 16px 方案 b | [硬分割 R](src/j-16-flat.svg)、[深色](src/j-16-flat-dark.svg)，保留 round3 降级形态 |
-| 默认 PNG | `png/j-{1024,512,256,128,64,32,16}.png`，深色对应 `-dark.png`，共 14 张 |
-| 16px 对比 PNG | `png/j-16-compact.png`、`png/j-16-compact-dark.png`、`png/j-16-flat.png`、`png/j-16-flat-dark.png`，共 4 张 |
-| favicon | [16px PNG](favicon/favicon-16.png)、[32px PNG](favicon/favicon-32.png)、[双图 ICO](favicon/favicon.ico) |
-| 社交预览 | [浅底 1280×640](social/social-preview-1280x640.png)、[深底 1280×640](social/social-preview-1280x640-dark.png)，及 [浅底 SVG](src/social-preview.svg)、[深底 SVG](src/social-preview-dark.svg) |
+| J 主稿（一体版） | [j-final.svg](src/j-final.svg)、[深色变体](src/j-final-dark.svg)，256×256 viewBox |
+| 16px（定案 b） | [j-16.svg 源](src/j-16-flat.svg)（文件名 j-16-flat，即 b 方案源）、[深色](src/j-16-flat-dark.svg)；默认 PNG `png/j-16.png` / `j-16-dark.png` 与 `j-16-flat*.png` 字节相同 |
+| 16px 对照（a 版保留） | [j-16-compact.svg](src/j-16-compact.svg)、[深色](src/j-16-compact-dark.svg)、`png/j-16-compact*.png`——按裁定保留为对照文件，不再作默认 |
+| 默认 PNG | `png/j-{1024,512,256,128,64,32}.png` + 对应 `-dark.png`（一体版主稿重导出，12 张）+ 上述 16px 四张 |
+| favicon | [favicon-16.png](favicon/favicon-16.png)（=b flat 字节）、[favicon-32.png](favicon/favicon-32.png)（=一体版 32px 渲染）、[favicon.ico](favicon/favicon.ico)（16+32 双成员） |
+| 社交预览 | [浅底 1280×640](social/social-preview-1280x640.png)、[深底](social/social-preview-1280x640-dark.png)、[浅底 SVG](src/social-preview.svg)、[深底 SVG](src/social-preview-dark.svg) |
 | README 页头参考 | [HTML](readme-header/readme-header.html)、[几何 SVG](readme-header/readme-header.svg)、[832×280 渲染截图](readme-header/readme-header-mock.png)、[snippet 草稿](readme-header/readme-snippet.md) |
-| 验证证据 | [像素记录 JSON](verification/pixel-validation.json)、[16px 字符网格](verification/ascii-16px.txt)、[两版对比 HTML](verification/16px-comparison.html)、[对比截图](verification/16px-comparison.png) |
+| 验证证据 | [像素记录 JSON](verification/pixel-validation.json)（145 探针 + 字节断言，0 失败）、[16px 字符网格](verification/ascii-16px.txt)（a/b 各主深对照，b 为默认） |
 
-图标 PNG 为 RGBA，四个外角透明；社交图与页头截图为不透明 RGB。深色变体沿用 round3 调色：蓝 `#338ced`、紫 `#8e5cf6`、橙 `#e76624`、内衬 `#191919`；主版蓝 `#257de0`、紫 `#8e5cf6`、橙 `#f47230`、内衬 `#0b0b0b`。RG 为 `#efefef`。
+图标 PNG 为 RGBA、四角透明；社交图与页头为不透明 RGB。调色：主版蓝 `#257de0`、紫 `#8e5cf6`、橙 `#f47230`、内衬 `#0b0b0b`、下划线/强调 `#f47230`；深色变体 `#338ced` / `#8e5cf6` / `#e76624`、内衬 `#191919`、强调 `#e76624`；字母 `#efefef`。
+
+## 字体记录（含许可核对过程）
+
+产品名、tagline、砖内字母全部使用 **JetBrains Mono**（v2.304，官方 GitHub Release 下载核验）。取字重：产品名与砖内字母 SemiBold(600)，tagline Italic(400)。文字经 harfbuzz 整形（kern 开、liga/calt 关）后由 fontTools 提取轮廓并烘焙为绝对坐标 path——**SVG 内无 text 元素、不依赖任何字体文件、无外链或内嵌图像；仓库不提交任何字体文件**。字体文件仅存于构建机的 /tmp 暂存目录。
+
+许可核对过程（读实际文件，不凭记忆）：下载的 `JetBrainsMono-2.304.zip` 内含 `OFL.txt`，已读其全文开头——「Copyright 2020 The JetBrains Mono Project Authors（https://github.com/JetBrains/JetBrainsMono）」，字体按 **SIL Open Font License 1.1** 授权；再以 fontTools 读实际使用 TTF 的内嵌 name 表核对了 version（「Version 2.304」）、copyright 与 license 字段，两者一致。**字体版权归 © The JetBrains Mono Project Authors**（Philipp Nurullin、Konstantin Bulenkov 等）。OFL 1.1 允许随软件分发与嵌入转换后的轮廓，本仓库只含轮廓路径，无字体文件分发问题。排字来源：typography 对比轮（final-work/typography/，未跟踪）中协调者/用户已选定 JetBrains Mono 一体版。
+
+## 构图规格
+
+- 砖内字母：JB「RG」按 cap 高 72px 排（基线 y=164），墨迹右缘对齐 171；下划线橙块按规格 cap 的 34%/16%、间隙 8% → 24.48×11.52 @ (176.76, 152.48)，rx 2。深色变体同几何、换深色调色。
+- 社交图（1280×640）：JB 砖 256px @ (512,64)；产品名 cap 72px、基线 452、按墨迹居中 + 橙块（同规格）；tagline x 高 30.8px、基线 524 居中。tagline 文案「hold the line」已随字体裁定一并选定。
+- README 页头（832×280）：半尺寸砖 @ (352,24)；名称 cap 46px、基线 210；tagline x 高 20.3px、基线 246；白底。
 
 ## 实际渲染与逐尺寸校验
 
-使用本机已有 Playwright / Chromium，经仅绑定回环地址的 HTTP 服务读取 SVG。图标页按目标 CSS 像素尺寸放置图片，以 `scale=css`、透明背景截图，再用 Python 标准库解码 PNG、按整数坐标裁切；没有用大 PNG 缩小冒充小尺寸独立渲染，也没有安装软件或调用外部图像服务。
+Playwright/Chromium 实际渲染（回环 HTTP 服务；图标页透明背景、按目标 CSS 像素摆放），纯 Python 解码 PNG、整数坐标裁切；未用大图缩小冒充小尺寸渲染，未装系统软件。
 
-| 尺寸 | 实际渲染内容 | 校验结果 |
+| 尺寸 | 内容 | 校验 |
 | --- | --- | --- |
-| 1024×1024 | J 主稿、深色各一张 | 各 11 条探针通过 |
-| 512×512 | J 主稿、深色各一张 | 各 11 条探针通过 |
-| 256×256 | J 主稿、深色各一张 | 各 11 条探针通过 |
-| 128×128 | J 主稿、深色各一张 | 各 11 条探针通过 |
-| 64×64 | J 主稿、深色各一张 | 各 11 条探针通过 |
-| 32×32 | J 主稿、深色各一张 | 各 11 条探针通过；下划线用抗锯齿后的橙色分类 |
-| 16×16 方案 a | 紧凑 RG 主版、深色各一张 | 各 14 条探针通过；核对 R 竖笔/碗部/腿、G 弧/横笔及背景间隙 |
-| 16×16 方案 b | 硬分割 R 主版、深色各一张 | 各 8 条探针通过；核对白 R、蓝橙分区与透明角 |
+| 1024/512/256/128/64/32 × 浅/深 | 一体版主稿 12 张（任务文本写「共 8 张」，按其列举的 6 尺寸 × 浅/深实为 12 张，全数导出） | 每张 10 项探针：四角 alpha=0、内衬、双渐变点、**砖字母 R 竖笔**、**字母墨迹覆盖（按面积阈值缩放）**、下划线橙（32px 因块仅 3.06×1.44px 无全内部像素，改用抗锯齿橙色分类） |
+| 16×16 | b 方案（flat）主/深 | 字节同一断言（j-16 == j-16-flat），渲染与探针沿用定稿轮该变体的记录 |
+| 社交 ×2 | JB 排字一体版 | 各 8 项：背景、砖渐变蓝/紫、内衬、下划线、产品名墨迹覆盖（总量+三带）、tagline 覆盖 |
+| 页头 ×1 | JB 排字 | 5 项探针 |
 
-总计 **176 条图标探针，0 失败**。默认 `j-16.png` / `j-16-dark.png` 与对应 compact PNG 字节相同；favicon PNG 与默认 16px / 32px PNG 字节相同。
+合计 **145 条探针 + 5 条字节断言，0 失败**（明细见 [pixel-validation.json](verification/pixel-validation.json)）。favicon.ico 按标准打包 ICONDIR + 两个 ICONDIRENTRY + PNG 成员，反解析核对：图数 2、16 成员 = `j-16-flat` 字节（308 B）、32 成员 = 一体版 32px 渲染（1290 B），双成员与源 PNG **字节一致**。`j-16.png` / `j-16-dark.png` 与 `j-16-flat*.png` **字节相同**（定案 b 生效的直接证据）。
 
-社交图浅底和深底各检查 10 个颜色/笔画采样点及 2 项名称/tagline 墨迹覆盖数量；README 页头检查 5 个采样点。总计 **29 条构图探针，0 失败**。社交图源中的所有名称与 tagline 均为自制几何描边路径，没有 `<text>`、字体文件或外链图像依赖。名称只是构图内的项目名排字，本轮未新增独立 wordmark 资产。tagline 为 **hold the line**，属待验收草案。
+本轮验证中抓到并修复的坑，如实记录：首次图标截图的字母探针在 1024/512/256/128 四档失败，逐行游程比对发现竖笔位于 (45,58)、下划线位于 (185,154)——这是旧几何砖的特征坐标，即浏览器（持久化缓存）仍在渲染改名前的旧 `j-final.svg`（无 Cache-Control 时按 Last-Modified 启发式缓存，未回源验证）；磁盘与服务端文件当时均已是新内容。改用带查询串的 img 地址击穿缓存重截后 145 条全绿，并用「新旧字形位置区分探针」（JB R 竖笔 (403,420) 有墨、旧位 (443,420) 无墨）复核社交图同样为新渲染。此前一轮「4 条失败」的截图与裁切产物全部作废重做。
 
-ICO 以 Python 标准库打包 ICONDIR + 两个 ICONDIRENTRY + 原 PNG 数据；已反解析验证图数、尺寸、32-bit 条目、数据长度及与源 PNG 的字节一致性。16px 成员 676 字节，32px 成员 1325 字节。未进行真实浏览器 favicon 安装或操作系统图标集成测试。
-
-## 16px 两版对比与推荐
-
-![16px 两版对比](verification/16px-comparison.png)
-
-| 项目 | a：紧凑 RG | b：硬分割 R |
-| --- | --- | --- |
-| 保留内容 | RG 双字母、蓝紫橙渐变 | 单字母 R、蓝橙分区 |
-| 简化方式 | 去内衬和下划线，重新布置字母 | 去 G、去内衬和下划线，使用更粗的 R |
-| 实测依据 | R、G 的代表笔画像素均为白，字腔/间隙仍露出渐变；字符网格中可分开跟踪两字母 | R 主笔画与分区色采样均通过，轮廓更简单 |
-| 取舍 | 更接近 J 的身份特征，但两个字母占满有限像素，仍需真人按 1× 辨读 | 单字母更直接，但丢失 G 与紫色渐变 |
-
-推荐 **a**：像素证据支持保留 RG 两组笔画，且与主稿三色身份更连续。16px 不保留下划线，因为其橙色会与右下橙色背景相融；强行塞入会挤压字母空间。此推荐属于本轮设计判断，不能将采样通过等同于用户已确认可读；对比页同时展示原生 16px 和 8 倍像素放大，最终由用户验收选择。
-
-## 验证中发现并处理的问题
-
-- 初始社会预览名称的 SVG 圆弧指令漏写 x-axis-rotation，Chromium 在首个错误圆弧后截断路径。补齐参数后重新渲染；随后将小写 s 改为受控贝塞尔曲线，消除意外下探，并增加名称字距，避免相邻圆端相接。
-- 最初内联 logo 的提取逻辑遗漏 `<defs>`，导致社交图与页头的渐变外砖不显示。保留全部 SVG 内部内容、重命名渐变 ID 后重新渲染，蓝/紫采样通过。
-- 32px 的下划线仅约 3.25×1.25 像素，没有完全位于填充内部的像素；改用抗锯齿后的橙色分类，未声称像素等于纯橙色。
-- 初期部分 16px 探针落在开口或抗锯齿边界上；改用笔画内部、字腔及两字间隙。tagline 探针也按实际生成路径的 h 竖笔坐标修正。以上修正的是采样位置与验证口径，最终记录保存实测 RGB 与期望值。
+覆盖率探针只证明字形以正确颜色、位置、密度渲染；**不等价于审美或易读性结论**。渲染器单一（Chromium）；未做真实浏览器 favicon 安装、Dock/OS 图标或第二渲染器实测；产品名/tagline 的实际观感以协调者与用户目检为准。
 
 ## 使用边界与验收项
 
-README snippet 尚未写入根 README.md；它使用平台字体显示标题，而参考截图使用几何字形，两者排字效果不完全相同。GitHub 的头像/社交预览上传、产品 UI、CI、main 分支均不在本轮变更范围。池内 A–I 与 K 停用归档，round1–round3 草稿保留为未跟踪文件，不包含在本轮提交中。
-
-本轮只验证单一 Chromium 渲染器及所列像素采样，没有第二渲染器比对、屏幕阅读器检查、ICNS、真实 Dock 图标或浏览器标签页 favicon 实测。字体是本轮自制单线几何字形，并非经过专业字库打磨的字体。未以 Rust 构建/测试代替图形验证；本轮未修改产品代码。
-
-待用户/协调者验收：16px 最终选 a 或 b；社交图与页头的名称排字、留白、tagline 文案；整体审美与实际使用场景下的辨读。像素验证不替代这几项人工判断。
+- README snippet 未写入根 README.md，仍为首页改版轮的引用草稿（页头截图为几何轮廓排字，实际 README 用平台字体渲染标题，观感会有差别）。
+- GitHub 头像/社交预览上传、产品 UI、CI、main 分支不在本轮范围；typography/ 与 round1–3 草稿保持未跟踪。
+- 待验收：一体版整体目检（协调者/用户）、真实环境 favicon 效果；像素验证不替代以上人工判断。

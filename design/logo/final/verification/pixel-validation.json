@@ -1,8 +1,9 @@
 {
   "date": "2026-12-19",
-  "renderer": "Playwright Chromium, CSS-pixel screenshots; icons with transparent background",
-  "icon_probe_count": 176,
-  "composition_probe_count": 29,
+  "renderer": "Playwright Chromium, CSS-pixel screenshots; icons transparent, compositions opaque",
+  "icon_probe_count": 120,
+  "composition_probe_count": 19,
+  "byte_assert_count": 6,
   "failures": [],
   "probes": [
     {
@@ -35,28 +36,6 @@
     },
     {
       "asset": "png/j-1024.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          512,
-          512
-        ],
-        "rgba": [
-          11,
-          11,
-          11,
-          255
-        ]
-      },
-      "expected": [
-        11,
-        11,
-        11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-1024.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -74,50 +53,6 @@
         11,
         11,
         11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-1024.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          208,
-          480
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-1024.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          620,
-          544
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -167,11 +102,40 @@
     },
     {
       "asset": "png/j-1024.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          292,
+          512
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
+      "probe": "letters-coverage",
+      "actual": 41851,
+      "expected": ">= 11200",
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          792,
-          636
+          756,
+          633
         ],
         "rgba": [
           244,
@@ -217,28 +181,6 @@
     },
     {
       "asset": "png/j-512.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          256,
-          256
-        ],
-        "rgba": [
-          11,
-          11,
-          11,
-          255
-        ]
-      },
-      "expected": [
-        11,
-        11,
-        11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-512.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -256,50 +198,6 @@
         11,
         11,
         11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-512.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          104,
-          240
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-512.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          310,
-          272
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -349,11 +247,40 @@
     },
     {
       "asset": "png/j-512.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          146,
+          256
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
+      "probe": "letters-coverage",
+      "actual": 10329,
+      "expected": ">= 2800",
+      "passed": true
+    },
+    {
+      "asset": "png/j-512.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          396,
-          318
+          378,
+          316
         ],
         "rgba": [
           244,
@@ -399,28 +326,6 @@
     },
     {
       "asset": "png/j-256.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          128,
-          128
-        ],
-        "rgba": [
-          11,
-          11,
-          11,
-          255
-        ]
-      },
-      "expected": [
-        11,
-        11,
-        11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-256.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -438,50 +343,6 @@
         11,
         11,
         11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-256.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          52,
-          120
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-256.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          155,
-          136
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -531,11 +392,40 @@
     },
     {
       "asset": "png/j-256.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          73,
+          128
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
+      "probe": "letters-coverage",
+      "actual": 2738,
+      "expected": ">= 700",
+      "passed": true
+    },
+    {
+      "asset": "png/j-256.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          198,
-          159
+          189,
+          158
         ],
         "rgba": [
           244,
@@ -581,28 +471,6 @@
     },
     {
       "asset": "png/j-128.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          64,
-          64
-        ],
-        "rgba": [
-          11,
-          11,
-          11,
-          255
-        ]
-      },
-      "expected": [
-        11,
-        11,
-        11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-128.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -620,50 +488,6 @@
         11,
         11,
         11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-128.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          26,
-          60
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-128.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          78,
-          68
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -713,11 +537,40 @@
     },
     {
       "asset": "png/j-128.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          36,
+          64
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
+      "probe": "letters-coverage",
+      "actual": 709,
+      "expected": ">= 175",
+      "passed": true
+    },
+    {
+      "asset": "png/j-128.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          99,
-          80
+          94,
+          79
         ],
         "rgba": [
           244,
@@ -763,28 +616,6 @@
     },
     {
       "asset": "png/j-64.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          32,
-          32
-        ],
-        "rgba": [
-          11,
-          11,
-          11,
-          255
-        ]
-      },
-      "expected": [
-        11,
-        11,
-        11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-64.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -802,50 +633,6 @@
         11,
         11,
         11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-64.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          13,
-          30
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-64.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          39,
-          34
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -895,10 +682,39 @@
     },
     {
       "asset": "png/j-64.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          18,
+          32
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
+      "probe": "letters-coverage",
+      "actual": 171,
+      "expected": ">= 43",
+      "passed": true
+    },
+    {
+      "asset": "png/j-64.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          50,
+          47,
           40
         ],
         "rgba": [
@@ -945,28 +761,6 @@
     },
     {
       "asset": "png/j-32.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          16,
-          16
-        ],
-        "rgba": [
-          11,
-          11,
-          11,
-          255
-        ]
-      },
-      "expected": [
-        11,
-        11,
-        11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-32.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -984,50 +778,6 @@
         11,
         11,
         11
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-32.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          6,
-          15
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-32.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          19,
-          17
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -1077,6 +827,35 @@
     },
     {
       "asset": "png/j-32.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          9,
+          16
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
+      "probe": "letters-coverage",
+      "actual": 35,
+      "expected": ">= 20",
+      "passed": true
+    },
+    {
+      "asset": "png/j-32.png",
       "probe": "underscore-AA-orange",
       "actual": [
         128,
@@ -1084,7 +863,7 @@
         30,
         255
       ],
-      "expected": "red > blue + 60; red > green + 40",
+      "expected": "red>blue+60; red>green+40",
       "passed": true
     },
     {
@@ -1117,28 +896,6 @@
     },
     {
       "asset": "png/j-1024-dark.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          512,
-          512
-        ],
-        "rgba": [
-          25,
-          25,
-          25,
-          255
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-1024-dark.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -1156,50 +913,6 @@
         25,
         25,
         25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-1024-dark.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          208,
-          480
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-1024-dark.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          620,
-          544
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -1249,11 +962,40 @@
     },
     {
       "asset": "png/j-1024-dark.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          292,
+          512
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
+      "probe": "letters-coverage",
+      "actual": 41851,
+      "expected": ">= 11200",
+      "passed": true
+    },
+    {
+      "asset": "png/j-1024-dark.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          792,
-          636
+          756,
+          633
         ],
         "rgba": [
           231,
@@ -1299,28 +1041,6 @@
     },
     {
       "asset": "png/j-512-dark.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          256,
-          256
-        ],
-        "rgba": [
-          25,
-          25,
-          25,
-          255
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-512-dark.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -1338,50 +1058,6 @@
         25,
         25,
         25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-512-dark.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          104,
-          240
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-512-dark.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          310,
-          272
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -1431,11 +1107,40 @@
     },
     {
       "asset": "png/j-512-dark.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          146,
+          256
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
+      "probe": "letters-coverage",
+      "actual": 10329,
+      "expected": ">= 2800",
+      "passed": true
+    },
+    {
+      "asset": "png/j-512-dark.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          396,
-          318
+          378,
+          316
         ],
         "rgba": [
           231,
@@ -1481,28 +1186,6 @@
     },
     {
       "asset": "png/j-256-dark.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          128,
-          128
-        ],
-        "rgba": [
-          25,
-          25,
-          25,
-          255
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-256-dark.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -1520,50 +1203,6 @@
         25,
         25,
         25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-256-dark.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          52,
-          120
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-256-dark.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          155,
-          136
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -1613,11 +1252,40 @@
     },
     {
       "asset": "png/j-256-dark.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          73,
+          128
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
+      "probe": "letters-coverage",
+      "actual": 2738,
+      "expected": ">= 700",
+      "passed": true
+    },
+    {
+      "asset": "png/j-256-dark.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          198,
-          159
+          189,
+          158
         ],
         "rgba": [
           231,
@@ -1663,28 +1331,6 @@
     },
     {
       "asset": "png/j-128-dark.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          64,
-          64
-        ],
-        "rgba": [
-          25,
-          25,
-          25,
-          255
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-128-dark.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -1702,50 +1348,6 @@
         25,
         25,
         25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-128-dark.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          26,
-          60
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-128-dark.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          78,
-          68
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -1795,11 +1397,40 @@
     },
     {
       "asset": "png/j-128-dark.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          36,
+          64
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
+      "probe": "letters-coverage",
+      "actual": 709,
+      "expected": ">= 175",
+      "passed": true
+    },
+    {
+      "asset": "png/j-128-dark.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          99,
-          80
+          94,
+          79
         ],
         "rgba": [
           231,
@@ -1845,28 +1476,6 @@
     },
     {
       "asset": "png/j-64-dark.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          32,
-          32
-        ],
-        "rgba": [
-          25,
-          25,
-          25,
-          255
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-64-dark.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -1884,50 +1493,6 @@
         25,
         25,
         25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-64-dark.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          13,
-          30
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-64-dark.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          39,
-          34
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -1977,10 +1542,39 @@
     },
     {
       "asset": "png/j-64-dark.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          18,
+          32
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
+      "probe": "letters-coverage",
+      "actual": 171,
+      "expected": ">= 43",
+      "passed": true
+    },
+    {
+      "asset": "png/j-64-dark.png",
       "probe": "underscore",
       "actual": {
         "at": [
-          50,
+          47,
           40
         ],
         "rgba": [
@@ -2027,28 +1621,6 @@
     },
     {
       "asset": "png/j-32-dark.png",
-      "probe": "center",
-      "actual": {
-        "at": [
-          16,
-          16
-        ],
-        "rgba": [
-          25,
-          25,
-          25,
-          255
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-32-dark.png",
       "probe": "inner",
       "actual": {
         "at": [
@@ -2066,50 +1638,6 @@
         25,
         25,
         25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-32-dark.png",
-      "probe": "white-R",
-      "actual": {
-        "at": [
-          6,
-          15
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-32-dark.png",
-      "probe": "white-G",
-      "actual": {
-        "at": [
-          19,
-          17
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
       ],
       "passed": true
     },
@@ -2159,6 +1687,35 @@
     },
     {
       "asset": "png/j-32-dark.png",
+      "probe": "letter-R-stem",
+      "actual": {
+        "at": [
+          9,
+          16
+        ],
+        "rgba": [
+          239,
+          239,
+          239,
+          255
+        ]
+      },
+      "expected": [
+        239,
+        239,
+        239
+      ],
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
+      "probe": "letters-coverage",
+      "actual": 35,
+      "expected": ">= 20",
+      "passed": true
+    },
+    {
+      "asset": "png/j-32-dark.png",
       "probe": "underscore-AA-orange",
       "actual": [
         128,
@@ -2166,735 +1723,7 @@
         31,
         255
       ],
-      "expected": "red > blue + 60; red > green + 40",
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "corner-0-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "corner-15-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "corner-0-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "corner-15-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "white-2-8",
-      "actual": {
-        "at": [
-          2,
-          8
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "white-4-3",
-      "actual": {
-        "at": [
-          4,
-          3
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "white-6-11",
-      "actual": {
-        "at": [
-          6,
-          11
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "white-13-9",
-      "actual": {
-        "at": [
-          13,
-          9
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "white-9-8",
-      "actual": {
-        "at": [
-          9,
-          8
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "white-12-5",
-      "actual": {
-        "at": [
-          12,
-          5
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "gradient-behind-13-2",
-      "actual": {
-        "at": [
-          13,
-          2
-        ],
-        "rgba": [
-          142,
-          92,
-          246,
-          255
-        ]
-      },
-      "expected": [
-        142,
-        92,
-        246
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "gradient-behind-8-8",
-      "actual": {
-        "at": [
-          8,
-          8
-        ],
-        "rgba": [
-          148,
-          93,
-          233,
-          255
-        ]
-      },
-      "expected": [
-        148,
-        93,
-        234
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "gradient-behind-5-5",
-      "actual": {
-        "at": [
-          5,
-          5
-        ],
-        "rgba": [
-          109,
-          103,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        109,
-        102,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact.png",
-      "probe": "gradient-behind-12-8",
-      "actual": {
-        "at": [
-          12,
-          8
-        ],
-        "rgba": [
-          173,
-          98,
-          184,
-          255
-        ]
-      },
-      "expected": [
-        174,
-        99,
-        184
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "corner-0-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "corner-15-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "corner-0-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "corner-15-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "white-2-8",
-      "actual": {
-        "at": [
-          2,
-          8
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "white-4-3",
-      "actual": {
-        "at": [
-          4,
-          3
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "white-6-11",
-      "actual": {
-        "at": [
-          6,
-          11
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "white-13-9",
-      "actual": {
-        "at": [
-          13,
-          9
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "white-9-8",
-      "actual": {
-        "at": [
-          9,
-          8
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "white-12-5",
-      "actual": {
-        "at": [
-          12,
-          5
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "gradient-behind-13-2",
-      "actual": {
-        "at": [
-          13,
-          2
-        ],
-        "rgba": [
-          142,
-          92,
-          246,
-          255
-        ]
-      },
-      "expected": [
-        142,
-        92,
-        246
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "gradient-behind-8-8",
-      "actual": {
-        "at": [
-          8,
-          8
-        ],
-        "rgba": [
-          147,
-          92,
-          232,
-          255
-        ]
-      },
-      "expected": [
-        148,
-        93,
-        233
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "gradient-behind-5-5",
-      "actual": {
-        "at": [
-          5,
-          5
-        ],
-        "rgba": [
-          114,
-          107,
-          243,
-          255
-        ]
-      },
-      "expected": [
-        114,
-        107,
-        243
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-compact-dark.png",
-      "probe": "gradient-behind-12-8",
-      "actual": {
-        "at": [
-          12,
-          8
-        ],
-        "rgba": [
-          169,
-          95,
-          180,
-          255
-        ]
-      },
-      "expected": [
-        170,
-        95,
-        180
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "corner-0-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "corner-15-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "corner-0-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "corner-15-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "flat-2-2",
-      "actual": {
-        "at": [
-          2,
-          2
-        ],
-        "rgba": [
-          37,
-          125,
-          224,
-          255
-        ]
-      },
-      "expected": [
-        37,
-        125,
-        224
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "flat-6-6",
-      "actual": {
-        "at": [
-          6,
-          6
-        ],
-        "rgba": [
-          42,
-          128,
-          224,
-          255
-        ]
-      },
-      "expected": [
-        37,
-        125,
-        224
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "flat-3-7",
-      "actual": {
-        "at": [
-          3,
-          7
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat.png",
-      "probe": "flat-12-8",
-      "actual": {
-        "at": [
-          12,
-          8
-        ],
-        "rgba": [
-          244,
-          114,
-          48,
-          255
-        ]
-      },
-      "expected": [
-        244,
-        114,
-        48
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "corner-0-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "corner-15-0",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "corner-0-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "corner-15-15",
-      "actual": 0,
-      "expected": 0,
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "flat-2-2",
-      "actual": {
-        "at": [
-          2,
-          2
-        ],
-        "rgba": [
-          51,
-          140,
-          237,
-          255
-        ]
-      },
-      "expected": [
-        51,
-        140,
-        237
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "flat-6-6",
-      "actual": {
-        "at": [
-          6,
-          6
-        ],
-        "rgba": [
-          56,
-          142,
-          237,
-          255
-        ]
-      },
-      "expected": [
-        51,
-        140,
-        237
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "flat-3-7",
-      "actual": {
-        "at": [
-          3,
-          7
-        ],
-        "rgba": [
-          239,
-          239,
-          239,
-          255
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "png/j-16-flat-dark.png",
-      "probe": "flat-12-8",
-      "actual": {
-        "at": [
-          12,
-          8
-        ],
-        "rgba": [
-          231,
-          102,
-          36,
-          255
-        ]
-      },
-      "expected": [
-        231,
-        102,
-        36
-      ],
+      "expected": "red>blue+60; red>green+40",
       "passed": true
     },
     {
@@ -2983,94 +1812,10 @@
     },
     {
       "asset": "social/social-preview-1280x640.png",
-      "probe": "logo-R",
+      "probe": "underscore",
       "actual": {
         "at": [
-          564,
-          184
-        ],
-        "rgba": [
-          239,
-          239,
-          239
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640.png",
-      "probe": "logo-G",
-      "actual": {
-        "at": [
-          667,
-          200
-        ],
-        "rgba": [
-          239,
-          239,
-          239
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640.png",
-      "probe": "logo-underscore",
-      "actual": {
-        "at": [
-          710,
-          223
-        ],
-        "rgba": [
-          244,
-          114,
-          48
-        ]
-      },
-      "expected": [
-        244,
-        114,
-        48
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640.png",
-      "probe": "name",
-      "actual": {
-        "at": [
-          443,
-          416
-        ],
-        "rgba": [
-          25,
-          25,
-          25
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640.png",
-      "probe": "name-underscore",
-      "actual": {
-        "at": [
-          828,
+          871,
           446
         ],
         "rgba": [
@@ -3088,37 +1833,23 @@
     },
     {
       "asset": "social/social-preview-1280x640.png",
-      "probe": "tagline",
+      "probe": "name-coverage",
       "actual": {
-        "at": [
-          513,
-          506
-        ],
-        "rgba": [
-          89,
-          89,
-          89
+        "total": 11317,
+        "slices": [
+          1669,
+          5570,
+          2899
         ]
       },
-      "expected": [
-        89,
-        89,
-        89
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640.png",
-      "probe": "name-coverage",
-      "actual": 8478,
-      "expected": ">= 4000",
+      "expected": "total>=2500 and min(slices)>=250",
       "passed": true
     },
     {
       "asset": "social/social-preview-1280x640.png",
       "probe": "tagline-coverage",
-      "actual": 3503,
-      "expected": ">= 900",
+      "actual": 3804,
+      "expected": ">=600",
       "passed": true
     },
     {
@@ -3207,94 +1938,10 @@
     },
     {
       "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "logo-R",
+      "probe": "underscore",
       "actual": {
         "at": [
-          564,
-          184
-        ],
-        "rgba": [
-          239,
-          239,
-          239
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "logo-G",
-      "actual": {
-        "at": [
-          667,
-          200
-        ],
-        "rgba": [
-          239,
-          239,
-          239
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "logo-underscore",
-      "actual": {
-        "at": [
-          710,
-          223
-        ],
-        "rgba": [
-          231,
-          102,
-          36
-        ]
-      },
-      "expected": [
-        231,
-        102,
-        36
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "name",
-      "actual": {
-        "at": [
-          443,
-          416
-        ],
-        "rgba": [
-          239,
-          239,
-          239
-        ]
-      },
-      "expected": [
-        239,
-        239,
-        239
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "name-underscore",
-      "actual": {
-        "at": [
-          828,
+          871,
           446
         ],
         "rgba": [
@@ -3312,41 +1959,27 @@
     },
     {
       "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "tagline",
+      "probe": "name-coverage",
       "actual": {
-        "at": [
-          513,
-          506
-        ],
-        "rgba": [
-          154,
-          154,
-          154
+        "total": 11317,
+        "slices": [
+          1669,
+          5570,
+          2899
         ]
       },
-      "expected": [
-        154,
-        154,
-        154
-      ],
-      "passed": true
-    },
-    {
-      "asset": "social/social-preview-1280x640-dark.png",
-      "probe": "name-coverage",
-      "actual": 8478,
-      "expected": ">= 4000",
+      "expected": "total>=2500 and min(slices)>=250",
       "passed": true
     },
     {
       "asset": "social/social-preview-1280x640-dark.png",
       "probe": "tagline-coverage",
-      "actual": 3503,
-      "expected": ">= 900",
+      "actual": 3804,
+      "expected": ">=600",
       "passed": true
     },
     {
-      "asset": "readme-header/readme-header-mock.png",
+      "asset": "readme-header",
       "probe": "bg",
       "actual": {
         "at": [
@@ -3367,7 +2000,7 @@
       "passed": true
     },
     {
-      "asset": "readme-header/readme-header-mock.png",
+      "asset": "readme-header",
       "probe": "logo-blue",
       "actual": {
         "at": [
@@ -3388,32 +2021,18 @@
       "passed": true
     },
     {
-      "asset": "readme-header/readme-header-mock.png",
-      "probe": "name",
-      "actual": {
-        "at": [
-          290,
-          187
-        ],
-        "rgba": [
-          25,
-          25,
-          25
-        ]
-      },
-      "expected": [
-        25,
-        25,
-        25
-      ],
+      "asset": "readme-header",
+      "probe": "name-coverage",
+      "actual": 4487,
+      "expected": ">=1200",
       "passed": true
     },
     {
-      "asset": "readme-header/readme-header-mock.png",
+      "asset": "readme-header",
       "probe": "underscore",
       "actual": {
         "at": [
-          537,
+          563,
           206
         ],
         "rgba": [
@@ -3430,24 +2049,72 @@
       "passed": true
     },
     {
-      "asset": "readme-header/readme-header-mock.png",
-      "probe": "tagline",
-      "actual": {
-        "at": [
-          332,
-          234
-        ],
-        "rgba": [
-          89,
-          89,
-          89
-        ]
-      },
-      "expected": [
-        89,
-        89,
-        89
+      "asset": "readme-header",
+      "probe": "tagline-coverage",
+      "actual": 1414,
+      "expected": ">=400",
+      "passed": true
+    },
+    {
+      "asset": "bytes",
+      "probe": "png/j-16.png",
+      "actual": "== png/j-16-flat.png",
+      "expected": "byte-identical",
+      "passed": true
+    },
+    {
+      "asset": "bytes",
+      "probe": "png/j-16-dark.png",
+      "actual": "== png/j-16-flat-dark.png",
+      "expected": "byte-identical",
+      "passed": true
+    },
+    {
+      "asset": "bytes",
+      "probe": "favicon/favicon-16.png",
+      "actual": "== png/j-16-flat.png",
+      "expected": "byte-identical",
+      "passed": true
+    },
+    {
+      "asset": "favicon.ico",
+      "probe": "icondir",
+      "actual": [
+        0,
+        1,
+        2
       ],
+      "expected": [
+        0,
+        1,
+        2
+      ],
+      "passed": true
+    },
+    {
+      "asset": "favicon.ico",
+      "probe": "member-16",
+      "actual": {
+        "w": 16,
+        "h": 16,
+        "planes": 1,
+        "bits": 32,
+        "len": 308
+      },
+      "expected": "exact + bytes",
+      "passed": true
+    },
+    {
+      "asset": "favicon.ico",
+      "probe": "member-32",
+      "actual": {
+        "w": 32,
+        "h": 32,
+        "planes": 1,
+        "bits": 32,
+        "len": 1290
+      },
+      "expected": "exact + bytes",
       "passed": true
     }
   ],
@@ -3455,19 +2122,20 @@
     {
       "width": 16,
       "height": 16,
-      "png_bytes": 676,
+      "png_bytes": 308,
       "byte_exact": true
     },
     {
       "width": 32,
       "height": 32,
-      "png_bytes": 1325,
+      "png_bytes": 1290,
       "byte_exact": true
     }
   ],
-  "recommended_16px": "compact RG; subject to user acceptance",
+  "canonical_16px": "b 蓝橙硬分割 R（j-16.png == j-16-flat.png 字节）；a 紧凑 RG 保留为对照文件",
+  "brick": "一体版：RG 为 JetBrains Mono SemiBold 轮廓，下划线 cap 34%/16%、间隙 8%",
   "limits": [
-    "Pixel probes establish sampled geometry and colors, not human recognition or aesthetic approval.",
-    "Single renderer; no real browser favicon installation or OS icon integration tested."
+    "像素探针只证明采样点颜色/覆盖，不等于审美或易读性结论",
+    "单一渲染器；未做真实浏览器 favicon 或 OS 图标实测"
   ]
 }
