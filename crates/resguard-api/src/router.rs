@@ -350,6 +350,8 @@ mod tests {
                 worker_gain: 25.0,
                 suspended: false,
                 overridden: false,
+                // 死区 5、软上限 90（见本夹具的字段值）与安全底线 12 的整数边界
+                target_bounds: Some(TargetBounds { low: 6, high: 90 }),
             },
             memory: MemoryView {
                 enabled: true,
@@ -362,6 +364,8 @@ mod tests {
                 holder_alive: true,
                 holder_pid: Some(13),
                 suspended: false,
+                overridden: false,
+                target_bounds: Some(TargetBounds { low: 1, high: 80 }),
             },
             paused: false,
             fail_streak: 0,

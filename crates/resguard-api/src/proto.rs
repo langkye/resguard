@@ -185,6 +185,17 @@ pub struct ControlView {
     pub suspended: bool,
     /// `enabled` 或 `target_cpu` 的生效值与配置文件不一致：运行时修改写回失败，只在内存里生效。
     pub overridden: bool,
+    /// 目标步进的整数边界：区间内每个整数都过校验。`status()` 恒有值；`null` 表示应答缺字段
+    /// （防御路径），消费端按「步进不可用」处理，不得自带兜底公式。
+    #[serde(default)]
+    pub target_bounds: Option<TargetBounds>,
+}
+
+/// 目标步进的整数边界：区间内每个整数都过校验（守护进程按配置现算，端上只认它）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetBounds {
+    pub low: u32,
+    pub high: u32,
 }
 
 /// 内存控制状态。
@@ -205,6 +216,13 @@ pub struct MemoryView {
     pub holder_pid: Option<u32>,
     /// holder 崩溃风暴：一分钟内退出超过 3 次，60 秒内不重建。
     pub suspended: bool,
+    /// `enabled` 或 `target_percent` 的生效值与配置文件不一致：运行时修改写回失败，只在内存里生效。
+    /// 与 `ControlView.overridden` 同一口径。
+    #[serde(default)]
+    pub overridden: bool,
+    /// 内存目标步进的整数边界。语义同 `ControlView.target_bounds`。
+    #[serde(default)]
+    pub target_bounds: Option<TargetBounds>,
 }
 
 /// HTTP 开关状态。`PUT /api/http` 成功时原样返回它。
@@ -443,6 +461,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(view.max_target_cpu, 0.0);
+    }
+
+    #[test]
+    fn target_bounds_and_memory_overridden_round_trip() {
+        let bounds = TargetBounds { low: 6, high: 94 };
+        let text = serde_json::to_string(&bounds).unwrap();
+        assert_eq!(text, r#"{"low":6,"high":94}"#);
+        assert_eq!(serde_json::from_str::<TargetBounds>(&text).unwrap(), bounds);
+
+        let view = ControlView {
+            target_bounds: Some(bounds),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&view).unwrap();
+        assert!(
+            text.contains(r#""target_bounds":{"low":6,"high":94}"#),
+            "{text}"
+        );
+        let view = MemoryView {
+            overridden: true,
+            target_bounds: Some(bounds),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&view).unwrap();
+        assert!(text.contains(r#""overridden":true"#), "{text}");
+        assert!(
+            text.contains(r#""target_bounds":{"low":6,"high":94}"#),
+            "{text}"
+        );
+
+        // 缺省：步进边界为 null（消费端按不可用处理）、overridden 为 false
+        let text = serde_json::to_string(&ControlView::default()).unwrap();
+        assert!(text.contains(r#""target_bounds":null"#), "{text}");
+        let text = serde_json::to_string(&MemoryView::default()).unwrap();
+        assert!(text.contains(r#""overridden":false"#), "{text}");
+        assert!(text.contains(r#""target_bounds":null"#), "{text}");
+    }
+
+    #[test]
+    fn views_without_the_new_fields_still_parse() {
+        // 旧守护进程的应答没有这两个键：serde default 让它们解成 None / false，端上按步进不可用对待
+        let view: ControlView = serde_json::from_str(
+            r#"{"enabled":true,"target_cpu":30.0,"max_target_cpu":90.0,"deadband":5.0,"max_workers":4,"zone":"inside","d":1.5,"workers":0,"worker_pids":[],"saturated":false,"worker_gain":25.0,"suspended":false,"overridden":false}"#,
+        )
+        .unwrap();
+        assert_eq!(view.target_bounds, None);
+        let view: MemoryView = serde_json::from_str(
+            r#"{"enabled":true,"target_percent":40.0,"deadband_percent":3.0,"safety_floor_percent":12.0,"phase":"normal","held_bytes":0,"held_target_bytes":0,"holder_alive":false,"holder_pid":null,"suspended":false}"#,
+        )
+        .unwrap();
+        assert!(!view.overridden);
+        assert_eq!(view.target_bounds, None);
     }
 
     #[test]
