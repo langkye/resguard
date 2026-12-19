@@ -158,6 +158,7 @@ target_cpu = 30.0          # 整机 CPU 利用率目标（%）
 deadband = 5.0             # 死区半宽（%），target ± deadband 内不动作
 max_workers = 0            # 0 = 跟随可见核数
 max_cpu_share = 0.0        # 预留字段（可选 cgroup 硬上限），当前版本忽略
+# max_target_cpu = 90.0   # 目标软上限（%）：不写缺省 max(90, target_cpu)；面板/命令行/TUI 调目标不越过它，要更高就显式写它
 
 [memory]
 enabled = true

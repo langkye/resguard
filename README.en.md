@@ -160,6 +160,7 @@ target_cpu = 30.0          # whole-machine CPU utilization target (%)
 deadband = 5.0             # deadband half-width (%), no action within target ± deadband
 max_workers = 0            # 0 = follow visible core count
 max_cpu_share = 0.0        # reserved (optional cgroup hard cap), ignored for now
+# max_target_cpu = 90.0   # soft cap on the target (%): defaults to max(90, target_cpu) when unwritten; web/CLI/TUI target changes never exceed it — write it explicitly to allow more
 
 [memory]
 enabled = true

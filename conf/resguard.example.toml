@@ -13,6 +13,10 @@ deadband = 5.0
 max_workers = 0
 # 可选 cgroup 硬上限（%）；预留字段，当前版本忽略
 max_cpu_share = 0.0
+# 目标软上限（%）：target_cpu 与面板/命令行/TUI 调目标都不得超过它。
+# 不写时缺省 max(90, target_cpu)：常规目标下限 90，老配置的高目标（如 95）不报错、上限即当前目标。
+# 要把目标调到 90 以上时，取消下一行注释并按需调大（1–99）：
+# max_target_cpu = 90.0
 
 [memory]
 # 是否启用内存维持（false 时只采样，不拉负载）
