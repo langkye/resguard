@@ -398,6 +398,12 @@ td:last-child {
   color: var(--ink);
 }
 
+/* 关闭态必须显式隐藏：上面的 display: flex 是作者来源的普通声明，会压过浏览器默认的
+ * dialog:not([open]) { display: none }，不压回去，没点开的弹窗就按普通块参与布局、漏在页底 */
+.modal:not([open]) {
+  display: none;
+}
+
 /* 遮罩：压暗仪表盘，浅色深色都用半透明黑 */
 .modal::backdrop {
   background: rgba(0, 0, 0, 0.4);
