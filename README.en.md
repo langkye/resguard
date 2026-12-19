@@ -135,6 +135,7 @@ resguard http on|off                 # toggle the HTTP service
 resguard schedule on|off             # toggle the run schedule
 resguard memory on|off|target PERCENT # toggle memory line-holding or set its target
 resguard cleanup [--older-than DAYS] # manual history cleanup
+resguard config [--edit]             # show the effective config file; --edit opens it in an editor
 resguard worker --role cpu|mem       # internal: load child process
 ```
 
@@ -169,6 +170,7 @@ Notes:
 - the repo's `conf/resguard.toml` is a development default (everything off, sampling only) — clone and run; `conf/resguard.example.toml` is the fully commented template to copy for real deployments
 - runtime changes under a project-level config (panel / CLI / API) are written to the runtime copy only; the managed `conf/resguard.toml` is never written. The copy is gitignored — delete it to reset
 - `--config`, user-level, and system-level files are read and written directly
+- `resguard config` prints the effective config file path and its source level (as reported by the running daemon); `resguard config --edit` opens the file the daemon actually reads and writes in your editor and hot-reloads it on save (`$VISUAL`, then `$EDITOR`, then `vi`; needs a terminal)
 - a relative `[store] path` is resolved against the directory of the config file that provides it
 
 ### Common fields

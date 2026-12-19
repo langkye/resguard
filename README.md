@@ -133,6 +133,7 @@ resguard http on|off                 # 开关 HTTP 服务
 resguard schedule on|off             # 开关运行计划
 resguard memory on|off|target PERCENT # 开关内存维持或改内存目标
 resguard cleanup [--older-than DAYS] # 手动清理历史数据
+resguard config [--edit]             # 查看生效配置文件路径与来源级别；--edit 用编辑器打开它
 resguard worker --role cpu|mem       # 内部使用：负载子进程
 ```
 
@@ -167,6 +168,7 @@ resguard worker --role cpu|mem       # 内部使用：负载子进程
 - 仓库自带的 `conf/resguard.toml` 是开发默认配置（维持全关、只采样），clone 即跑；`conf/resguard.example.toml` 是全字段中文注释模板，正式部署复制一份再改
 - 项目级配置的运行时修改（面板 / CLI / API）只写副本，受管的 `conf/resguard.toml` 永不被写；副本已加入 `.gitignore`，想重置就删掉副本
 - `--config`、用户级与系统级配置直接读写原文件
+- `resguard config` 查看当前生效的配置文件路径与来源级别（以运行中的守护进程报告为准）；`resguard config --edit` 用编辑器打开守护进程实际读写的那个文件，保存后自动热重载（编辑器依次取 `$VISUAL`、`$EDITOR`，都没有用 `vi`，需要终端）
 - `[store] path` 的相对路径相对「提供它的配置文件所在目录」解释
 
 ### 常用字段
