@@ -84,6 +84,7 @@ pub fn key_of(event: Event) -> Option<Key> {
         KeyCode::Left => Some(Key::MemoryDown),
         KeyCode::Right => Some(Key::MemoryUp),
         KeyCode::Char('h') => Some(Key::Http),
+        KeyCode::Char('p') => Some(Key::Schedule),
         _ => None,
     }
 }
@@ -95,6 +96,14 @@ mod tests {
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
+    }
+
+    #[test]
+    fn p_toggles_the_schedule() {
+        assert_eq!(
+            key_of(press(KeyCode::Char('p'), KeyModifiers::NONE)),
+            Some(Key::Schedule)
+        );
     }
 
     #[test]

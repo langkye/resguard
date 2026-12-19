@@ -79,6 +79,15 @@ test("settings groups live in one modal dialog; notice stays outside main; no sh
   assert.ok(page.indexOf('id="notice"') < page.indexOf("<main>"), "notice 在主内容之外");
 });
 
+test("schedule controls are in the settings dialog and the toggle is wired", () => {
+  const dialog = page.slice(page.indexOf('<dialog'), page.indexOf('</dialog>'));
+  for (const id of ["schedule-toggle", "schedule-state", "schedule-notice"]) {
+    assert.ok(dialog.includes(`id="${id}"`), `缺少 ${id}`);
+  }
+  assert.match(dialog, /运行计划/);
+  assert.match(app, /byId\("schedule-toggle"\)\.addEventListener\("click", toggleSchedule\)/);
+});
+
 test("the settings dialog is a real modal layered over the dashboard", () => {
   assert.ok(
     page.indexOf('id="settings-modal"') > page.indexOf("</main>"),

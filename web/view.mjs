@@ -35,7 +35,14 @@ export function memoryBand(status) {
  */
 export function chips(status) {
   if (!status) return [{ tone: "neutral", icon: "…", text: NO_STATUS }];
-  return [controlChip(status), memoryChip(status.memory), storeChip(status), httpChip(status.http)];
+  const outside = status.schedule?.enabled && !status.schedule.active;
+  const paused = (label) => ({ tone: "neutral", icon: "⏸", text: `${label}：计划窗口外，维持暂停` });
+  return [
+    outside && status.control.enabled ? paused("CPU") : controlChip(status),
+    outside && status.memory.enabled ? paused("内存") : memoryChip(status.memory),
+    storeChip(status), httpChip(status.http),
+    ...(status.schedule ? [{ tone: "neutral", icon: "◷", text: `计划 ${scheduleControlText(status.schedule)}` }] : []),
+  ];
 }
 
 /** CPU 维持，从坏到好：采样失败、崩溃风暴、关着、饱和、运行。 */
@@ -84,6 +91,18 @@ export function memoryControlText(memory) {
 export function httpControlText(http) {
   const state = http.enabled ? "开启" : "关闭";
   return `HTTP 服务${state}，监听 ${http.listen}`;
+}
+
+/** 计划状态；使用完整本地日期，跨日窗口也能分清。 */
+export function scheduleControlText(schedule) {
+  if (!schedule) return "未配置运行计划，请先编辑配置文件";
+  const time = (ms) => ms == null ? "无" : formatTime(ms);
+  const state = !schedule.enabled ? "已停用"
+    : schedule.expired ? "已过期，维持暂停"
+    : schedule.active ? `活跃（至 ${time(schedule.end_ms)}）`
+    : `计划窗口外，维持暂停，下次 ${time(schedule.next_ms)}`;
+  const unsaved = schedule.overridden ? "，修改未写回" : "";
+  return `${schedule.trigger}，时长 ${formatDuration(schedule.duration_ms)}；${state}${unsaved}`;
 }
 
 /** 页首的一行：最近一次状态是什么时候生成的，守护进程跑了多久。 */

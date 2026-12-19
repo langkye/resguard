@@ -3,7 +3,7 @@
 // 要真的浏览器，不在 Node 里测（执行约定第五条）：页面里的元素名与这里的 `byId` 对得上，
 // 由 page.test.mjs 核对；其余靠守护进程的集成测试与人工检查（Task 43）。
 
-import { getEvents, getHistory, getStatus, setControl, setHttp, setMemory } from "./api.mjs";
+import { getEvents, getHistory, getStatus, setControl, setHttp, setMemory, setSchedule } from "./api.mjs";
 import { mountChart } from "./chart.mjs";
 import { exportFileName, historyCsv } from "./csv.mjs";
 import { coresTitle, renderCores } from "./cores.mjs";
@@ -25,6 +25,7 @@ import {
   renderTable,
   renderTiles,
   sampledLine,
+  scheduleControlText,
   tiles,
 } from "./view.mjs";
 
@@ -51,6 +52,8 @@ let state = {
 let notice = null;
 /** 两张图；uPlot 没加载上时是 `null`。 */
 let charts = null;
+let schedulePending = false;
+let scheduleNotice = "";
 
 function set(patch) {
   state = { ...state, ...patch };
@@ -114,6 +117,7 @@ function renderStatus() {
   renderControl(status?.control ?? null);
   renderMemory(status?.memory ?? null);
   renderHttp(status?.http ?? null);
+  renderSchedule(status?.schedule ?? null);
   const cores = status?.snapshot?.cpu_cores ?? [];
   byId("cores-title").textContent = coresTitle(cores);
   renderCores(byId("cores"), cores);
@@ -146,6 +150,32 @@ function renderHttp(http) {
   byId("http-toggle").disabled = !http;
   byId("http-toggle").textContent = http?.enabled ? "关闭 HTTP" : "开启 HTTP";
   byId("http-state").textContent = http ? httpControlText(http) : "—";
+}
+
+function renderSchedule(schedule) {
+  byId("schedule-toggle").disabled = !schedule || schedulePending;
+  byId("schedule-toggle").textContent = schedulePending ? "正在更新…" : schedule?.enabled ? "停用计划" : "启用计划";
+  byId("schedule-state").textContent = scheduleControlText(schedule);
+  byId("schedule-notice").textContent = scheduleNotice;
+}
+
+async function toggleSchedule() {
+  const schedule = state.status?.schedule;
+  if (!schedule || schedulePending) return;
+  schedulePending = true;
+  scheduleNotice = "";
+  renderSchedule(schedule);
+  try {
+    const view = await setSchedule({ enabled: !schedule.enabled });
+    if (state.status) set({ status: { ...state.status, schedule: view } });
+    dismissNotice();
+  } catch (error) {
+    scheduleNotice = `计划请求失败：${error.message}`;
+    fail("计划请求", error);
+  } finally {
+    schedulePending = false;
+    renderStatus();
+  }
 }
 
 function renderEvents() {
@@ -393,6 +423,7 @@ function bind() {
   byId("memory-target-up").addEventListener("click", () => nudgeMemory(1));
   byId("memory-target-down").addEventListener("click", () => nudgeMemory(-1));
   byId("http-toggle").addEventListener("click", toggleHttp);
+  byId("schedule-toggle").addEventListener("click", toggleSchedule);
   byId("presets").addEventListener("click", (event) => {
     const id = event.target.closest("button")?.dataset.window;
     if (id) chooseWindow(id);

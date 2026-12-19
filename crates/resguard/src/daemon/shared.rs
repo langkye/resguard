@@ -122,6 +122,15 @@ impl Backend for DaemonShared {
         self.lock().set_memory(patch, now_ms())
     }
 
+    fn set_schedule(
+        &self,
+        patch: &resguard_api::proto::SchedulePatch,
+    ) -> Result<resguard_api::proto::ScheduleView, ApiError> {
+        let result = self.lock().set_schedule(patch, now_ms());
+        self.sync_http();
+        result
+    }
+
     fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError> {
         self.lock().cleanup(body, now_ms())
     }

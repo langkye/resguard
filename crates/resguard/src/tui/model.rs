@@ -84,6 +84,8 @@ pub enum Key {
     MemoryDown,
     /// `h`：HTTP 启停
     Http,
+    /// `p`：运行计划启停
+    Schedule,
     Quit,
 }
 
@@ -106,6 +108,7 @@ pub enum Request {
     /// 内存目标改为该百分比
     SetMemoryTarget(f32),
     SetHttpEnabled(bool),
+    SetScheduleEnabled(bool),
     /// 时间窗换了，把历史重新取一遍
     Reload,
 }
@@ -212,6 +215,20 @@ impl Model {
         }
     }
 
+    pub fn apply_schedule(self, view: resguard_api::proto::ScheduleView) -> Self {
+        match self.status {
+            Some(status) => Self {
+                status: Some(StatusResponse {
+                    schedule: Some(view),
+                    ..status
+                }),
+                notice: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// 在状态行下面显示一句话，留 `NOTICE_MS` 这么久。
     pub fn noted(self, message: impl Into<String>, now_ms: i64) -> Self {
         Self {
@@ -246,7 +263,7 @@ impl Model {
             },
             Key::Toggle | Key::Up | Key::Down => self.control_request(key, now_ms),
             Key::SwitchView => (self.switch_view(), None),
-            Key::Memory | Key::Http => self.switch_request(key, now_ms),
+            Key::Memory | Key::Http | Key::Schedule => self.switch_request(key, now_ms),
             Key::MemoryUp | Key::MemoryDown => self.memory_request(key, now_ms),
         }
     }
@@ -280,6 +297,18 @@ impl Model {
         let request = match key {
             Key::Memory => Some(Request::SetMemoryEnabled(!status.memory.enabled)),
             Key::Http => Some(Request::SetHttpEnabled(!status.http.enabled)),
+            Key::Schedule => match status.schedule.as_ref() {
+                Some(s) => Some(Request::SetScheduleEnabled(!s.enabled)),
+                None => {
+                    return (
+                        self.noted(
+                            "未配置运行计划，请先在配置文件中添加 [[schedule]]。",
+                            now_ms,
+                        ),
+                        None,
+                    )
+                }
+            },
             _ => None,
         };
         (self, request)
@@ -353,6 +382,35 @@ mod tests {
 
     fn control(model: &Model) -> &ControlView {
         &model.status.as_ref().expect("已有状态").control
+    }
+
+    #[test]
+    fn schedule_key_waits_for_the_answer_and_explains_missing_plan() {
+        let (missing, request) = at(30.0).on_key(Key::Schedule, NOW_MS);
+        assert!(request.is_none());
+        assert!(missing.notice.unwrap().text.contains("未配置运行计划"));
+        let status = StatusResponse {
+            schedule: Some(resguard_api::proto::ScheduleView {
+                enabled: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (next, request) = Model::new()
+            .with_status(status, NOW_MS)
+            .on_key(Key::Schedule, NOW_MS);
+        assert_eq!(request, Some(Request::SetScheduleEnabled(false)));
+        assert!(
+            next.status
+                .as_ref()
+                .unwrap()
+                .schedule
+                .as_ref()
+                .unwrap()
+                .enabled
+        );
+        let next = next.apply_schedule(resguard_api::proto::ScheduleView::default());
+        assert!(!next.status.unwrap().schedule.unwrap().enabled);
     }
 
     #[test]

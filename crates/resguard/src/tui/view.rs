@@ -33,7 +33,13 @@ fn draw_dash(frame: &mut Frame, model: &Model, now_ms: i64) {
     let cores = core_percents(model);
     let [header, state, cpu, memory, meters, events_title, events, keys] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(2),
+        Constraint::Length(
+            if model.status.as_ref().is_some_and(|s| s.schedule.is_some()) {
+                3
+            } else {
+                2
+            },
+        ),
         Constraint::Fill(3),
         Constraint::Fill(2),
         Constraint::Length(1 + meter_rows(cores.len(), frame.area().width) as u16),
@@ -57,10 +63,11 @@ fn draw_dash(frame: &mut Frame, model: &Model, now_ms: i64) {
 
 /// 设置视图：标题、CPU／内存／HTTP 三组开关与提示、全局快捷键行（规格 §4.2）。
 fn draw_settings(frame: &mut Frame, model: &Model) {
-    let [header, cpu, memory, http, _hint, keys] = Layout::vertical([
+    let [header, cpu, memory, http, schedule, _hint, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(2),
         Constraint::Length(2),
+        Constraint::Length(3),
         Constraint::Length(3),
         Constraint::Fill(1),
         Constraint::Length(1),
@@ -70,6 +77,22 @@ fn draw_settings(frame: &mut Frame, model: &Model) {
     frame.render_widget(cpu_group(model), cpu);
     frame.render_widget(memory_group(model), memory);
     frame.render_widget(http_group(model), http);
+    let detail = model
+        .status
+        .as_ref()
+        .and_then(|s| s.schedule.as_ref())
+        .map_or_else(
+            || "未配置运行计划".into(),
+            crate::commands::text::schedule_text,
+        );
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from("运行计划"),
+            Line::from(detail),
+            Line::from("  p 启停    计划参数在配置文件中编辑"),
+        ]),
+        schedule,
+    );
     frame.render_widget(keys_line(), keys);
 }
 
@@ -205,10 +228,15 @@ fn state_lines(model: &Model, now_ms: i64) -> Paragraph<'static> {
         .as_ref()
         .filter(|notice| now_ms < notice.until_ms)
         .map_or_else(String::new, |notice| notice.text.clone());
-    Paragraph::new(vec![
-        Line::from(state_parts(model).join("   ")),
-        Line::from(notice),
-    ])
+    let mut lines = vec![Line::from(state_parts(model).join("   "))];
+    if let Some(s) = model.status.as_ref().and_then(|s| s.schedule.as_ref()) {
+        lines.push(Line::from(format!(
+            "计划 {}",
+            crate::commands::text::schedule_text(s)
+        )));
+    }
+    lines.push(Line::from(notice));
+    Paragraph::new(lines)
 }
 
 fn state_parts(model: &Model) -> Vec<String> {
@@ -527,7 +555,7 @@ fn clock(ms: i64) -> String {
     timefmt::local(ms)[11..19].to_owned()
 }
 
-/// 快捷键行（两视图共用）：`Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   1–5 时间窗   q 退出`。键名加粗。
+/// 快捷键行（两视图共用）：`Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   p 计划   1–5 时间窗   q 退出`。键名加粗。
 fn keys_line() -> Line<'static> {
     let key = Style::new().add_modifier(Modifier::BOLD);
     Line::from(vec![
@@ -541,6 +569,8 @@ fn keys_line() -> Line<'static> {
         Span::raw(" 内存   "),
         Span::styled("h", key),
         Span::raw(" HTTP   "),
+        Span::styled("p", key),
+        Span::raw(" 计划   "),
         Span::styled("1–5", key),
         Span::raw(" 时间窗   "),
         Span::styled("q", key),
@@ -849,6 +879,32 @@ mod tests {
     }
 
     #[test]
+    fn schedule_is_visible_on_the_dashboard_and_in_settings() {
+        let base = model();
+        let status = StatusResponse {
+            schedule: Some(resguard_api::proto::ScheduleView {
+                enabled: true,
+                active: true,
+                trigger: "every 2h".into(),
+                duration_ms: 900_000,
+                end_ms: Some(NOW_MS),
+                ..Default::default()
+            }),
+            ..base.status.clone().unwrap()
+        };
+        let base = base.with_status(status, NOW_MS);
+        let text = render_lines(&render(&base, WIDTH, HEIGHT)).join("\n");
+        assert!(text.contains("计划") && text.contains("活跃"), "{text}");
+        let (settings, _) = base.on_key(Key::SwitchView, NOW_MS);
+        let text = render_lines(&render(&settings, WIDTH, HEIGHT)).join("\n");
+        assert!(
+            text.contains("运行计划") && text.contains("every 2h"),
+            "{text}"
+        );
+        assert!(text.contains("p 启停"), "{text}");
+    }
+
+    #[test]
     fn the_settings_view_shows_the_three_groups_and_the_global_key_row() {
         let (model, _) = model().on_key(Key::SwitchView, NOW_MS);
         let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
@@ -888,7 +944,7 @@ mod tests {
         let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
         assert_eq!(
             lines[usize::from(HEIGHT) - 1],
-            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   1–5 时间窗   q 退出"
+            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   p 计划   1–5 时间窗   q 退出"
         );
     }
 
@@ -899,7 +955,7 @@ mod tests {
         assert!(lines[1].contains("死区内"), "{lines:?}");
         assert_eq!(
             lines[23],
-            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   1–5 时间窗   q 退出"
+            "Tab 设置   s 启停   +/- 目标   m 内存   h HTTP   p 计划   1–5 时间窗   q 退出"
         );
     }
 }

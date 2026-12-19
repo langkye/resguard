@@ -127,6 +127,10 @@ impl Client {
         self.send_json("PUT", "/api/memory", patch)
     }
 
+    pub fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError> {
+        self.send_json("PUT", "/api/schedule", patch)
+    }
+
     pub fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ClientError> {
         self.send_json("POST", "/api/cleanup", body)
     }
@@ -231,6 +235,34 @@ mod tests {
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    #[test]
+    fn schedule_put_sends_only_the_switch_and_decodes_the_view() {
+        let expected = ScheduleView {
+            enabled: false,
+            trigger: "every 2h".into(),
+            ..Default::default()
+        };
+        let server =
+            FakeServer::start(answer("200 OK", &serde_json::to_string(&expected).unwrap()));
+        assert_eq!(
+            server
+                .client()
+                .set_schedule(&SchedulePatch {
+                    enabled: Patch::Set(Some(false))
+                })
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            server.request(),
+            http1::Request {
+                method: "PUT".into(),
+                path: "/api/schedule".into(),
+                body: r#"{"enabled":false}"#.into()
+            }
+        );
     }
 
     #[test]

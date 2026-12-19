@@ -95,6 +95,10 @@ export const setControl = (patch) =>
 export const setMemory = (patch) =>
   call("/api/memory", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
 
+/** 运行计划的启停；计划参数经配置文件编辑。 */
+export const setSchedule = (patch) =>
+  call("/api/schedule", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+
 /**
  * HTTP 开关（`PUT /api/http`）：成功时给回改后的 HTTP 状态。关掉后本页面跟着失联，恢复走 `resguard http on`。
  * @param {{ enabled?: boolean }} patch

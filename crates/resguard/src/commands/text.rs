@@ -14,6 +14,9 @@ pub fn status_text(status: &StatusResponse) -> String {
     }
     lines.push(memory_line(status));
     lines.push(service_line(status));
+    if let Some(schedule) = &status.schedule {
+        lines.push(format!("计划      {}", schedule_text(schedule)));
+    }
     lines.join("\n")
 }
 
@@ -173,6 +176,30 @@ pub fn memory_target_text(view: &MemoryView) -> String {
     )
 }
 
+/// CLI 与 TUI 共用的计划描述；时间带日期，跨日窗口也不会歧义。
+pub fn schedule_text(view: &resguard_api::proto::ScheduleView) -> String {
+    let time = |ms: Option<i64>| ms.map_or_else(|| "无".into(), timefmt::local);
+    let state = if !view.enabled {
+        "已停用".to_owned()
+    } else if view.expired {
+        "已过期，维持暂停".to_owned()
+    } else if view.active {
+        format!("活跃（至 {}）", time(view.end_ms))
+    } else {
+        format!("计划窗口外，维持暂停，下次 {}", time(view.next_ms))
+    };
+    format!(
+        "{}，时长 {}   {state}{}",
+        view.trigger,
+        duration(view.duration_ms),
+        if view.overridden {
+            "，修改未写回"
+        } else {
+            ""
+        }
+    )
+}
+
 /// `resguard cleanup` 的结果。
 pub fn cleanup_text(view: &CleanupView) -> String {
     if view.samples_1m == 0 && view.events == 0 {
@@ -245,6 +272,7 @@ mod tests {
                 listening: true,
                 overridden: false,
             },
+            schedule: None,
             uptime_ms: 185_000,
         }
     }
@@ -252,6 +280,43 @@ mod tests {
     /// 除第一行以外的正文。第一行是本地时间，跟着机器的时区走，单独验。
     fn body(text: &str) -> String {
         text.lines().skip(1).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn schedule_text_shows_window_state_and_unsaved_changes() {
+        use resguard_api::proto::ScheduleView;
+        let view = ScheduleView {
+            enabled: true,
+            trigger: "every 2h".into(),
+            duration_ms: 900_000,
+            next_ms: Some(1_765_778_400_000),
+            ..Default::default()
+        };
+        let text = status_text(&StatusResponse {
+            schedule: Some(view.clone()),
+            ..status()
+        });
+        assert!(text.contains("计划"));
+        assert!(text.contains("every 2h"));
+        assert!(text.contains(&timefmt::local(view.next_ms.unwrap())));
+        assert!(schedule_text(&view).contains("计划窗口外"));
+        assert!(schedule_text(&ScheduleView {
+            active: true,
+            end_ms: view.next_ms,
+            ..view.clone()
+        })
+        .contains("活跃（至"));
+        assert!(schedule_text(&ScheduleView {
+            expired: true,
+            ..view.clone()
+        })
+        .contains("已过期"));
+        assert!(schedule_text(&ScheduleView {
+            enabled: false,
+            overridden: true,
+            ..view
+        })
+        .contains("已停用，修改未写回"));
     }
 
     #[test]

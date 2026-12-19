@@ -90,6 +90,40 @@ pub fn put(doc: &mut DocumentMut, table: &str, key: &str, mut item: Item) {
     *slot = item;
 }
 
+/// 修改单条计划的开关，兼容数组表与内联数组；计划被外部删除时，缺少触发字段的候选会被落盘前校验拒绝。
+pub fn put_schedule(doc: &mut DocumentMut, mut item: Item) {
+    if let Some(section) = doc
+        .get_mut("schedule")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|a| a.get_mut(0))
+    {
+        let slot = section.entry("enabled").or_insert(Item::None);
+        if let (Some(before), Some(after)) = (slot.as_value(), item.as_value_mut()) {
+            *after.decor_mut() = before.decor().clone();
+        }
+        *slot = item;
+        return;
+    }
+    if let Some(section) = doc
+        .get_mut("schedule")
+        .and_then(Item::as_array_mut)
+        .and_then(|a| a.get_mut(0))
+        .and_then(toml_edit::Value::as_inline_table_mut)
+    {
+        let mut new = item.as_value().expect("开关是布尔值").clone();
+        if let Some(before) = section.get("enabled") {
+            *new.decor_mut() = before.decor().clone();
+        }
+        section.insert("enabled", new);
+        return;
+    }
+    let mut section = toml_edit::Table::new();
+    section.insert("enabled", item);
+    let mut tables = toml_edit::ArrayOfTables::new();
+    tables.push(section);
+    doc.insert("schedule", Item::ArrayOfTables(tables));
+}
+
 /// f32 → 写进 TOML 的 f64。直接换算会把 33.3 写成 `33.29999923706055`；
 /// 取 f32 最短的十进制写法再读回 f64，写出来就是 `33.3`，解析回 f32 还是原来的值。
 pub fn f64_for_toml(value: f32) -> f64 {
@@ -185,6 +219,28 @@ mod tests {
             Some(expected.as_bytes()),
             "返回的就是写进去的字节"
         );
+    }
+
+    #[test]
+    fn schedule_switch_keeps_array_table_and_inline_array_comments() {
+        for text in [
+            "[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\nenabled = true # switch\n",
+            "schedule = [{ every = \"2h\", duration = \"15m\", enabled = true }] # plan\n",
+        ] {
+            let (_dir, path) = file(text);
+            update(&path, |doc| put_schedule(doc, value(false))).unwrap();
+            assert_eq!(read(&path), text.replace("true", "false"));
+        }
+    }
+
+    #[test]
+    fn a_schedule_removed_from_disk_is_not_recreated_by_its_switch() {
+        let (_dir, path) = file(CONFIG);
+        assert!(matches!(
+            update(&path, |doc| put_schedule(doc, value(false))),
+            Err(WriteError::Invalid(_))
+        ));
+        assert_eq!(read(&path), CONFIG);
     }
 
     #[test]

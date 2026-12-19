@@ -60,6 +60,11 @@ pub enum Command {
         #[arg(value_enum)]
         state: Switch,
     },
+    /// 开关配置文件中的运行计划（停用后恢复基础维持）
+    Schedule {
+        #[arg(value_enum)]
+        state: Switch,
+    },
     /// 开关内存维持或改内存目标
     Memory {
         #[command(subcommand)]
@@ -89,6 +94,15 @@ pub enum Command {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn schedule_accepts_only_on_or_off() {
+        for state in ["on", "off"] {
+            assert!(Cli::try_parse_from(["resguard", "schedule", state]).is_ok());
+        }
+        assert!(Cli::try_parse_from(["resguard", "schedule"]).is_err());
+        assert!(Cli::try_parse_from(["resguard", "schedule", "edit"]).is_err());
+    }
 
     #[test]
     fn memory_subcommand_parses_on_off_and_target() {

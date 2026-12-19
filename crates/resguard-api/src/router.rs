@@ -20,7 +20,7 @@ struct Ctx {
     backend: Arc<dyn Backend>,
 }
 
-/// 七个 API 端点，其余路径一律 404。
+/// API 端点，其余路径一律 404。
 pub fn api_router(backend: Arc<dyn Backend>) -> Router {
     Router::new()
         .route("/api/status", any(status))
@@ -29,6 +29,7 @@ pub fn api_router(backend: Arc<dyn Backend>) -> Router {
         .route("/api/control", any(control))
         .route("/api/http", any(set_http))
         .route("/api/memory", any(set_memory))
+        .route("/api/schedule", any(set_schedule))
         .route("/api/cleanup", any(cleanup))
         .fallback(not_found)
         .with_state(Ctx { backend })
@@ -160,6 +161,20 @@ async fn set_memory(
     }
 }
 
+async fn set_schedule(
+    State(ctx): State<Ctx>,
+    method: Method,
+    patch: Result<Json<SchedulePatch>, JsonRejection>,
+) -> Response {
+    if let Err(response) = allow(Method::PUT, method) {
+        return response;
+    }
+    match json_body(patch) {
+        Ok(patch) => finish(ctx.backend.set_schedule(&patch)),
+        Err(response) => response,
+    }
+}
+
 async fn cleanup(
     State(ctx): State<Ctx>,
     method: Method,
@@ -260,6 +275,21 @@ mod tests {
             })
         }
 
+        fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ApiError> {
+            self.note(format!("set_schedule {patch:?}"));
+            Ok(ScheduleView {
+                enabled: patch.enabled.applied(Some(true)).unwrap_or(true),
+                active: true,
+                start_ms: Some(1_766_000_000_000),
+                end_ms: Some(1_766_000_090_000),
+                next_ms: Some(1_766_000_720_000),
+                trigger: "every 2h".into(),
+                duration_ms: 900_000,
+                expired: false,
+                overridden: false,
+            })
+        }
+
         fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError> {
             self.note(format!("cleanup {:?}", body.older_than_days));
             Ok(CleanupView {
@@ -324,6 +354,17 @@ mod tests {
                 listening: true,
                 overridden: false,
             },
+            schedule: Some(ScheduleView {
+                enabled: true,
+                active: true,
+                start_ms: Some(1_766_000_000_000),
+                end_ms: Some(1_766_000_090_000),
+                next_ms: Some(1_766_000_720_000),
+                trigger: "every 2h".into(),
+                duration_ms: 900_000,
+                expired: false,
+                overridden: false,
+            }),
             uptime_ms: 60_000,
         }
     }
@@ -523,6 +564,59 @@ mod tests {
         // 空补丁 = 什么都不改，也是 200
         let (status, _) = call(backend.clone(), "PUT", "/api/memory", Some("{}"));
         assert_eq!(status, 200);
+    }
+
+    #[test]
+    fn the_schedule_switch_round_trips() {
+        let backend = FakeBackend::shared();
+        let (status, json) = call(
+            backend.clone(),
+            "PUT",
+            "/api/schedule",
+            Some(r#"{"enabled":false}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(json["enabled"], serde_json::json!(false));
+        assert_eq!(
+            json["trigger"],
+            serde_json::json!("every 2h"),
+            "应答回的是假后端给的视图"
+        );
+        assert_eq!(
+            backend.calls(),
+            [r#"set_schedule SchedulePatch { enabled: Set(Some(false)) }"#]
+        );
+        // 缺体、坏体、未知字段：都是 400（field: body）
+        for body in [None, Some("{"), Some(r#"{"every":"2h"}"#)] {
+            let (status, json) = call(backend.clone(), "PUT", "/api/schedule", body);
+            assert_eq!(status, 400, "{body:?}");
+            assert_eq!(json["field"].as_str().unwrap(), "body", "{body:?}");
+        }
+        // 方法不符：405
+        for method in ["GET", "POST", "DELETE"] {
+            let (status, json) = call(backend.clone(), method, "/api/schedule", None);
+            assert_eq!(
+                (status, json["code"].as_str().unwrap()),
+                (405, "method_not_allowed"),
+                "{method}"
+            );
+        }
+        // 空补丁 = 什么都不改，也是 200
+        let (status, _) = call(backend.clone(), "PUT", "/api/schedule", Some("{}"));
+        assert_eq!(status, 200);
+    }
+
+    #[test]
+    fn status_carries_the_schedule_section_when_one_exists() {
+        let backend = FakeBackend::shared();
+        let (status, json) = call(backend.clone(), "GET", "/api/status", None);
+        assert_eq!(status, 200);
+        assert_eq!(json["schedule"]["active"], true);
+        assert_eq!(json["schedule"]["trigger"], "every 2h");
+        assert_eq!(
+            json["schedule"]["next_ms"],
+            serde_json::json!(1_766_000_720_000_i64)
+        );
     }
 
     #[test]

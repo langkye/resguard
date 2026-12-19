@@ -8,13 +8,13 @@ use std::path::PathBuf;
 
 use toml_edit::{value, DocumentMut};
 
-use resguard_api::proto::{ControlPatch, HttpPatch, MemoryPatch, Patch};
+use resguard_api::proto::{ControlPatch, HttpPatch, MemoryPatch, Patch, SchedulePatch};
 use resguard_core::config::{
     self, ApiSection, Config, ConfigError, ControlSection, MemorySection, StoreSection,
 };
 use resguard_core::controller::{cpu::CpuConfig, memory::MemConfig};
 
-use super::config_write::{f64_for_toml, put, update, WriteError};
+use super::config_write::{f64_for_toml, put, put_schedule, update, WriteError};
 
 /// 写回失败、留在内存里的一次修改：新值，以及写回失败那一刻文件里的值。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +31,7 @@ pub struct Overrides {
     pub http_enabled: Option<Pending<bool>>,
     pub memory_enabled: Option<Pending<bool>>,
     pub memory_target_percent: Option<Pending<f32>>,
+    pub schedule_enabled: Option<Pending<bool>>,
 }
 
 impl Overrides {
@@ -47,6 +48,10 @@ impl Overrides {
             http_enabled: keeps(self.http_enabled, config.api.http_enabled),
             memory_enabled: keeps(self.memory_enabled, config.memory.enabled),
             memory_target_percent: keeps(self.memory_target_percent, config.memory.target_percent),
+            schedule_enabled: config
+                .schedule
+                .first()
+                .and_then(|s| keeps(self.schedule_enabled, s.enabled)),
         }
     }
 }
@@ -202,6 +207,26 @@ impl Settings {
         Ok(self.persist())
     }
 
+    pub fn schedule_enabled(&self) -> Option<bool> {
+        self.config
+            .schedule
+            .first()
+            .map(|s| self.pending.schedule_enabled.map_or(s.enabled, |p| p.value))
+    }
+
+    /// 计划参数只经文件编辑；运行时仅切换既有计划。
+    pub fn set_schedule(&mut self, patch: &SchedulePatch) -> Result<WriteBack, ConfigError> {
+        let file = self.config.schedule.first().ok_or_else(|| ConfigError {
+            field: "schedule".into(),
+            message: "未配置运行计划，请先在配置文件中添加 [[schedule]]".into(),
+        })?;
+        self.pending = Overrides {
+            schedule_enabled: settle(patch.enabled, self.pending.schedule_enabled, file.enabled),
+            ..self.pending
+        };
+        Ok(self.persist())
+    }
+
     /// 把内存里没写回去的修改都写一遍。没有要写的就不碰文件。
     fn persist(&mut self) -> WriteBack {
         if self.pending == Overrides::default() {
@@ -259,12 +284,16 @@ impl Settings {
             },
             control: new.control,
             memory: new.memory,
+            schedule: new.schedule,
         };
         restart
     }
 }
 
 fn write_all(doc: &mut DocumentMut, pending: Overrides) {
+    if let Some(Pending { value: new, .. }) = pending.schedule_enabled {
+        put_schedule(doc, value(new));
+    }
     if let Some(Pending { value: new, .. }) = pending.enabled {
         put(doc, "control", "enabled", value(new));
     }
@@ -308,6 +337,52 @@ mod tests {
         let temporary = temporary_path(settings.path.as_deref().unwrap());
         std::fs::create_dir_all(&temporary).unwrap();
         temporary
+    }
+
+    const PLAN: &str =
+        "[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\nenabled = true # switch\n";
+
+    #[test]
+    fn schedule_switch_writes_back_and_failed_changes_yield_or_clear() {
+        let (_dir, mut settings) = on_disk(PLAN);
+        let off = SchedulePatch {
+            enabled: Patch::Set(Some(false)),
+        };
+        assert!(matches!(
+            settings.set_schedule(&off).unwrap(),
+            WriteBack::Saved(_)
+        ));
+        assert_eq!(read(&settings), PLAN.replace("true", "false"));
+        settings.reload(config::parse(&read(&settings)).unwrap());
+        assert_eq!(settings.schedule_enabled(), Some(false));
+        assert!(!settings.overrides().schedule_enabled.is_some());
+        let _blocked = block_write(&settings);
+        assert!(matches!(
+            settings
+                .set_schedule(&SchedulePatch {
+                    enabled: Patch::Set(Some(true))
+                })
+                .unwrap(),
+            WriteBack::Failed(_)
+        ));
+        assert_eq!(settings.schedule_enabled(), Some(true));
+        settings.reload(config::parse(&PLAN.replace("true", "false")).unwrap());
+        assert!(settings.overrides().schedule_enabled.is_some());
+        settings
+            .set_schedule(&SchedulePatch {
+                enabled: Patch::Set(None),
+            })
+            .unwrap();
+        assert_eq!(settings.schedule_enabled(), Some(false));
+        settings
+            .set_schedule(&SchedulePatch {
+                enabled: Patch::Set(Some(true)),
+            })
+            .unwrap();
+        settings.reload(Config::default());
+        assert_eq!(settings.schedule_enabled(), None);
+        assert!(settings.overrides().schedule_enabled.is_none());
+        assert_eq!(settings.set_schedule(&off).unwrap_err().field, "schedule");
     }
 
     #[test]

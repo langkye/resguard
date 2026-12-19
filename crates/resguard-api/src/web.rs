@@ -112,7 +112,7 @@ mod tests {
     use crate::http1::Message;
     use crate::proto::{
         CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch,
-        HttpView, MemoryPatch, MemoryView, StatusResponse,
+        HttpView, MemoryPatch, MemoryView, SchedulePatch, ScheduleView, StatusResponse,
     };
     use crate::testsupport;
 
@@ -145,6 +145,10 @@ mod tests {
         }
 
         fn set_memory(&self, _patch: &MemoryPatch) -> Result<MemoryView, ApiError> {
+            unreachable!("网页的请求不该问到后端")
+        }
+
+        fn set_schedule(&self, _patch: &SchedulePatch) -> Result<ScheduleView, ApiError> {
             unreachable!("网页的请求不该问到后端")
         }
 

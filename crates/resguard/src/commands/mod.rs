@@ -85,6 +85,19 @@ pub fn memory(action: MemoryAction, xdg_runtime_dir: Option<&OsStr>) -> ExitCode
     }
 }
 
+/// `resguard schedule on|off`：计划只经配置文件定义，这里只拨动开关。
+pub fn schedule(state: Switch, xdg_runtime_dir: Option<&OsStr>) -> ExitCode {
+    report(
+        Client::connect(xdg_runtime_dir)
+            .and_then(|client| {
+                client.set_schedule(&resguard_api::proto::SchedulePatch {
+                    enabled: Patch::Set(Some(state == Switch::On)),
+                })
+            })
+            .map(|view| text::schedule_text(&view)),
+    )
+}
+
 /// 反复查状态，直到 HTTP 的监听状态等于 `wanted`。超过 `LISTEN_WAIT`、或状态查不了，都当作没跟上。
 fn wait_listening(client: &Client, wanted: bool) -> bool {
     let deadline = Instant::now() + LISTEN_WAIT;

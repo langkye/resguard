@@ -33,6 +33,35 @@ fn status_over_http(listen: &str) -> Option<serde_json::Value> {
 }
 
 #[test]
+fn schedule_commands_write_the_switch_and_status_describes_the_plan() {
+    let daemon = Daemon::start(&format!(
+        "{QUIET}[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\nenabled = true # switch\n"
+    ));
+    for (arg, expected) in [("off", false), ("on", true)] {
+        let output = run(&daemon.root, &["schedule", arg]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stdout(&output).contains("every 2h"));
+        let view = daemon.status().unwrap().schedule.unwrap();
+        assert_eq!(view.enabled, expected);
+        assert!(!view.overridden);
+        let text = std::fs::read_to_string(&daemon.config_path).unwrap();
+        assert!(
+            text.contains(&format!("enabled = {expected} # switch")),
+            "{text}"
+        );
+    }
+    let output = run(&daemon.root, &["status"]);
+    assert!(stdout(&output).contains("计划      every 2h"));
+    let output = run(&daemon.root, &["status", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["schedule"]["duration_ms"], 900_000);
+    let unplanned = Daemon::start(QUIET);
+    let output = run(&unplanned.root, &["schedule", "on"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("schedule：未配置运行计划"));
+}
+
+#[test]
 fn status_prints_the_state_and_json_is_machine_readable() {
     let daemon = Daemon::start(QUIET);
     let output = run(&daemon.root, &["status"]);

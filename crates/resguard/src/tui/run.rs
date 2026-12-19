@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::client::{Client, ClientError};
 use resguard_api::proto::{
     ControlPatch, ControlView, EventDto, HistoryPointDto, HttpPatch, HttpView, MemoryPatch,
-    MemoryView, Patch, StatusResponse,
+    MemoryView, Patch, SchedulePatch, ScheduleView, StatusResponse,
 };
 use resguard_core::time::now_ms;
 
@@ -37,6 +37,7 @@ pub trait Api {
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ClientError>;
     fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ClientError>;
     fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError>;
+    fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError>;
 }
 
 impl Api for Client {
@@ -66,6 +67,10 @@ impl Api for Client {
 
     fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError> {
         Client::set_http(self, patch)
+    }
+
+    fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError> {
+        Client::set_schedule(self, patch)
     }
 }
 
@@ -157,6 +162,16 @@ impl<'a> Session<'a> {
                 self.model = match self.api.set_http(&patch) {
                     Ok(view) => model.apply_http(view),
                     Err(error) => model.failed("HTTP 请求", &error, now_ms),
+                };
+            }
+            Request::SetScheduleEnabled(enabled) => {
+                let patch = SchedulePatch {
+                    enabled: Patch::Set(Some(enabled)),
+                };
+                let model = std::mem::take(&mut self.model);
+                self.model = match self.api.set_schedule(&patch) {
+                    Ok(view) => model.apply_schedule(view),
+                    Err(error) => model.failed("计划请求", &error, now_ms),
                 };
             }
             // 换时间窗的取历史已经在 press 里就地处理了
@@ -402,6 +417,10 @@ mod tests {
             })
         }
 
+        fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError> {
+            self.schedule_answer(patch)
+        }
+
         fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ClientError> {
             self.requests.borrow_mut().push(format!(
                 "PUT /api/http {}",
@@ -410,6 +429,19 @@ mod tests {
             Ok(HttpView {
                 enabled: matches!(patch.enabled, Patch::Set(Some(true))),
                 ..Default::default()
+            })
+        }
+    }
+
+    impl FakeDaemon {
+        fn schedule_answer(&self, patch: &SchedulePatch) -> Result<ScheduleView, ClientError> {
+            self.requests.borrow_mut().push(format!(
+                "PUT /api/schedule {}",
+                serde_json::to_string(patch).unwrap()
+            ));
+            Ok(ScheduleView {
+                enabled: matches!(patch.enabled, Patch::Set(Some(true))),
+                ..self.status.schedule.clone().unwrap_or_default()
             })
         }
     }
@@ -448,6 +480,25 @@ mod tests {
             console.draw(&session.model, now_ms).unwrap();
         }
         (session, console)
+    }
+
+    #[test]
+    fn pressing_p_sends_schedule_switch_and_applies_the_answer() {
+        let daemon = FakeDaemon {
+            status: StatusResponse {
+                schedule: Some(resguard_api::proto::ScheduleView {
+                    enabled: true,
+                    ..Default::default()
+                }),
+                ..FakeDaemon::online().status
+            },
+            ..Default::default()
+        };
+        let (session, _) = play(&daemon, &[Key::Schedule]);
+        assert!(daemon
+            .requests()
+            .contains(&"PUT /api/schedule {\"enabled\":false}".into()));
+        assert!(!session.model.status.unwrap().schedule.unwrap().enabled);
     }
 
     #[test]

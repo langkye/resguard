@@ -17,6 +17,44 @@ fn config_with_target(target: u32) -> String {
 }
 
 #[test]
+fn schedule_is_fully_hot_reloadable_and_invalid_changes_keep_the_old_plan() {
+    let plan = "[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\n";
+    let daemon = Daemon::start(&format!("{}{plan}", config_with_target(30)));
+    assert_eq!(
+        daemon.status().unwrap().schedule.unwrap().trigger,
+        "every 2h"
+    );
+    daemon.write_config(
+        "[[schedule]]\ncron = \"* * * * *\"\nduration = \"2m\"\n",
+        true,
+    );
+    let status = daemon.wait_for(
+        |s| {
+            s.schedule
+                .as_ref()
+                .is_some_and(|p| p.trigger.starts_with("cron") && p.active)
+        },
+        "热重载 cron 计划并接续窗口",
+    );
+    assert_eq!(status.control.workers, 0, "手动关闭时窗口内仍不维持");
+    assert!(!status.memory.holder_alive);
+    daemon.write_config("[[schedule]]\ncron = \"bad\"\n", false);
+    daemon.hang_up();
+    let event = daemon.wait_for_event(
+        |e| e.message.contains("schedule.cron"),
+        "拒绝错误的计划表达式",
+    );
+    assert_eq!(event.kind, "error");
+    assert_eq!(
+        daemon.status().unwrap().schedule.unwrap().duration_ms,
+        120_000
+    );
+    daemon.write_config("schedule = []\n", false);
+    daemon.wait_for(|s| s.schedule.is_none(), "热重载删除计划");
+    assert!(!daemon.stderr_text().contains("要重启才生效"));
+}
+
+#[test]
 fn a_change_seen_by_both_sighup_and_the_watcher_reloads_only_once() {
     let daemon = Daemon::start(&config_with_target(30));
     daemon.write_config(&config_with_target(40), false);

@@ -53,6 +53,17 @@ test("setMemory can patch the target_percent", async () => {
   assert.deepEqual(JSON.parse(calls.at(-1).init.body), { target_percent: 45 });
 });
 
+test("setSchedule uses the switch route and reports missing plans", async () => {
+  const { setSchedule } = await import("../api.mjs");
+  const calls = stubFetch(() => jsonResponse(200, { enabled: false }));
+  assert.deepEqual(await setSchedule({ enabled: false }), { enabled: false });
+  assert.equal(calls[0].url, "/api/schedule");
+  assert.equal(calls[0].init.method, "PUT");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { enabled: false });
+  stubFetch(() => jsonResponse(400, { field: "schedule", message: "未配置运行计划" }));
+  await assert.rejects(setSchedule({ enabled: true }), { message: "schedule：未配置运行计划" });
+});
+
 test("setHttp puts the patch to /api/http", async () => {
   const calls = stubFetch(() => jsonResponse(200, {}));
   await setHttp({ enabled: true });

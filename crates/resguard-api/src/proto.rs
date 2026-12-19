@@ -119,6 +119,23 @@ pub struct CleanupBody {
     pub older_than_days: Option<u32>,
 }
 
+/// `PUT /api/schedule` 的请求体：`{"enabled":true}`。P1 只开计划启停这一个高频开关；
+/// every / cron / at / duration 是「写一次」的字段，只经配置文件改。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulePatch {
+    #[serde(default, deserialize_with = "patch_field")]
+    pub enabled: Patch<bool>,
+}
+
+impl Serialize for SchedulePatch {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut fields = serializer.serialize_map(None)?;
+        serialize_field(&mut fields, "enabled", self.enabled)?;
+        fields.end()
+    }
+}
+
 /// `GET /api/status`：快照 + 控制状态 + worker 数 + HTTP 开关状态（规格 §5.2）。
 ///
 /// 这些应答类型都派生了 `Default`：客户端（子计划 4）的测试夹具靠 `..Default::default()` 只写关心的字段。
@@ -135,6 +152,9 @@ pub struct StatusResponse {
     pub fail_streak: u32,
     pub store_degraded: bool,
     pub http: HttpView,
+    /// 运行计划；配置里没有 `[[schedule]]` 时为 null。
+    #[serde(default)]
+    pub schedule: Option<ScheduleView>,
     pub uptime_ms: i64,
 }
 
@@ -191,6 +211,29 @@ pub struct HttpView {
     pub listen: String,
     /// 实际是否在监听。开着但端口被占用时为 false。
     pub listening: bool,
+    /// 开关的生效值与配置文件不一致（写回失败）。
+    pub overridden: bool,
+}
+
+/// 运行计划状态。`PUT /api/schedule` 成功时原样返回它。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScheduleView {
+    /// 计划总开关。
+    pub enabled: bool,
+    /// 当前是否在计划窗口内（窗口开着且计划启用）。
+    pub active: bool,
+    /// 窗口开始（Unix 毫秒）：在窗口内是本窗口，否则是下一个窗口；过期的一次性计划为 null。
+    pub start_ms: Option<i64>,
+    /// 与 `start_ms` 对应的窗口结束（Unix 毫秒）。
+    pub end_ms: Option<i64>,
+    /// 下一个开始时刻（Unix 毫秒）：窗口内是本窗口结束后的下一个；过期为 null。
+    pub next_ms: Option<i64>,
+    /// 触发描述，如 `every 2h`、`cron 0 8 * * 1-5`、`at 2030-01-01T08:00`。
+    pub trigger: String,
+    /// 窗口时长（毫秒）。
+    pub duration_ms: i64,
+    /// 一次性计划的时刻已整体过去。
+    pub expired: bool,
     /// 开关的生效值与配置文件不一致（写回失败）。
     pub overridden: bool,
 }
@@ -345,6 +388,7 @@ pub trait Backend: Send + Sync + 'static {
     fn control(&self, patch: &ControlPatch) -> Result<ControlView, ApiError>;
     fn set_http(&self, patch: &HttpPatch) -> Result<HttpView, ApiError>;
     fn set_memory(&self, patch: &MemoryPatch) -> Result<MemoryView, ApiError>;
+    fn set_schedule(&self, patch: &SchedulePatch) -> Result<ScheduleView, ApiError>;
     fn cleanup(&self, body: &CleanupBody) -> Result<CleanupView, ApiError>;
 }
 
@@ -463,6 +507,58 @@ mod tests {
             serde_json::to_value(MemoryPatch::default()).unwrap(),
             serde_json::json!({})
         );
+    }
+
+    #[test]
+    fn a_schedule_patch_keeps_what_it_does_not_set() {
+        let patch: SchedulePatch = serde_json::from_str(r#"{}"#).unwrap();
+        assert_eq!(patch.enabled, Patch::Keep);
+        let patch: SchedulePatch = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert_eq!(patch.enabled, Patch::Set(Some(false)));
+        let patch: SchedulePatch = serde_json::from_str(r#"{"enabled":null}"#).unwrap();
+        assert_eq!(patch.enabled, Patch::Set(None));
+        // 未知字段、类型不对：拒绝
+        assert!(serde_json::from_str::<SchedulePatch>(r#"{"every":"2h"}"#).is_err());
+        assert!(serde_json::from_str::<SchedulePatch>(r#"{"enabled":"off"}"#).is_err());
+        // 只序列化设置了的字段
+        assert_eq!(
+            serde_json::to_value(SchedulePatch {
+                enabled: Patch::Set(Some(true))
+            })
+            .unwrap(),
+            serde_json::json!({ "enabled": true })
+        );
+        assert_eq!(
+            serde_json::to_value(SchedulePatch::default()).unwrap(),
+            serde_json::json!({})
+        );
+    }
+
+    #[test]
+    fn a_status_response_carries_an_optional_schedule_section() {
+        // 没有计划：schedule 为 null
+        let json = serde_json::to_value(StatusResponse::default()).unwrap();
+        assert_eq!(json["schedule"], serde_json::Value::Null);
+        // 有计划：窗口与下次时刻都在
+        let json = serde_json::to_value(StatusResponse {
+            schedule: Some(ScheduleView {
+                enabled: true,
+                active: true,
+                start_ms: Some(1_766_000_000_000),
+                end_ms: Some(1_766_000_090_000),
+                next_ms: Some(1_766_000_720_000),
+                trigger: "every 2h".into(),
+                duration_ms: 900_000,
+                expired: false,
+                overridden: false,
+            }),
+            ..StatusResponse::default()
+        })
+        .unwrap();
+        assert_eq!(json["schedule"]["active"], true);
+        assert_eq!(json["schedule"]["trigger"], "every 2h");
+        assert_eq!(json["schedule"]["duration_ms"], 900_000);
+        assert_eq!(json["schedule"]["next_ms"], 1_766_000_720_000_i64);
     }
 
     #[test]

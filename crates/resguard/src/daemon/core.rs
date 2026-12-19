@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use resguard_api::proto::{
     ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto,
-    HttpPatch, HttpView, MemoryPatch, MemoryView, StatusResponse,
+    HttpPatch, HttpView, MemoryPatch, MemoryView, SchedulePatch, ScheduleView, StatusResponse,
 };
 use resguard_core::collector::{Collector, ProcIds, SampleResult};
 use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
@@ -25,6 +25,8 @@ use super::storm::{Storm, STORM_EXITS, STORM_HOLD_MS};
 
 /// 同一条告警重复出现的最小间隔：采样持续失败、拉起子进程持续失败时，不每秒刷屏。
 pub const ERROR_REPEAT_MS: i64 = 60_000;
+/// 超过正常拍间隔的时间跳变／休眠告警阈值。
+const SCHEDULE_GAP_MS: i64 = 5_000;
 /// `GET /api/history` 不带窗口时取最近一小时（总览 C-2）。
 pub const HISTORY_WINDOW_MS: i64 = 3_600_000;
 
@@ -81,6 +83,8 @@ pub struct DaemonCore {
     log: Vec<Event>,
     /// 配置重载的去重（L3）。
     reload: ReloadGate,
+    schedule: Option<ScheduleView>,
+    last_schedule_gap_warn_ms: Option<i64>,
 }
 
 impl DaemonCore {
@@ -123,8 +127,11 @@ impl DaemonCore {
             next_spawn_error_ms: 0,
             log: Vec::new(),
             reload: ReloadGate::default(),
+            schedule: None,
+            last_schedule_gap_warn_ms: None,
         };
         core.emit(now_ms, "info", "ResGuard 已启动");
+        core.refresh_schedule(now_ms, true);
         for notice in &notices {
             core.notice(now_ms, notice);
         }
@@ -134,6 +141,7 @@ impl DaemonCore {
 
     /// 走一拍，返回这一拍产生的事件。
     pub fn tick(&mut self, now_ms: i64) -> Vec<Event> {
+        self.refresh_schedule(now_ms, false);
         self.last_tick_ms = now_ms;
         let exits = self.load.reap();
         self.settle_exits(now_ms, &exits);
@@ -143,6 +151,10 @@ impl DaemonCore {
             // 首采样点（或失败后的第一个采样点）只记了基线：没有决策可执行，只补发心跳
             SampleResult::Warmup => self.load.heartbeat(),
             SampleResult::Failed(reason) => self.on_failure(now_ms, &reason),
+        }
+        // 采样失败／预热也不能让负载越过计划窗口；仅执行既有 disabled 分支，不推进采样恢复计数。
+        if !self.schedule_allows_load() {
+            self.stop_scheduled_load(now_ms);
         }
         self.cpu_suspended = self.worker_storm.holding(now_ms);
         self.mem_suspended = self.holder_storm.holding(now_ms);
@@ -207,6 +219,7 @@ impl DaemonCore {
                 listening: self.http_listening,
                 overridden: self.settings.http_overridden(),
             },
+            schedule: self.schedule_view(self.last_tick_ms),
             uptime_ms: (self.last_tick_ms - self.started_ms).max(0),
         }
     }
@@ -292,6 +305,164 @@ impl DaemonCore {
             ),
         );
         Ok(self.status().memory)
+    }
+
+    pub fn set_schedule(
+        &mut self,
+        patch: &SchedulePatch,
+        now_ms: i64,
+    ) -> Result<ScheduleView, ApiError> {
+        let written = self.settings.set_schedule(patch).map_err(config_error)?;
+        self.after_write_back(written, now_ms);
+        let view = self
+            .schedule_view(now_ms)
+            .ok_or_else(|| ApiError::bad_request("schedule", "计划已从配置文件移除"))?;
+        self.emit(
+            now_ms,
+            "control",
+            if view.enabled {
+                "运行计划已启用"
+            } else {
+                "运行计划已停用"
+            },
+        );
+        Ok(view)
+    }
+
+    fn schedule_view(&self, now_ms: i64) -> Option<ScheduleView> {
+        use resguard_core::schedule::{evaluate, parse_duration, Trigger};
+        let section = self.settings.config.schedule.first()?;
+        // 所有配置入口均已校验。只从生效配置解析，绝不把解析失败当作无计划放开维持。
+        let trigger = Trigger::parse(
+            section.every.as_deref(),
+            section.cron.as_deref(),
+            section.at.as_deref(),
+        )
+        .expect("已校验的计划触发");
+        let duration_ms = parse_duration(&section.duration).expect("已校验的计划时长");
+        let window = evaluate(&trigger, duration_ms, now_ms, &chrono::Local);
+        let enabled = self.settings.schedule_enabled().expect("已有计划");
+        Some(ScheduleView {
+            enabled,
+            active: enabled && window.in_window,
+            start_ms: window.start_ms,
+            end_ms: window.end_ms,
+            next_ms: window.next_ms,
+            trigger: trigger.describe(),
+            duration_ms,
+            expired: window.expired,
+            overridden: self.settings.overrides().schedule_enabled.is_some(),
+        })
+    }
+
+    fn schedule_allows_load(&self) -> bool {
+        self.schedule
+            .as_ref()
+            .is_none_or(|s| !s.enabled || s.active)
+    }
+
+    fn refresh_schedule(&mut self, now_ms: i64, startup: bool) {
+        let next = self.schedule_view(now_ms);
+        if let Some(s) = next.as_ref().filter(|s| s.enabled) {
+            let gap = now_ms.saturating_sub(self.last_tick_ms);
+            if !startup
+                && !(0..=SCHEDULE_GAP_MS).contains(&gap)
+                && self
+                    .last_schedule_gap_warn_ms
+                    .is_none_or(|last| now_ms.abs_diff(last) >= ERROR_REPEAT_MS as u64)
+            {
+                self.last_schedule_gap_warn_ms = Some(now_ms);
+                self.emit(
+                    now_ms,
+                    "warn",
+                    format!("检测到时间跳变/休眠唤醒（间隔 {gap} ms），期间计划窗口未观测"),
+                );
+            }
+            let was_active = self
+                .schedule
+                .as_ref()
+                .is_some_and(|old| old.enabled && old.active);
+            if startup && s.active {
+                self.emit(
+                    now_ms,
+                    "info",
+                    format!(
+                        "启动时已在计划窗口内（{}–{}）",
+                        schedule_time(s.start_ms),
+                        schedule_time(s.end_ms)
+                    ),
+                );
+            } else if !startup && s.active && !was_active {
+                self.emit(
+                    now_ms,
+                    "control",
+                    format!(
+                        "计划窗口开始：{}，维持恢复（手动总开关开启时，至 {}）",
+                        s.trigger,
+                        schedule_time(s.end_ms)
+                    ),
+                );
+            } else if !startup && !s.active && was_active {
+                self.emit(
+                    now_ms,
+                    "control",
+                    format!(
+                        "计划窗口结束，维持暂停（下次 {}）",
+                        schedule_time(s.next_ms)
+                    ),
+                );
+            }
+            if s.expired
+                && s.trigger.starts_with("at ")
+                && (startup || self.schedule.as_ref().is_none_or(|old| !old.expired))
+            {
+                self.emit(
+                    now_ms,
+                    "info",
+                    format!("一次性计划已结束（{}），不再执行", s.trigger),
+                );
+            }
+        }
+        self.schedule = next;
+    }
+
+    fn stop_scheduled_load(&mut self, now_ms: i64) {
+        let Some(sample) = self.last.as_ref() else {
+            return;
+        };
+        let cpu_cfg = cpu::CpuConfig {
+            enabled: false,
+            ..self.settings.cpu()
+        };
+        let mem_cfg = memory::MemConfig {
+            enabled: false,
+            ..self.settings.memory()
+        };
+        let (cpu_state, cpu_action) =
+            cpu::step(self.controller.cpu, sample, &cpu_cfg, now_ms, false);
+        let load = self.load.worker_state();
+        let (mem_state, mem_action) = memory::step(
+            self.controller.mem,
+            sample,
+            load.holder_resident,
+            load.holder_alive,
+            &mem_cfg,
+            now_ms,
+            false,
+        );
+        self.controller.cpu = cpu_state;
+        self.controller.mem = mem_state;
+        self.zone = Some(cpu_action.zone);
+        self.saturated = cpu_action.saturated;
+        self.apply(
+            ControlDecision {
+                cpu: cpu_action,
+                mem: mem_action,
+                paused: self.controller.pause.paused,
+                resumed: false,
+            },
+            now_ms,
+        );
     }
 
     /// 运行时修改写回之后（总览 §4）。写成了：把写进去的字节当一次配置重载——与 SIGHUP 同一条路，
@@ -443,11 +614,19 @@ impl DaemonCore {
             self.load.set_block_size(self.block_size);
         }
         let before = self.controller.mem.phase;
+        let cpu_config = cpu::CpuConfig {
+            enabled: self.settings.cpu().enabled && self.schedule_allows_load(),
+            ..self.settings.cpu()
+        };
+        let mem_config = memory::MemConfig {
+            enabled: self.settings.memory().enabled && self.schedule_allows_load(),
+            ..self.settings.memory()
+        };
         let decision = self.controller.on_sample(
             &sample,
             &self.load.worker_state(),
-            &self.settings.cpu(),
-            &self.settings.memory(),
+            &cpu_config,
+            &mem_config,
             now_ms,
         );
         self.zone = Some(decision.cpu.zone);
@@ -563,6 +742,10 @@ impl DaemonCore {
     }
 }
 
+fn schedule_time(ms: Option<i64>) -> String {
+    ms.map_or_else(|| "无".into(), crate::timefmt::local)
+}
+
 fn store_error(error: StoreError) -> ApiError {
     ApiError::StoreUnavailable(error.to_string())
 }
@@ -584,6 +767,135 @@ mod tests {
     use resguard_api::proto::{ApiError, Patch};
     use resguard_core::collector::ProcIds;
     use resguard_core::config;
+
+    const PLAN_START: i64 = 1_797_292_800_000;
+
+    fn plan_rig(now: i64, manual: bool) -> (Rig, Vec<Event>) {
+        let collector = FakeCollector::steady(idle());
+        let dir = tempfile::tempdir().unwrap();
+        let base = parts(&collector, dir.path());
+        let text = format!("[control]\nenabled = {manual}\n[memory]\nenabled = {manual}\n[[schedule]]\nat = {:?}\nduration = \"3s\"\n", crate::timefmt::local(PLAN_START).replace(' ', "T"));
+        std::fs::write(base.config_path.as_ref().unwrap(), &text).unwrap();
+        let config_path = base.config_path.clone().unwrap();
+        let (core, events) = DaemonCore::new(Parts {
+            config: config::parse(&text).unwrap(),
+            now_ms: now,
+            ..base
+        });
+        (
+            Rig {
+                core,
+                dir,
+                collector,
+                now_ms: now,
+                config_path,
+            },
+            events,
+        )
+    }
+
+    #[test]
+    fn schedule_windows_gate_both_loads_and_leave_monitoring_running() {
+        for manual in [false, true] {
+            let (mut rig, _) = plan_rig(PLAN_START - 2_000, manual);
+            rig.tick();
+            assert_eq!(rig.core.status().control.workers, 0);
+            assert!(!rig.core.status().memory.holder_alive);
+            let events = rig.tick();
+            assert!(events.iter().any(|e| e.message.contains("计划窗口开始")));
+            assert_eq!(rig.core.status().control.workers > 0, manual);
+            assert_eq!(rig.core.status().memory.holder_alive, manual);
+            rig.events_of(2);
+            let gain = rig.core.status().control.worker_gain;
+            let events = rig.tick();
+            assert!(events.iter().any(|e| e.message.contains("计划窗口结束")));
+            let status = rig.core.status();
+            assert_eq!(status.control.workers, 0);
+            assert!(!status.memory.holder_alive);
+            assert_eq!(status.control.worker_gain, gain);
+            assert_eq!(status.snapshot.unwrap().ts, PLAN_START + 3_000);
+            assert!(status.schedule.unwrap().expired);
+        }
+    }
+
+    #[test]
+    fn schedule_end_releases_load_even_when_sampling_fails() {
+        let (mut rig, startup) = plan_rig(PLAN_START + 1_000, true);
+        assert!(startup
+            .iter()
+            .any(|e| e.message.contains("启动时已在计划窗口内")));
+        rig.tick();
+        assert!(rig.core.status().memory.holder_alive);
+        rig.collector
+            .push(SampleResult::Failed("unavailable".into()));
+        rig.tick();
+        assert_eq!(rig.core.status().control.workers, 0);
+        assert!(!rig.core.status().memory.holder_alive);
+    }
+
+    #[test]
+    fn schedule_switch_write_failure_clear_and_hot_reload_are_visible() {
+        let (mut rig, _) = plan_rig(PLAN_START - 5_000, true);
+        let _blocked = block_write_back(&rig.config_path);
+        let view = rig
+            .core
+            .set_schedule(
+                &SchedulePatch {
+                    enabled: Patch::Set(Some(false)),
+                },
+                rig.now_ms,
+            )
+            .unwrap();
+        assert!(!view.enabled && view.overridden);
+        rig.tick();
+        assert!(
+            rig.core.status().memory.holder_alive,
+            "停用计划恢复基础维持"
+        );
+        rig.core
+            .set_schedule(
+                &SchedulePatch {
+                    enabled: Patch::Set(None),
+                },
+                rig.now_ms,
+            )
+            .unwrap();
+        rig.tick();
+        assert!(!rig.core.status().memory.holder_alive);
+        rig.core
+            .reload_config(b"[api]\nhttp_enabled = false\n", rig.now_ms);
+        rig.tick();
+        assert!(rig.core.status().schedule.is_none());
+        assert!(rig.core.status().memory.holder_alive);
+        assert!(rig
+            .core
+            .set_schedule(&SchedulePatch::default(), rig.now_ms)
+            .is_err());
+    }
+
+    #[test]
+    fn schedule_expiry_and_clock_gaps_are_reported_without_catching_up() {
+        let (mut rig, startup) = plan_rig(PLAN_START + 10_000, true);
+        assert!(startup
+            .iter()
+            .any(|e| e.message.contains("一次性计划已结束")));
+        let events = rig.core.tick(PLAN_START + 20_000);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.message.contains("时间跳变"))
+                .count(),
+            1
+        );
+        assert!(!rig.core.status().memory.holder_alive);
+        let events = rig.core.tick(PLAN_START + 30_000);
+        assert!(!events.iter().any(|e| e.message.contains("时间跳变")));
+        let events = rig.core.tick(PLAN_START - 1_000);
+        assert!(
+            !events.iter().any(|e| e.message.contains("时间跳变")),
+            "回拨不绕过告警限频"
+        );
+    }
 
     #[test]
     fn the_first_sample_only_records_a_baseline() {

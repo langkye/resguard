@@ -85,7 +85,16 @@
         <button id="settings-close" type="button">关闭</button>
       </div>
 
-      <!-- 配置分 CPU、内存、HTTP 三组，各自成块（规格 §4.1） -->
+      <!-- 各组开关与状态独立呈现 -->
+      <section class="panel" aria-labelledby="schedule-group-title">
+        <h2 id="schedule-group-title">运行计划</h2>
+        <p id="schedule-state" class="control-state">未配置运行计划</p>
+        <div class="controls">
+          <button id="schedule-toggle" type="button" disabled>启用计划</button>
+        </div>
+        <p>窗口内按手动开关维持，窗口外暂停维持；停用计划后恢复基础维持。计划参数请在配置文件中编辑。</p>
+        <p id="schedule-notice" role="status" aria-live="polite"></p>
+      </section>
       <section class="panel" aria-labelledby="cpu-group-title">
         <h2 id="cpu-group-title">CPU 控制</h2>
         <div class="controls">

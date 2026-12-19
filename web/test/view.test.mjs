@@ -157,6 +157,22 @@ test("events stay newest first with their kind in words", () => {
   });
 });
 
+test("schedule states describe active, waiting, expired and disabled plans", async () => {
+  const { scheduleControlText } = await import("../view.mjs");
+  assert.match(scheduleControlText(null), /未配置运行计划/);
+  const next = new Date(2026, 11, 20, 8).getTime();
+  const schedule = { enabled: true, active: false, expired: false, trigger: "every 2h", duration_ms: 900_000, next_ms: next, end_ms: next };
+  assert.match(scheduleControlText(schedule), /every 2h/);
+  assert.match(scheduleControlText(schedule), /2026-12-20 08:00:00/);
+  assert.match(scheduleControlText({ ...schedule, active: true }), /活跃（至/);
+  assert.match(scheduleControlText({ ...schedule, expired: true }), /已过期/);
+  assert.match(scheduleControlText({ ...schedule, enabled: false, overridden: true }), /已停用.*修改未写回/);
+  const rows = chips({ ...healthy(), schedule });
+  assert.ok(rows.some(c => /计划窗口外/.test(c.text)));
+  assert.match(rows[0].text, /计划窗口外/);
+  assert.match(rows[1].text, /计划窗口外/);
+});
+
 test("memory and http control lines describe the reported state", () => {
   const memoryLine = memoryControlText({ enabled: true, target_percent: 40.0 });
   assert.match(memoryLine, /开启/);
