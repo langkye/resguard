@@ -127,5 +127,5 @@
   <text x="38" y="518" font-size="10" font-weight="bold" fill="#6B7280">进入条件</text>
   <text x="38" y="536" font-size="10.5" fill="#445060">用户验收通过</text>
 
-  <text x="24" y="624" font-size="11" fill="#6B7280">每进入下一阶段都需要用户明确授权。审查问题的处置标注见图 3、图 4，定案记录与问题清单见 docs/reviews/，实现计划见 docs/superpowers/plans/。</text>
+  <text x="24" y="624" font-size="11" fill="#6B7280">每进入下一阶段都需要用户明确授权。审查问题的处置标注见图 3、图 4，实现计划见 docs/superpowers/plans/。</text>
 </svg>

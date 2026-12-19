@@ -1,0 +1,56 @@
+name: Bug 报告
+description: 报告一个可以复现的问题
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述
+      description: 发生了什么？你预期发生什么？
+      placeholder: |
+        实际：……
+        预期：……
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从干净状态开始，尽量一步步写清楚
+      placeholder: |
+        1. 配置 ……
+        2. 运行 ……
+        3. 观察 ……
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: "`resguard --version` 的输出；源码构建请附提交号"
+      placeholder: "resguard 0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台
+      options:
+        - Linux x86_64
+        - Linux arm64
+        - macOS（Apple Silicon）
+        - macOS（Intel）
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与配置
+      description: 守护进程输出（stderr）、事件记录、相关配置片段。注意先删掉里面的敏感信息
+      render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 其他有助于定位的信息

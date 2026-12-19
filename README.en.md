@@ -1,0 +1,227 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo.png" width="128" height="128" alt="ResGuard logo">
+  </picture>
+</p>
+
+<h1 align="center">ResGuard</h1>
+
+<p align="center">hold the line</p>
+
+<p align="center">
+  <strong><a href="README.md">中文</a> | <a href="README.en.md">English</a></strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/langkye/resguard/actions/workflows/ci.yml"><img src="https://github.com/langkye/resguard/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational" alt="Platform: Linux | macOS">
+  <img src="https://img.shields.io/badge/rust-stable-orange?logo=rust" alt="Rust: stable">
+</p>
+
+**ResGuard** keeps server CPU and memory utilization on a target line. When utilization drops below the target it spawns its own load processes to fill the gap; when utilization rises above the target it reclaims them. It **only manages its own processes** and never touches anything else running on the machine.
+
+> The Chinese README ([README.md](README.md)) is the primary, fully detailed version; this page mirrors its structure.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/panel-dark.png">
+    <img src="docs/assets/panel-light.png" width="880" alt="ResGuard web panel: CPU and memory trends, per-core load, events">
+  </picture>
+</p>
+
+## Why
+
+Several situations call for a machine that does not look idle:
+
+- cloud / elastic instances getting reclaimed, downgraded, or flagged for being idle
+- keeping a machine "hot" to avoid cold-start latency
+- running long stability tests at a fixed utilization level
+
+ResGuard is built for these: **low footprint, single binary, no external dependencies, install and forget**.
+
+## Features
+
+- **Lightweight daemon**: one static musl binary, ~3–5 MB steady-state RSS on Linux, < 0.3% CPU while idle-sampling
+- **CPU line-holding**: deadband + proportional stepping; workers run on a duty-cycle budget (fine-grained even on low-core machines); gain adapts online, no per-machine tuning
+- **Memory line-holding**: a single holder process that only reads its own RSS each second and faults pages back in on demand — near-zero steady-state cost
+- **Safety boundary**: spawns/kills only its own processes; the memory holder runs with `oom_score_adj=1000` and yields unconditionally under memory pressure; HTTP binds 127.0.0.1 only; `flock` single-instance guard in the runtime directory
+- **Panels**: both the TUI and the web panel are pure clients — toggle them freely, the daemon keeps working
+- **Data**: SQLite (WAL), 1-second sampling, 7-day retention by default, automatic downsampling and cleanup
+- **Orphan protection**: a crashed parent never leaves runaway busy loops behind
+- **No-toolchain web UI**: static HTML + vendored uPlot, no Node required
+
+## Installation
+
+### Option 1: prebuilt binary from Releases (recommended)
+
+Grab a static (musl, no system-library dependencies) binary from [GitHub Releases](https://github.com/langkye/resguard/releases):
+
+```bash
+curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-linux-amd64 -o resguard
+chmod +x resguard
+sudo mv resguard /usr/local/bin/
+```
+
+On ARM64 machines use `resguard-linux-arm64` instead.
+
+### Option 2: cargo install
+
+```bash
+cargo install --git https://github.com/langkye/resguard resguard
+```
+
+### Option 3: build from source
+
+```bash
+git clone https://github.com/langkye/resguard.git
+cd resguard
+cargo build --release    # binary at target/release/resguard
+```
+
+To cross-compile fully static musl binaries for Linux (optional):
+
+```bash
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+cargo install cargo-zigbuild
+cargo zigbuild --release --target x86_64-unknown-linux-musl
+```
+
+## Quick start
+
+**1. Install as a system service** (recommended on Linux + systemd):
+
+```bash
+curl -L https://github.com/langkye/resguard/releases/latest/download/resguard.service -o resguard.service
+sudo install -m 644 resguard.service /etc/systemd/system/resguard.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now resguard
+```
+
+The system service runs as root and its socket is root-only: prefix CLI and TUI commands with `sudo`. You can also run the daemon in the foreground without systemd; if a system instance and a user instance coexist, ResGuard detects it and warns.
+
+**2. Open a panel**:
+
+```bash
+sudo resguard tui          # terminal panel
+sudo resguard http on      # enable the web panel, then open http://127.0.0.1:7788
+sudo resguard status       # one-shot query, script-friendly
+```
+
+Without systemd, keep the foreground daemon under `nohup` or `tmux`:
+
+```bash
+resguard daemon
+```
+
+## Commands
+
+```
+resguard daemon [--config PATH]      # the daemon, runs in the foreground
+resguard tui                         # terminal panel
+resguard status [--json]             # one-shot query, script-friendly
+resguard http on|off                 # toggle the HTTP service
+resguard memory on|off|target PERCENT # toggle memory line-holding or set its target
+resguard cleanup [--older-than DAYS] # manual history cleanup
+resguard worker --role cpu|mem       # internal: load child process
+```
+
+## Configuration
+
+### Lookup order
+
+The daemon uses the first configuration found:
+
+1. a file given by `--config PATH`
+2. project-level config: walk from the current directory upward looking for `conf/` (nearest wins)
+   - if `conf/resguard.runtime.toml` (the runtime copy) already exists next to it, that copy is used
+   - when `conf/resguard.toml` is found, it is first copied to that runtime copy, and the copy is used
+3. user-level `~/.config/resguard/config.toml`
+4. system-level `/etc/resguard/config.toml`
+5. built-in defaults
+
+Notes:
+
+- the repo's `conf/resguard.toml` is a development default (everything off, sampling only) — clone and run; `conf/resguard.example.toml` is the fully commented template to copy for real deployments
+- runtime changes under a project-level config (panel / CLI / API) are written to the runtime copy only; the managed `conf/resguard.toml` is never written. The copy is gitignored — delete it to reset
+- `--config`, user-level, and system-level files are read and written directly
+- a relative `[store] path` is resolved against the directory of the config file that provides it
+
+### Common fields
+
+Defaults for the user-level configuration:
+
+```toml
+[control]
+enabled = true
+target_cpu = 30.0          # whole-machine CPU utilization target (%)
+deadband = 5.0             # deadband half-width (%), no action within target ± deadband
+max_workers = 0            # 0 = follow visible core count
+max_cpu_share = 0.0        # reserved (optional cgroup hard cap), ignored for now
+
+[memory]
+enabled = true
+target_percent = 40.0      # memory usage target (% of total)
+deadband_percent = 3.0
+safety_floor_percent = 12.0  # release everything the moment MemAvailable drops below this
+
+[store]
+path = "~/.local/share/resguard/history.db"
+retention_days = 7
+auto_cleanup = true
+
+[api]
+http_enabled = true
+http_listen = "127.0.0.1:7788"
+```
+
+### Hot reload
+
+Send `SIGHUP` to the daemon after editing the config; invalid changes are rejected and the old values stay in effect.
+
+## Platform status
+
+| Platform | Status | Notes |
+|---|---|---|
+| Linux x86_64 / arm64 (static musl binaries) | ✅ supported | production target |
+| macOS (x86_64 / Apple Silicon) | ✅ supported | development and daily use; CPU sampling via Mach, same semantics as Linux |
+| Windows | 🚧 in progress | not yet usable |
+
+## Documentation
+
+Most documentation is written in Chinese ([docs index](docs/README.md)):
+
+- [Docs index](docs/README.md) — entry point for all documents and diagrams
+- [Architecture](docs/architecture.md) — modules, data flow, control loops (diagrams 1–4)
+- [Development guide](docs/DEVELOPMENT.md) — toolchain, build & test, running the daemon, API examples
+- [Roadmap](docs/roadmap.md) — workflow stages and entry conditions (diagram 5)
+- [Design spec](docs/superpowers/specs/2026-12-14-resguard-design.md) — full design and decision log (Chinese)
+
+## Community
+
+- For security issues follow [SECURITY.md](SECURITY.md) and use GitHub private vulnerability reporting — please do not open public issues
+- Contributions: read [CONTRIBUTING.md](CONTRIBUTING.md) first (build, test, and PR workflow; in Chinese)
+- Bugs and feature requests: [GitHub Issues](https://github.com/langkye/resguard/issues)
+
+## Roadmap
+
+- Prometheus `/metrics` endpoint
+- disk IO / network traffic dimensions
+- `.deb` / `.rpm` packages
+- multi-host aggregate panel and alerting
+- Windows support (in progress)
+
+## Non-goals
+
+- never limit, suspend, or kill any process other than ResGuard's own
+- no remote access or authentication (HTTP binds loopback only)
+- no automatic cgroup quota detection inside containers
+
+## Third-party notice
+
+The web panel vendors uPlot 1.6.32 (`web/vendor/`), MIT-licensed; see [web/vendor/LICENSE.uplot](web/vendor/LICENSE.uplot). This project's own license: [LICENSE](LICENSE).
+
+## License
+
+MIT

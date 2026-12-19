@@ -21,5 +21,5 @@ auto_cleanup = true
 
 [api]
 http_enabled = true
-# 7789：避开 agent 验证流程占用的 7788
+# 7789：与内置默认 7788 错开，可与按默认配置跑的实例并行
 http_listen = "127.0.0.1:7789"

@@ -1,6 +1,6 @@
 # 开发指南
 
-面向要在本机编译、运行、调试 ResGuard 的开发者。命令与路径都以当前代码为准（2026-12-16，Phase 1 实现期逐条实测通过）。
+面向要在本机编译、运行、调试 ResGuard 的开发者。命令与路径都以当前代码为准（逐条实测通过）。
 
 ## 环境准备
 
@@ -116,7 +116,7 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 
 - 容器端到端测试（容器 e2e）已在 CI 运行（`#[ignore]` 标记，本地 `cargo test --workspace` 不会跑到它）。
 
-## 当前边界（2026-12-16 更新：Phase 1 已实现完毕，如实标注）
+## 当前边界（如实标注）
 
 已实现并可用：
 
@@ -125,7 +125,7 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 - 配置热重载（SIGHUP 与文件监听）、SQLite 存储、自动清理
 - systemd 单元文件 `packaging/resguard.service`（已在真装 systemd 的容器里按真实安装路径逐项检查）
 
-还没有的：releases 下载链接——阶段 8 发布时才有，在那之前请从源码构建（见上文）。
+还没有的：预编译二进制的 Releases 下载——首个 release 发布后提供，在那之前请从源码构建（见上文）。
 
 ## 常见问题
 

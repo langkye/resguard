@@ -11,7 +11,7 @@ target_cpu = 30.0
 deadband = 5.0
 # worker 数上限；0 = 跟随可见核数
 max_workers = 0
-# 可选 cgroup 硬上限（%）；Phase 2 起生效，当前忽略
+# 可选 cgroup 硬上限（%）；预留字段，当前版本忽略
 max_cpu_share = 0.0
 
 [memory]

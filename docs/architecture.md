@@ -45,7 +45,7 @@ HTTP 服务本身可以关闭。若 TUI 依赖 HTTP，关 HTTP 就等于关 TUI�
 |---|---|---|---|
 | `collector` | `resguard-core` | 每 1s 产出 `Snapshot`：整机/每核 CPU、内存、loadavg、ResGuard 自身 worker、holder 贡献 | 仅 OS API |
 | `controller` | `resguard-core` | 输入 `Snapshot` + 配置 + `WorkerState` → 输出 `ControlDecision`。纯函数，无 IO | 无 |
-| `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，为 worker 分配占空比预算，施加 nice 10（可选 cgroup 上限推迟到 Phase 2，定案 1b），孤儿保护 | OS 进程 API |
+| `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，为 worker 分配占空比预算，施加 nice 10（可选 cgroup 上限暂未实现，预留），孤儿保护 | OS 进程 API |
 | `store` | `resguard-core` | 写 samples/events，1 分钟降采样，按保留期清理，查询接口，写失败降级 | SQLite |
 | `config` | `resguard-core` | 加载、校验 TOML，监听文件变化热重载 | `serde` + `notify` |
 | `api` | `resguard-api` | Unix socket + HTTP，JSON 端点，内嵌静态网页，共享路由 | `axum` + `rust-embed` |
@@ -189,7 +189,7 @@ systemd ──▶ resguard daemon (父)
 
 - 守护进程以前台模式运行，由 systemd 管理（`Type=simple`，`Restart=always`）。系统单元以 root 运行，见 `packaging/resguard.service`；没有 systemd 的环境用 `nohup`、`tmux` 一类工具把前台进程挂着。不设 `--daemon` 开关（2026-12-15 审查 L5）。
 - **孤儿保护**：worker 启动即 `prctl(PR_SET_PDEATHSIG, SIGKILL)`，父死子亡；另有心跳兜底，10 秒收不到父进程心跳自退。macOS 用 kqueue 监听父进程。
-- **单实例保护**（2026-12-15 定案 M3）：启动时先在运行时目录（socket 所在目录）的锁文件上加 `flock`，拿到锁之后才创建或清理 socket 文件。拿不到锁说明该目录已有实例在运行：放弃启动并报错，不碰 socket 文件。系统实例与用户实例可能各在自己的运行时目录并行运行，Phase 1 对此只探测并告警，不拒绝启动。
+- **单实例保护**（2026-12-15 定案 M3）：启动时先在运行时目录（socket 所在目录）的锁文件上加 `flock`，拿到锁之后才创建或清理 socket 文件。拿不到锁说明该目录已有实例在运行：放弃启动并报错，不碰 socket 文件。系统实例与用户实例可能各在自己的运行时目录并行运行，ResGuard 对此只探测并告警，不拒绝启动。
 - **零配置直启与目录自建**（2026-12-17 增量）：配置按 `--config` → cwd 逐级向上的 `conf/resguard.toml`（root 实例跳过）→ 用户级 → 系统级 → 默认值发现，启动时 stderr 打印所用文件；项目级配置首次使用时自动复制出同目录的 `conf/resguard.runtime.toml`（git 忽略）并改用副本，运行时修改只写副本，受管的 `conf/resguard.toml` 永不被写；`$XDG_RUNTIME_DIR` 已设置时 daemon 自动创建运行时目录末级（0700，失败拒绝启动；回退 `/run` 永不创建）。
 - `SIGTERM`/`SIGINT`：kill 全部 worker → flush SQLite → 退出，目标 < 2 秒。
 - `SIGHUP`：热重载配置；非法配置保留旧值并记事件。
@@ -245,7 +245,7 @@ resguard/
 
 ## 10. 架构图
 
-以下四张图为本仓库自包含 SVG（2026-12-15 绘制，并随同日的定案修订更新标注与相关文字），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线框是独立审查所提问题的处置标注：H1、H2、M1、M3 已定案（见[设计定案记录](reviews/2026-12-15-design-decisions.md)），M4、M5、S1、L5 并入实现计划。**定案内容已落入本文，基线已获用户批准（2026-12-15）。**
+以下四张图为本仓库自包含 SVG（2026-12-15 绘制，并随同日的定案修订更新标注与相关文字），与本文章节对应，源文件位于 `docs/assets/diagrams/`。图中橙色虚线框是独立审查所提问题的处置标注，对应决策均已并入[设计规格](superpowers/specs/2026-12-14-resguard-design.md)的决策记录并落入本文。
 
 ### 图1 系统上下文与安全边界（对应 §1）
 
