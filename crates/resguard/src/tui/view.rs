@@ -116,6 +116,16 @@ fn settings_group(name: &str, state: &str, detail: &str, keys: &str) -> Paragrap
     ])
 }
 
+/// overridden 的文字标记：纯文本，不加色——警告色的加粗留给事件与提示行（黄字在白底终端看不见），
+/// 这里只是说明「生效值与配置文件不一致」的现状。
+fn unsaved(overridden: bool) -> &'static str {
+    if overridden {
+        "（运行时修改，未写回）"
+    } else {
+        ""
+    }
+}
+
 fn cpu_group(model: &Model) -> Paragraph<'static> {
     let (state, detail) = match model.status.as_ref().map(|status| &status.control) {
         Some(control) => (
@@ -125,9 +135,10 @@ fn cpu_group(model: &Model) -> Paragraph<'static> {
                 "已暂停"
             },
             format!(
-                "目标 {}%（死区 {}%）",
+                "目标 {}%（死区 {}%）{}",
                 pct(control.target_cpu),
-                pct(control.deadband)
+                pct(control.deadband),
+                unsaved(control.overridden)
             ),
         ),
         None => ("—", "目标 —".to_owned()),
@@ -140,9 +151,10 @@ fn memory_group(model: &Model) -> Paragraph<'static> {
         Some(memory) => (
             if memory.enabled { "开启" } else { "关闭" },
             format!(
-                "目标 {}%（死区 {}%）",
+                "目标 {}%（死区 {}%）{}",
                 pct(memory.target_percent),
-                pct(memory.deadband_percent)
+                pct(memory.deadband_percent),
+                unsaved(memory.overridden)
             ),
         ),
         None => ("—", "目标 —".to_owned()),
@@ -155,7 +167,7 @@ fn http_group(model: &Model) -> Paragraph<'static> {
     let (state, detail) = match model.status.as_ref().map(|status| &status.http) {
         Some(http) => (
             if http.enabled { "开启" } else { "关闭" },
-            format!("监听 {}", http.listen),
+            format!("监听 {}{}", http.listen, unsaved(http.overridden)),
         ),
         None => ("—", "监听 —".to_owned()),
     };
@@ -902,6 +914,39 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("p 启停"), "{text}");
+    }
+
+    #[test]
+    fn overridden_groups_carry_the_unsaved_marker() {
+        // 三组统一标（D1）：协议里的 overridden 早就有，这里把没写回的修改画出来
+        let flagged = StatusResponse {
+            control: ControlView {
+                overridden: true,
+                ..Default::default()
+            },
+            memory: MemoryView {
+                overridden: true,
+                ..Default::default()
+            },
+            http: HttpView {
+                overridden: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (flagged_model, _) = Model::new()
+            .with_status(flagged, NOW_MS)
+            .on_key(Key::SwitchView, NOW_MS);
+        let text = render_lines(&render(&flagged_model, WIDTH, HEIGHT)).join("\n");
+        assert_eq!(
+            text.matches("（运行时修改，未写回）").count(),
+            3,
+            "三组都有标记：{text}"
+        );
+        // 正常状态一个标记都没有
+        let (clean, _) = model().on_key(Key::SwitchView, NOW_MS);
+        let text = render_lines(&render(&clean, WIDTH, HEIGHT)).join("\n");
+        assert!(!text.contains("未写回"), "{text}");
     }
 
     #[test]
