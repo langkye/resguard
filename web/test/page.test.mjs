@@ -96,6 +96,19 @@ test("settings groups live in one modal dialog; notice stays outside main; no sh
   assert.ok(page.indexOf('id="notice"') < page.indexOf("<main>"), "notice 在主内容之外");
 });
 
+test("the three settings groups carry an unsaved-change flag, hidden by default", () => {
+  // D1：控制、内存、HTTP 三组统一标「运行时修改，未写回」；id 清单核对（上面的用例）自动覆盖接线
+  for (const id of ["control-flag", "memory-flag", "http-flag"]) {
+    assert.match(page, new RegExp(`id="${id}" class="flag" hidden`), `${id} 默认藏起`);
+  }
+  const flags = page.match(/class="flag" hidden/g) ?? [];
+  assert.equal(flags.length, 3, "恰好三枚，没有多的");
+  assert.match(page, /<span class="flag-icon">!<\/span>运行时修改，未写回<\/span>/);
+  for (const line of [`byId("control-flag").hidden = !control?.overridden;`, `byId("memory-flag").hidden = !memory?.overridden;`, `byId("http-flag").hidden = !http?.overridden;`]) {
+    assert.ok(app.includes(line), `app.mjs 应包含 ${line}`);
+  }
+});
+
 test("schedule controls are in the settings dialog and the toggle is wired", () => {
   const dialog = page.slice(page.indexOf('<dialog'), page.indexOf('</dialog>'));
   for (const id of ["schedule-toggle", "schedule-state", "schedule-notice"]) {

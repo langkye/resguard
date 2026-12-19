@@ -137,6 +137,7 @@ function renderControl(control) {
     !control || nextTarget(control.target_cpu, control.target_bounds, -1) === null;
   byId("target-up").disabled =
     !control || nextTarget(control.target_cpu, control.target_bounds, 1) === null;
+  byId("control-flag").hidden = !control?.overridden;
 }
 
 /** 设置弹窗的内存组：按钮换文案，目标步进与状态行一并刷新。 */
@@ -152,6 +153,7 @@ function renderMemory(memory) {
   byId("memory-target-up").disabled =
     !memory || nextTarget(memory.target_percent, memory.target_bounds, 1) === null;
   byId("memory-state").textContent = memory ? memoryControlText(memory) : "—";
+  byId("memory-flag").hidden = !memory?.overridden;
 }
 
 /** 设置弹窗的 HTTP 组：按钮换文案，状态行念开关与监听地址。 */
@@ -159,6 +161,7 @@ function renderHttp(http) {
   byId("http-toggle").disabled = !http;
   byId("http-toggle").textContent = http?.enabled ? "关闭 HTTP" : "开启 HTTP";
   byId("http-state").textContent = http ? httpControlText(http) : "—";
+  byId("http-flag").hidden = !http?.overridden;
 }
 
 function renderSchedule(schedule) {

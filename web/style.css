@@ -207,6 +207,18 @@ input:focus-visible {
   border-left: 3px solid var(--warning);
 }
 
+/* 各组「运行时修改，未写回」的标记：与 chip 同一套状态色语言——图标带警告色，文字保持正文色 */
+.flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flag-icon {
+  color: var(--warning);
+  font-weight: 700;
+}
+
 /* 内存组的只读说明 */
 .note {
   margin: 8px 0 0;

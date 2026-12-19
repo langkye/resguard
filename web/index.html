@@ -109,6 +109,7 @@
             <span id="target" class="stepper-value">目标 —</span>
             <button id="target-up" type="button" aria-label="目标调高一个百分点" disabled>+</button>
           </span>
+          <span id="control-flag" class="flag" hidden><span class="flag-icon">!</span>运行时修改，未写回</span>
         </div>
       </section>
 
@@ -122,6 +123,7 @@
             <button id="memory-target-up" type="button" aria-label="内存目标调高一个百分点" disabled>+</button>
           </span>
           <span id="memory-state" class="control-state">—</span>
+          <span id="memory-flag" class="flag" hidden><span class="flag-icon">!</span>运行时修改，未写回</span>
         </div>
       </section>
 
@@ -130,6 +132,7 @@
         <div class="controls">
           <button id="http-toggle" type="button" disabled>开启 HTTP</button>
           <span id="http-state" class="control-state">—</span>
+          <span id="http-flag" class="flag" hidden><span class="flag-icon">!</span>运行时修改，未写回</span>
         </div>
         <p class="warning">关闭后本页面与 API 都不可达，恢复需在机器上执行 resguard http on</p>
       </section>
