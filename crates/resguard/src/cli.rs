@@ -9,12 +9,17 @@ use crate::daemon::worker_main::WorkerRole;
 #[derive(Parser)]
 #[command(
     name = "resguard",
-    version,
     about = "把 CPU 与内存利用率维持在设定水平线的轻量守护进程"
 )]
 pub struct Cli {
+    /// 打印版本号后退出（nginx 约定：小写短、大写全）
+    #[arg(short = 'v', long = "version", conflicts_with = "info")]
+    pub version: bool,
+    /// 打印完整运行时信息后退出（版本、主机、守护进程实例）
+    #[arg(short = 'V', long = "info", conflicts_with = "version")]
+    pub info: bool,
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 /// `resguard http on|off` 的参数。
@@ -48,7 +53,11 @@ pub enum Command {
         config: Option<PathBuf>,
     },
     /// 终端面板：趋势图、各核负载、事件，可启停与调目标
-    Tui,
+    Tui {
+        /// 打印完整运行时信息后退出，不进入面板（与 `resguard -V` 相同）
+        #[arg(short = 'V', long = "info")]
+        info: bool,
+    },
     /// 一次性查询状态，适合脚本
     Status {
         /// 以 JSON 输出
@@ -104,28 +113,95 @@ mod tests {
         assert!(Cli::try_parse_from(["resguard", "schedule", "edit"]).is_err());
     }
 
+    /// `-v` / `-V` 在子命令之前：一出现就打印退出，后面的子命令不处理。
+    /// 解析层只保证「收得下」；「不处理」由 main.rs 的分派顺序保证（先看标志再看子命令）。
+    #[test]
+    fn version_and_info_flags_parse_before_any_subcommand() {
+        let version_cases: &[&[&str]] = &[
+            &["resguard", "-v"],
+            &["resguard", "--version"],
+            &["resguard", "-v", "status"],
+            &["resguard", "--version", "status"],
+        ];
+        for args in version_cases {
+            let cli = Cli::try_parse_from(*args)
+                .unwrap_or_else(|error| panic!("-v（{args:?}）应该解析成功：{error}"));
+            assert!(cli.version, "{args:?}");
+            assert!(!cli.info);
+        }
+        let info_cases: &[&[&str]] = &[
+            &["resguard", "-V"],
+            &["resguard", "--info"],
+            &["resguard", "-V", "status"],
+            &["resguard", "--info", "daemon"],
+        ];
+        for args in info_cases {
+            let cli = Cli::try_parse_from(*args).unwrap();
+            assert!(cli.info, "{args:?}");
+            assert!(!cli.version);
+        }
+    }
+
+    #[test]
+    fn the_version_flag_stands_alone_without_a_subcommand() {
+        // 验收红线：`resguard -V` 不能因为缺子命令报错
+        let cli = Cli::try_parse_from(["resguard", "-V"]).unwrap();
+        assert!(cli.info);
+        assert!(cli.command.is_none());
+        let cli = Cli::try_parse_from(["resguard", "-v"]).unwrap();
+        assert!(cli.version);
+        assert!(cli.command.is_none());
+    }
+
+    /// `-v` 与 `-V` 同时给是用法错误（非零退出码走 stderr）。`Cli` 没有 Debug，
+    /// 用 match 取出错误，不用 `unwrap_err`。
+    #[test]
+    fn giving_both_v_and_v_is_a_usage_error() {
+        let error = match Cli::try_parse_from(["resguard", "-v", "-V"]) {
+            Ok(_) => panic!("-v 与 -V 同时给应该被拒绝"),
+            Err(error) => error,
+        };
+        assert!(error.use_stderr(), "用法错误打到 stderr，退出码非 0");
+        let error = match Cli::try_parse_from(["resguard", "--version", "--info"]) {
+            Ok(_) => panic!("--version 与 --info 同时给应该被拒绝"),
+            Err(error) => error,
+        };
+        assert!(error.use_stderr());
+    }
+
+    #[test]
+    fn the_tui_subcommand_takes_the_info_flag() {
+        let cli = Cli::try_parse_from(["resguard", "tui", "--info"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Tui { info: true })));
+        let cli = Cli::try_parse_from(["resguard", "tui", "-V"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Tui { info: true })));
+        // 不带参数仍是普通面板
+        let cli = Cli::try_parse_from(["resguard", "tui"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Tui { info: false })));
+    }
+
     #[test]
     fn memory_subcommand_parses_on_off_and_target() {
         let cli = Cli::try_parse_from(["resguard", "memory", "on"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Memory {
+            Some(Command::Memory {
                 action: MemoryAction::On
-            }
+            })
         ));
         let cli = Cli::try_parse_from(["resguard", "memory", "off"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Memory {
+            Some(Command::Memory {
                 action: MemoryAction::Off
-            }
+            })
         ));
         let cli = Cli::try_parse_from(["resguard", "memory", "target", "45"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Memory {
+            Some(Command::Memory {
                 action: MemoryAction::Target { percent }
-            } if percent == 45.0
+            }) if percent == 45.0
         ));
         // 缺参数：解析失败
         assert!(Cli::try_parse_from(["resguard", "memory", "target"]).is_err());

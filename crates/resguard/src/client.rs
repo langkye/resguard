@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use resguard_api::http1;
+use resguard_api::info::RuntimeInfo;
 use resguard_api::proto::*;
 
 use crate::daemon::paths;
@@ -92,6 +93,12 @@ impl Client {
 
     pub fn status(&self) -> Result<StatusResponse, ClientError> {
         self.get_json("/api/status")
+    }
+
+    /// 运行时信息（`GET /api/info`）。旧版守护进程没有这个端点：404 带着错误体回来，
+    /// `ClientError::Api` 的 `code` 是 `not_found`，渲染端据此说明「版本过旧」。
+    pub fn info(&self) -> Result<RuntimeInfo, ClientError> {
+        self.get_json("/api/info")
     }
 
     pub fn history(
@@ -369,6 +376,30 @@ mod tests {
             server.request().body,
             "{}",
             "不带参数的清理：请求体是空对象"
+        );
+    }
+
+    #[test]
+    fn info_gets_the_runtime_info_and_a_404_keeps_the_error_body() {
+        // 新版守护进程：应答按 RuntimeInfo 解码
+        let mut expected = RuntimeInfo::default();
+        expected.instance.pid = 7;
+        let server =
+            FakeServer::start(answer("200 OK", &serde_json::to_string(&expected).unwrap()));
+        assert_eq!(server.client().info().unwrap().instance.pid, 7);
+        assert_eq!(server.request().path, "/api/info");
+        // 旧版守护进程：404 带错误体 → ClientError::Api，code 是 not_found（渲染端据此说「版本过旧」）
+        let server = FakeServer::start(answer(
+            "404 Not Found",
+            r#"{"code":"not_found","message":"没有这个路径"}"#,
+        ));
+        assert_eq!(
+            server.client().info().unwrap_err(),
+            ClientError::Api(ErrorBody {
+                code: "not_found".into(),
+                message: "没有这个路径".into(),
+                field: String::new()
+            })
         );
     }
 
