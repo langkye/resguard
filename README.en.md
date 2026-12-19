@@ -122,6 +122,7 @@ resguard daemon [--config PATH]      # the daemon, runs in the foreground
 resguard tui                         # terminal panel
 resguard status [--json]             # one-shot query, script-friendly
 resguard http on|off                 # toggle the HTTP service
+resguard schedule on|off             # toggle the run schedule
 resguard memory on|off|target PERCENT # toggle memory line-holding or set its target
 resguard cleanup [--older-than DAYS] # manual history cleanup
 resguard worker --role cpu|mem       # internal: load child process
@@ -176,9 +177,31 @@ http_enabled = true
 http_listen = "127.0.0.1:7788"
 ```
 
+### Run schedule
+
+One optional window schedule can use exactly one of `every`, `cron`, or `at`:
+
+```toml
+[[schedule]]
+enabled = true
+every = "2h"
+# cron = "0 8 * * 1-5"     # alternatively: weekdays at 08:00
+# at = "2030-01-01T08:00"  # alternatively: one absolute local time
+duration = "15m"           # defaults to "1h"
+```
+
+Inside a window, the manual CPU and memory switches and targets apply. Outside it, workers and the holder stop; sampling, history, events and panels continue. Manual off always wins. Disabling the schedule restores the base configuration. Without a schedule, behavior is unchanged.
+
+- `every`: integer plus `m/h/d/w`, from 1 minute to 31 days. Minute/hour grids start at local midnight each day; day grids use calendar day numbers (1970-01-01 is zero), and week grids start on Monday. Use cron for a specific start time.
+- `duration`: integer plus `s/m/h/d/w`, from 1 second to 7 days; must be less than `every` for fixed-rate schedules.
+- Cron follows [croner 5.1](https://docs.rs/croner/5.1.0/croner/): five fields start with minutes, six with seconds; aliases and optional years are supported. All triggers use the daemon's system local timezone.
+- Nonexistent DST start times are skipped; repeated every/at wall times use the earlier instant. Avoid DST transition boundaries. Missed windows are not replayed; a restart or wake inside a window resumes it. One-shot plans show expired after their window ends.
+
+Toggle with `resguard schedule on|off`, TUI key `p`, web settings, or `PUT /api/schedule {"enabled":true}`. Changes are written back; `overridden` indicates a failed write that applies only in memory. Omitted patch fields stay unchanged; `null` discards a pending change. Edit trigger parameters in the config file. `resguard status` and the `/api/status` `schedule` section report the window and next start; the section is `null` when unconfigured.
+
 ### Hot reload
 
-Send `SIGHUP` to the daemon after editing the config; invalid changes are rejected and the old values stay in effect.
+Saving the config triggers automatic reload; `SIGHUP` also reloads it. Invalid changes keep the old values. Every schedule field reloads without a restart and takes effect on the next tick.
 
 ## Platform status
 

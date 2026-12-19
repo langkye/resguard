@@ -120,6 +120,7 @@ resguard daemon [--config PATH]     # 守护进程，前台运行，交给 syste
 resguard tui                         # 终端面板
 resguard status [--json]             # 一次性查询，适合脚本
 resguard http on|off                 # 开关 HTTP 服务
+resguard schedule on|off             # 开关运行计划
 resguard memory on|off|target PERCENT # 开关内存维持或改内存目标
 resguard cleanup [--older-than DAYS] # 手动清理历史数据
 resguard worker --role cpu|mem       # 内部使用：负载子进程
@@ -174,9 +175,31 @@ http_enabled = true
 http_listen = "127.0.0.1:7788"
 ```
 
+### 运行计划
+
+可选的单条窗口计划，触发方式为 `every`、`cron`、`at` 三选一：
+
+```toml
+[[schedule]]
+enabled = true
+every = "2h"               # 每两小时开一个窗口
+# cron = "0 8 * * 1-5"     # 或：工作日 08:00 开始
+# at = "2030-01-01T08:00"  # 或：绝对本地时刻，只执行一次
+duration = "15m"           # 窗口时长；省略时为 "1h"
+```
+
+窗口内按 CPU / 内存各自的手动开关与目标维持；窗口外回收 worker、释放 holder，采样、历史、事件和面板继续运行。手动关闭维持始终优先；停用计划则恢复基础配置的维持行为。没有 `[[schedule]]` 时行为与原来相同。
+
+- `every` 使用整数加 `m/h/d/w`，范围 1 分钟至 31 天；分钟／小时从本地零点排当日网格，天按本地日历日编号取模（1970-01-01 为 0），周从周一起算。指定开始钟点请用 cron。
+- `duration` 使用整数加 `s/m/h/d/w`，范围 1 秒至 7 天；固定速率时必须小于 `every`。
+- cron 按 [croner 5.1](https://docs.rs/croner/5.1.0/croner/) 支持的范围解析：5 字段从分钟起，6 字段从秒起，支持别名和可选年份。全部使用守护进程的系统本地时区。
+- 夏令时中不存在的开始时刻跳过，重复的 every/at 墙钟时刻取较早的一次；建议避开夏令时切换点。错过的窗口不补跑，启动或唤醒时仍在窗口内就接续；一次性计划结束后显示已过期。
+
+`resguard schedule on|off`、TUI 的 `p` 键、网页设置弹窗和 `PUT /api/schedule {"enabled":true}` 可切换计划并写回配置；写回失败时状态的 `overridden` 表示仅在内存生效。API 补丁省略字段表示保持，`null` 表示放弃未写回的修改。计划参数通过配置文件编辑，`resguard status` 和 `/api/status` 的 `schedule` 段显示窗口与下一次开始时间；未配置时该段为 `null`。
+
 ### 热重载
 
-修改配置后向守护进程发送 `SIGHUP` 即可热重载，非法配置会被拒绝并保留旧值。
+配置文件保存后自动重载，也可发送 `SIGHUP`；非法配置会被拒绝并保留旧值。计划的所有字段均可热重载，下一拍重新判定窗口，无需重启。
 
 ## 平台状态
 

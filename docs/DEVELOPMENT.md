@@ -66,7 +66,7 @@ scripts/dev.sh                     # 同上，另把输出落一份到 var/logs/
 
 SQLite 库默认在 `~/.local/share/resguard/history.db`（WAL 模式，运行中旁边有 `-wal` / `-shm`）。默认路径是配置 `[store] path` 的字面值、只按 `~` 展开到 `$HOME`；要改就改配置，本仓库不读 `$XDG_DATA_HOME`。
 
-七个 API 端点。方法不符回答 405；`PUT` / `POST` 必须带 JSON 请求体，不带参数就传 `{}`；请求体里没写的字段保持不变：
+八个 API 端点。方法不符回答 405；`PUT` / `POST` 必须带 JSON 请求体，不带参数就传 `{}`；请求体里没写的字段保持不变：
 
 ```bash
 SOCK="$XDG_RUNTIME_DIR/resguard.sock"
@@ -96,6 +96,10 @@ curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/memory \
 curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/memory \
   -H 'Content-Type: application/json' -d '{"target_percent": 45}'
 
+# 开关已配置的运行计划（PUT；无计划时回 400，参数编辑走配置文件）
+curl --silent -X PUT --unix-socket "$SOCK" http://localhost/api/schedule \
+  -H 'Content-Type: application/json' -d '{"enabled": true}'
+
 # 手动清理：older_than_days 省略时用配置里的保留期（POST）
 curl --silent -X POST --unix-socket "$SOCK" http://localhost/api/cleanup \
   -H 'Content-Type: application/json' -d '{}'
@@ -120,8 +124,9 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 
 已实现并可用：
 
-- `resguard daemon`（以及内部子命令 `resguard worker`）、Unix socket 与 HTTP 的七个 API 端点
-- 命令行 `resguard status`、`resguard http on|off`、`resguard memory on|off`、`resguard cleanup`；TUI `resguard tui`；网页面板与 `GET /`
+- `resguard daemon`（以及内部子命令 `resguard worker`）、Unix socket 与 HTTP 的八个 API 端点
+- 命令行 `resguard status`、`resguard http on|off`、`resguard memory on|off|target PERCENT`、`resguard schedule on|off`、`resguard cleanup`；TUI `resguard tui`（`p` 键切换计划）；网页面板与 `GET /`
+- 单条运行计划（固定速率 / cron / 一次性时刻 + 窗口时长）、完整热重载；配置和语义见 [README 的运行计划](../README.md#运行计划)
 - 配置热重载（SIGHUP 与文件监听）、SQLite 存储、自动清理
 - systemd 单元文件 `packaging/resguard.service`（已在真装 systemd 的容器里按真实安装路径逐项检查）
 
