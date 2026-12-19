@@ -192,7 +192,7 @@ duration = "15m"           # defaults to "1h"
 
 Inside a window, the manual CPU and memory switches and targets apply. Outside it, workers and the holder stop; sampling, history, events and panels continue. Manual off always wins. Disabling the schedule restores the base configuration. Without a schedule, behavior is unchanged.
 
-- `every`: integer plus `m/h/d/w`, from 1 minute to 31 days. Minute/hour grids start at local midnight each day; day grids use calendar day numbers (1970-01-01 is zero), and week grids start on Monday. Use cron for a specific start time.
+- `every`: integer plus `m/h/d/w`, from 1 minute to 31 days, with minute/hour steps capped at one day (use `d`/`w` for longer periods). Minute/hour grids start at local midnight each day; day grids use calendar day numbers (1970-01-01 is zero), and week grids start on Monday. Use cron for a specific start time.
 - `duration`: integer plus `s/m/h/d/w`, from 1 second to 7 days; must be less than `every` for fixed-rate schedules.
 - Cron follows [croner 5.1](https://docs.rs/croner/5.1.0/croner/): five fields start with minutes, six with seconds; aliases and optional years are supported. All triggers use the daemon's system local timezone.
 - Nonexistent DST start times are skipped; repeated every/at wall times use the earlier instant. Avoid DST transition boundaries. Missed windows are not replayed; a restart or wake inside a window resumes it. One-shot plans show expired after their window ends.

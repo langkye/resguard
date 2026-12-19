@@ -160,6 +160,9 @@ pub mod limits {
     pub const RETENTION_DAYS: (u32, u32) = (1, 3650);
     /// `schedule.every` 的取值范围（毫秒）：1 分钟到 31 天。
     pub const SCHEDULE_EVERY: (i64, i64) = (60_000, 31 * 86_400_000);
+    /// 分钟/小时步长的当日网格上限：1440m = 24h = 一天；更长的周期请用 d/w 单位。
+    pub const SCHEDULE_STEP_DAY_MINUTES: i64 = 1440;
+    pub const SCHEDULE_STEP_DAY_HOURS: i64 = 24;
     /// `schedule.duration` 的取值范围（毫秒）：1 秒到 7 天。
     pub const SCHEDULE_DURATION: (i64, i64) = (1_000, 7 * 86_400_000);
 }
@@ -335,7 +338,26 @@ fn validate_schedule(cfg: &Config) -> Result<(), ConfigError> {
             message,
         })?
     };
-    if let crate::schedule::Trigger::Every { raw, .. } = &trigger {
+    if let crate::schedule::Trigger::Every { step, raw } = &trigger {
+        // 分钟/小时是「当日网格」（每天从本地零点排起）：超过一天的步长只会每天触发一次，
+        // 与「每 30 小时」的直觉静默不符，在校验边界直接拒绝；毫秒范围检查保留。
+        let unit = match step {
+            crate::schedule::EveryStep::Minutes(m) if *m > limits::SCHEDULE_STEP_DAY_MINUTES => {
+                "分钟"
+            }
+            crate::schedule::EveryStep::Hours(h) if *h > limits::SCHEDULE_STEP_DAY_HOURS => "小时",
+            _ => "",
+        };
+        if !unit.is_empty() {
+            return Err(ConfigError {
+                field: "schedule.every".into(),
+                message: format!(
+                    "{unit}步长不能超过一天（m ≤ {}、h ≤ {}），更长周期请用 d/w 单位，实际 {raw}",
+                    limits::SCHEDULE_STEP_DAY_MINUTES,
+                    limits::SCHEDULE_STEP_DAY_HOURS
+                ),
+            });
+        }
         let every = crate::schedule::parse_duration(raw).map_err(|message| ConfigError {
             field: "schedule.every".into(),
             message,
@@ -631,6 +653,24 @@ http_listen = "127.0.0.1:7788"
         // 边界上的值放行：1m / 31d / 1s / 7d / duration 恰好小于 every
         parse("[[schedule]]\nevery = \"1m\"\nduration = \"59s\"\n").unwrap();
         parse("[[schedule]]\nevery = \"31d\"\nduration = \"7d\"\n").unwrap();
+    }
+
+    #[test]
+    fn minute_and_hour_steps_above_one_day_are_rejected() {
+        // 分钟/小时是「当日网格」：超过一天的步长只会每天触发一次，与「每 30 小时」的直觉不符，直接拒绝。
+        for raw in ["1500m", "30h"] {
+            let text = format!("[[schedule]]\nevery = {raw:?}\nduration = \"15m\"\n");
+            let error = parse(&text).unwrap_err();
+            assert_eq!(error.field, "schedule.every", "{raw}");
+            assert!(
+                error.message.contains("不能超过一天") && error.message.contains("d/w"),
+                "{raw}: {}",
+                error.message
+            );
+        }
+        // 恰好一天放行：1440m / 24h 就是「每天零点」的网格语义
+        parse("[[schedule]]\nevery = \"1440m\"\nduration = \"1h\"\n").unwrap();
+        parse("[[schedule]]\nevery = \"24h\"\nduration = \"1h\"\n").unwrap();
     }
 
     #[test]
