@@ -5,7 +5,7 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -186,6 +186,8 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
 /// `store.path` 的三种形态落成实际路径（规格 §5.1）：绝对原样；`~` 开头展开到 HOME；
 /// 相对路径相对「提供这份配置的文件所在目录」——仓库自带的 conf/resguard.toml 写
 /// `../var/data/history.db`，从任何 cwd 启动都落在仓库根的 var/data 下。
+/// 相对形态 join 出的结果再做一次词汇归约：`conf/../var/data` 这类段不进实例信息，
+/// 磁盘落点不变（两条字符串指向同一个文件）。
 fn resolve_store_path(
     raw: &str,
     config_file: Option<&Path>,
@@ -198,7 +200,28 @@ fn resolve_store_path(
     let base = config_file.and_then(Path::parent).ok_or_else(|| {
         StartError::Io("store.path 是相对路径，但启动时没有配置文件可作基准".to_owned())
     })?;
-    Ok(base.join(expanded))
+    Ok(normalize_lexically(&base.join(expanded)))
+}
+
+/// 词汇上归约路径里的 `.` 与 `..` 段：`.` 略去，`..` 弹掉前一个普通名字段。只重排
+/// 字符串，不碰文件系统（库文件可能尚不存在，也不解析符号链接）。相对路径开头
+/// 无处可弹的 `..` 原样保留；绝对路径里根之上的 `..` 略去（`/..` 就是 `/`）。
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut reduced = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(reduced.components().next_back(), Some(Component::Normal(_))) {
+                    reduced.pop();
+                } else if !reduced.has_root() {
+                    reduced.push("..");
+                }
+            }
+            other => reduced.push(other.as_os_str()),
+        }
+    }
+    reduced
 }
 
 /// 别的运行时目录里还有实例在运行（定案 M3）：只告警，不拒绝启动。
@@ -360,7 +383,7 @@ mod tests {
             resolve_store_path("~/x.db", None, Some(std::ffi::OsStr::new("/home/u"))).unwrap(),
             PathBuf::from("/home/u/x.db")
         );
-        // join 保留 `..`，由文件系统解释（不做 canonicalize：库文件可能尚不存在）
+        // 相对形态 join 之后做词汇归约：结果里不再有 `..` 段（不做 canonicalize，也不解析符号链接）
         assert_eq!(
             resolve_store_path(
                 "../var/data/history.db",
@@ -368,11 +391,82 @@ mod tests {
                 None
             )
             .unwrap(),
-            PathBuf::from("/repo/conf/../var/data/history.db")
+            PathBuf::from("/repo/var/data/history.db")
         );
         assert!(
             resolve_store_path("x.db", None, None).is_err(),
             "相对路径而没有配置文件可作基准：报错，不猜 cwd"
+        );
+    }
+
+    #[test]
+    fn lexical_reduction_pops_double_dots_beyond_the_config_directory() {
+        // 连续 `..`：先弹出配置目录，再弹出仓库根，弹过头停在根上
+        assert_eq!(
+            resolve_store_path(
+                "../../var/data/history.db",
+                Some(Path::new("/repo/conf/resguard.toml")),
+                None
+            )
+            .unwrap(),
+            PathBuf::from("/var/data/history.db")
+        );
+        assert_eq!(
+            resolve_store_path(
+                "../../../history.db",
+                Some(Path::new("/repo/conf/resguard.toml")),
+                None
+            )
+            .unwrap(),
+            PathBuf::from("/history.db")
+        );
+    }
+
+    #[test]
+    fn lexical_reduction_collapses_dot_segments() {
+        assert_eq!(
+            resolve_store_path(
+                "./var/./data/history.db",
+                Some(Path::new("/repo/conf/resguard.toml")),
+                None
+            )
+            .unwrap(),
+            PathBuf::from("/repo/conf/var/data/history.db")
+        );
+        // 归约自身还吃掉路径开头的 `./` 与多余的斜杠
+        assert_eq!(
+            normalize_lexically(Path::new("./a/./b//")),
+            PathBuf::from("a/b")
+        );
+    }
+
+    #[test]
+    fn lexical_reduction_keeps_leading_double_dots_of_relative_paths() {
+        // 相对路径开头的 `..` 无处可弹：原样保留，不能吞掉
+        assert_eq!(
+            normalize_lexically(Path::new("../..")),
+            PathBuf::from("../..")
+        );
+        assert_eq!(
+            normalize_lexically(Path::new("../a/../b")),
+            PathBuf::from("../b")
+        );
+    }
+
+    #[test]
+    fn lexical_reduction_keeps_clean_paths_unchanged() {
+        assert_eq!(
+            resolve_store_path(
+                "var/data/history.db",
+                Some(Path::new("/repo/conf/resguard.toml")),
+                None
+            )
+            .unwrap(),
+            PathBuf::from("/repo/conf/var/data/history.db")
+        );
+        assert_eq!(
+            normalize_lexically(Path::new("/repo/var/data/history.db")),
+            PathBuf::from("/repo/var/data/history.db")
         );
     }
 }
