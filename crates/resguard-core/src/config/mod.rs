@@ -20,6 +20,8 @@ pub struct Config {
     pub memory: MemorySection,
     pub store: StoreSection,
     pub api: ApiSection,
+    /// 运行计划（P1）：数组表，当前实现最多一条；没有就常开维持。
+    pub schedule: Vec<ScheduleSection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,6 +102,35 @@ impl Default for ApiSection {
     }
 }
 
+/// 一条运行计划：触发（every / cron / at 三选一）+ 窗口时长。窗口内照常维持，窗口外暂停维持
+/// （回收 worker、释放 holder；监控与面板照常）。档位与多条计划是第二期，不留半成品字段。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScheduleSection {
+    /// 计划总开关：关着时不门控（等同没有计划），四端可拨动并写回本文件。
+    pub enabled: bool,
+    /// 固定速率，如 `"2h"`；本地墙钟网格对齐（零点／周一）。
+    pub every: Option<String>,
+    /// cron 起始表达式，5 或 6 字段（分 时 日 月 周[ 秒]），本地时区。
+    pub cron: Option<String>,
+    /// 一次性绝对本地时刻，`"2030-01-01T08:00"`；不持久化跨重启（时刻已过自然不再触发）。
+    pub at: Option<String>,
+    /// 每个窗口的时长，如 `"15m"`。
+    pub duration: String,
+}
+
+impl Default for ScheduleSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            every: None,
+            cron: None,
+            at: None,
+            duration: "1h".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigError {
     /// 出错字段的 TOML 路径，如 `control.target_cpu`；解析错误时为空串。
@@ -127,6 +158,10 @@ pub mod limits {
     pub const DEADBAND_PERCENT: (f32, f32) = (0.0, 20.0);
     pub const SAFETY_FLOOR_PERCENT: (f32, f32) = (1.0, 50.0);
     pub const RETENTION_DAYS: (u32, u32) = (1, 3650);
+    /// `schedule.every` 的取值范围（毫秒）：1 分钟到 31 天。
+    pub const SCHEDULE_EVERY: (i64, i64) = (60_000, 31 * 86_400_000);
+    /// `schedule.duration` 的取值范围（毫秒）：1 秒到 7 天。
+    pub const SCHEDULE_DURATION: (i64, i64) = (1_000, 7 * 86_400_000);
 }
 
 /// 解析并校验一段 TOML 文本。
@@ -235,7 +270,106 @@ pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
             message: "端口不能为 0".into(),
         });
     }
+
+    validate_schedule(cfg)?;
     Ok(())
+}
+
+/// `[[schedule]]` 的校验：条数上限、触发三选一、区间、固定速率时 duration 必须小于 every、cron 即时解析。
+/// 与其他节同一套错误形状（字段路径 + 原因），文件与 API 报的是同一份。
+fn validate_schedule(cfg: &Config) -> Result<(), ConfigError> {
+    let Some(section) = cfg.schedule.first() else {
+        return Ok(());
+    };
+    if cfg.schedule.len() > 1 {
+        return Err(ConfigError {
+            field: "schedule".into(),
+            message: "当前实现最多一条 [[schedule]]；多条计划并存属第二期".into(),
+        });
+    }
+    let duration =
+        crate::schedule::parse_duration(&section.duration).map_err(|message| ConfigError {
+            field: "schedule.duration".into(),
+            message,
+        })?;
+    if !(limits::SCHEDULE_DURATION.0..=limits::SCHEDULE_DURATION.1).contains(&duration) {
+        return Err(ConfigError {
+            field: "schedule.duration".into(),
+            message: format!(
+                "必须在 {}–{} 之间",
+                describe_duration(limits::SCHEDULE_DURATION.0),
+                describe_duration(limits::SCHEDULE_DURATION.1)
+            ),
+        });
+    }
+    let (every, cron, at) = (
+        section.every.as_deref(),
+        section.cron.as_deref(),
+        section.at.as_deref(),
+    );
+    let provided = [every.is_some(), cron.is_some(), at.is_some()]
+        .into_iter()
+        .filter(|p| *p)
+        .count();
+    if provided != 1 {
+        return Err(ConfigError {
+            field: "schedule".into(),
+            message: "every / cron / at 必须恰好提供其中一个".into(),
+        });
+    }
+    // 各触发各自解析，字段名落在具体的键上
+    let trigger = if let Some(raw) = every {
+        crate::schedule::Trigger::parse(Some(raw), None, None).map_err(|message| ConfigError {
+            field: "schedule.every".into(),
+            message,
+        })?
+    } else if let Some(raw) = cron {
+        crate::schedule::Trigger::parse(None, Some(raw), None).map_err(|message| ConfigError {
+            field: "schedule.cron".into(),
+            message,
+        })?
+    } else {
+        let raw = at.expect("已确认只有 at");
+        crate::schedule::Trigger::parse(None, None, Some(raw)).map_err(|message| ConfigError {
+            field: "schedule.at".into(),
+            message,
+        })?
+    };
+    if let crate::schedule::Trigger::Every { step, raw } = &trigger {
+        let every = step.ms();
+        if !(limits::SCHEDULE_EVERY.0..=limits::SCHEDULE_EVERY.1).contains(&every) {
+            return Err(ConfigError {
+                field: "schedule.every".into(),
+                message: format!(
+                    "必须在 {}–{} 之间，实际 {raw}",
+                    describe_duration(limits::SCHEDULE_EVERY.0),
+                    describe_duration(limits::SCHEDULE_EVERY.1)
+                ),
+            });
+        }
+        if duration >= every {
+            return Err(ConfigError {
+                field: "schedule.duration".into(),
+                message: format!("必须小于 every（{raw}），否则窗口首尾相接、等价常开"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 校验错误里的时长写法：毫秒数 → `1m` / `7d` 这样的最短整单位表示。
+fn describe_duration(ms: i64) -> String {
+    for (unit, scale) in [
+        ("w", 7 * 86_400_000i64),
+        ("d", 86_400_000),
+        ("h", 3_600_000),
+        ("m", 60_000),
+    ] {
+        if ms % scale == 0 && ms / scale > 0 {
+            return format!("{}{}", ms / scale, unit);
+        }
+    }
+    format!("{}s", ms / 1000)
 }
 
 fn in_range(field: &str, value: f32, (low, high): (f32, f32)) -> Result<(), ConfigError> {
@@ -424,6 +558,93 @@ http_listen = "127.0.0.1:7788"
     fn load_reports_an_unreadable_file() {
         let e = load(Path::new("/nonexistent/resguard.toml")).expect_err("应失败");
         assert!(e.message.contains("读取"), "{e}");
+    }
+
+    #[test]
+    fn a_schedule_section_parses_with_its_defaults() {
+        // 没有 [[schedule]] 就没有计划（完全向后兼容）
+        assert!(parse("").unwrap().schedule.is_empty());
+        let cfg = parse("[[schedule]]\nevery = \"2h\"\n").unwrap();
+        assert_eq!(cfg.schedule.len(), 1);
+        let section = &cfg.schedule[0];
+        assert!(section.enabled, "缺省开启");
+        assert_eq!(section.duration, "1h", "缺省窗口时长");
+        assert_eq!(
+            (
+                section.every.as_deref(),
+                section.cron.as_deref(),
+                section.at.as_deref()
+            ),
+            (Some("2h"), None, None)
+        );
+        let cfg =
+            parse("[[schedule]]\ncron = \"0 8 * * 1-5\"\nduration = \"10h\"\nenabled = false\n")
+                .unwrap();
+        assert_eq!(cfg.schedule[0].duration, "10h");
+        assert!(!cfg.schedule[0].enabled);
+    }
+
+    #[test]
+    fn schedule_validation_names_the_offending_field() {
+        for (text, field) in [
+            ("[[schedule]]\n", "schedule"),
+            (
+                "[[schedule]]\nevery = \"2h\"\ncron = \"0 8 * * *\"\n",
+                "schedule",
+            ),
+            (
+                "[[schedule]]\nevery = \"2h\"\nat = \"2030-01-01T08:00\"\n",
+                "schedule",
+            ),
+            ("[[schedule]]\nevery = \"30s\"\n", "schedule.every"),
+            ("[[schedule]]\nevery = \"32d\"\n", "schedule.every"),
+            ("[[schedule]]\nevery = \"xx\"\n", "schedule.every"),
+            ("[[schedule]]\ncron = \"99 * * * *\"\n", "schedule.cron"),
+            (
+                "[[schedule]]\ncron = \"0 8 * * 1-5 2030\"\n",
+                "schedule.cron",
+            ),
+            ("[[schedule]]\nat = \"2026-13-01T08:00\"\n", "schedule.at"),
+            ("[[schedule]]\nat = \"2030-01-01 08:00\"\n", "schedule.at"),
+            (
+                "[[schedule]]\nevery = \"2h\"\nduration = \"0s\"\n",
+                "schedule.duration",
+            ),
+            (
+                "[[schedule]]\nevery = \"2h\"\nduration = \"8d\"\n",
+                "schedule.duration",
+            ),
+            (
+                "[[schedule]]\nevery = \"2h\"\nduration = \"2h\"\n",
+                "schedule.duration",
+            ),
+            (
+                "[[schedule]]\nevery = \"30m\"\nduration = \"45m\"\n",
+                "schedule.duration",
+            ),
+        ] {
+            assert_eq!(err(text).field, field, "{text}");
+        }
+        // 边界上的值放行：1m / 31d / 1s / 7d / duration 恰好小于 every
+        parse("[[schedule]]\nevery = \"1m\"\nduration = \"59s\"\n").unwrap();
+        parse("[[schedule]]\nevery = \"31d\"\nduration = \"7d\"\n").unwrap();
+    }
+
+    #[test]
+    fn only_one_schedule_is_currently_supported() {
+        assert_eq!(
+            err("[[schedule]]\nevery = \"1h\"\n\n[[schedule]]\nevery = \"2h\"\n").field,
+            "schedule"
+        );
+    }
+
+    #[test]
+    fn a_schedule_rejects_unknown_fields_including_future_tiers() {
+        // 第二期的档位字段不留半成品接口：写进来直接拒绝
+        let e = err("[[schedule]]\nevery = \"2h\"\ntier_cpu_target = 30.0\n");
+        assert!(e.message.contains("unknown field"), "{e}");
+        let e = err("[[schedule]]\nevery = \"2h\"\ntier_mem_enabled = true\n");
+        assert!(e.message.contains("unknown field"), "{e}");
     }
 
     #[test]

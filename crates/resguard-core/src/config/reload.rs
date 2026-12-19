@@ -78,4 +78,16 @@ mod tests {
             vec!["store.path", "api.http_listen"]
         );
     }
+
+    #[test]
+    fn a_changed_schedule_is_hot_reloaded_not_restart_required() {
+        // 计划完全热重载（设计 4.5）：换了计划不进重启名单
+        let base = crate::config::parse("[[schedule]]\nevery = \"2h\"\n").unwrap();
+        let changed =
+            crate::config::parse("[[schedule]]\ncron = \"0 8 * * 1-5\"\nduration = \"10h\"\n")
+                .unwrap();
+        assert!(restart_required(&base, &changed).is_empty());
+        let removed = crate::config::parse("").unwrap();
+        assert!(restart_required(&base, &removed).is_empty());
+    }
 }

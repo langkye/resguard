@@ -9,6 +9,8 @@ pub mod controller;
 pub mod config;
 
 pub mod load;
+
+pub mod schedule;
 pub mod time;
 
 pub mod store;
