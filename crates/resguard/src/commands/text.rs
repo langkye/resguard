@@ -214,7 +214,7 @@ pub fn cleanup_text(view: &CleanupView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use resguard_api::proto::{ControlView, MemoryView};
+    use resguard_api::proto::{ControlView, MemoryView, TargetBounds};
     use resguard_core::model::Snapshot;
 
     /// 一个样例状态：什么都在正常范围内。
@@ -251,6 +251,7 @@ mod tests {
                 worker_gain: 25.0,
                 suspended: false,
                 overridden: false,
+                target_bounds: Some(TargetBounds { low: 6, high: 90 }),
             },
             memory: MemoryView {
                 enabled: true,
@@ -263,6 +264,8 @@ mod tests {
                 holder_alive: true,
                 holder_pid: Some(13),
                 suspended: false,
+                overridden: false,
+                target_bounds: Some(TargetBounds { low: 1, high: 80 }),
             },
             paused: false,
             fail_streak: 0,

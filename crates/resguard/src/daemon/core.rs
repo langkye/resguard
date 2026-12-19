@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use resguard_api::proto::{
     ApiError, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto, HistoryPointDto,
     HttpPatch, HttpView, MemoryPatch, MemoryView, SchedulePatch, ScheduleView, StatusResponse,
+    TargetBounds,
 };
 use resguard_core::collector::{Collector, ProcIds, SampleResult};
 use resguard_core::config::{self, limits, reload::ReloadGate, Config, ConfigError};
@@ -174,6 +175,11 @@ impl DaemonCore {
     pub fn status(&self) -> StatusResponse {
         let cpu = self.settings.cpu();
         let memory = self.settings.memory();
+        // 步进边界与 `set_control` 同锚：死区来自配置文件，CPU 上界再与以配置文件里的
+        // control 节算出的生效软上限取小——区间内每个整数 PUT 都被接受，区间外都被 400。
+        let control_bounds =
+            config::cpu_target_step_bounds(cpu.deadband, self.settings.max_target_cpu());
+        let memory_bounds = config::memory_target_step_bounds(memory.safety_floor_percent);
         let mem = &self.controller.mem;
         let load = self.load.worker_state();
         let pids = self.load.proc_ids();
@@ -197,6 +203,10 @@ impl DaemonCore {
                 worker_gain: self.controller.cpu.gain,
                 suspended: self.cpu_suspended,
                 overridden: self.settings.control_overridden(),
+                target_bounds: Some(TargetBounds {
+                    low: control_bounds.0,
+                    high: control_bounds.1,
+                }),
             },
             memory: MemoryView {
                 enabled: memory.enabled,
@@ -210,6 +220,11 @@ impl DaemonCore {
                 holder_alive: load.holder_alive,
                 holder_pid: pids.holder,
                 suspended: self.mem_suspended,
+                overridden: self.settings.memory_overridden(),
+                target_bounds: Some(TargetBounds {
+                    low: memory_bounds.0,
+                    high: memory_bounds.1,
+                }),
             },
             paused: self.controller.pause.paused,
             fail_streak: self.controller.pause.fail_streak,
@@ -1296,6 +1311,71 @@ mod tests {
             CONFIG,
             "被拒的请求不碰文件"
         );
+    }
+
+    #[test]
+    fn status_reports_step_bounds_and_the_memory_overridden_flag() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        // 夹具配置没写 control 节：死区 5、缺省软上限 max(90, 30) = 90 → 步进边界 6–90
+        //（死区规则本是 6–94，上界被软上限收紧）；安全底线 12 → 内存 1–80
+        let status = rig.core.status();
+        assert_eq!(
+            status.control.target_bounds,
+            Some(TargetBounds { low: 6, high: 90 })
+        );
+        assert_eq!(
+            status.memory.target_bounds,
+            Some(TargetBounds { low: 1, high: 80 })
+        );
+        assert!(!status.memory.overridden);
+        // 内存写回失败：生效值与文件不一致，标记亮起；null 放弃后熄灭
+        let _blocked = block_write_back(&rig.config_path);
+        let patch = MemoryPatch {
+            enabled: Patch::Keep,
+            target_percent: Patch::Set(Some(45.0)),
+        };
+        let view = rig.core.set_memory(&patch, rig.now_ms).unwrap();
+        assert_eq!(view.target_percent, 45.0);
+        assert!(view.overridden, "目标没写回去：与文件不一致");
+        assert!(rig.core.status().memory.overridden);
+        let patch = MemoryPatch {
+            enabled: Patch::Keep,
+            target_percent: Patch::Set(None),
+        };
+        let view = rig.core.set_memory(&patch, rig.now_ms).unwrap();
+        assert!(!view.overridden, "显式放弃：回到文件值");
+    }
+
+    #[test]
+    fn an_explicit_soft_cap_tightens_the_reported_step_bounds() {
+        let collector = FakeCollector::steady(low_memory());
+        let dir = tempfile::tempdir().unwrap();
+        let base = parts(&collector, dir.path());
+        let text = "[control]\ntarget_cpu = 30.0\ndeadband = 5.0\nmax_target_cpu = 85.0\n";
+        std::fs::write(base.config_path.as_ref().unwrap(), text).unwrap();
+        let (mut core, _) = DaemonCore::new(Parts {
+            config: config::parse(text).unwrap(),
+            now_ms: 1_000,
+            ..base
+        });
+        core.tick(1_500);
+        // 死区给 6–94，显式上限 85 收紧上界：区间内每个整数 PUT 都被接受，86 起 400
+        assert_eq!(
+            core.status().control.target_bounds,
+            Some(TargetBounds { low: 6, high: 85 })
+        );
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(85.0)),
+        };
+        assert_eq!(core.control(&patch, 2_000).unwrap().target_cpu, 85.0);
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(86.0)),
+        };
+        assert!(core.control(&patch, 3_000).is_err(), "出界即 400");
+        core.shutdown(4_000);
     }
 
     #[test]

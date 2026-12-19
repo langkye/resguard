@@ -164,6 +164,12 @@ impl Settings {
         self.pending.http_enabled.is_some()
     }
 
+    /// 内存开关或目标的生效值与配置文件不一致（写回失败）。与 `control_overridden` 同一口径：
+    /// 这一节可运行时修改的键（enabled、target_percent）哪一个还有没写回的修改都算。
+    pub fn memory_overridden(&self) -> bool {
+        self.pending.memory_enabled.is_some() || self.pending.memory_target_percent.is_some()
+    }
+
     pub fn overrides(&self) -> Overrides {
         self.pending
     }
@@ -771,6 +777,38 @@ mod tests {
             })
             .unwrap_err();
         assert!(error.message.contains("缺省 90"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_memory_change_marks_overridden_until_the_reload_confirms_it() {
+        let (_dir, mut settings) = on_disk(CONFIG_M);
+        let blocked = block_write(&settings);
+        // 开关与目标各有一份没写回：两种修改都算「生效值与文件不一致」
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(false)),
+                target_percent: Patch::Set(Some(45.0)),
+            })
+            .unwrap();
+        assert!(settings.memory_overridden(), "pending 在：与文件不一致");
+        // 写回成功、调用方把写回的文件当一次重载交回：与文件一致了
+        std::fs::remove_dir(blocked).unwrap();
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(Some(false)),
+                target_percent: Patch::Set(Some(45.0)),
+            })
+            .unwrap();
+        settings.reload(config::parse(&read(&settings)).unwrap());
+        assert!(!settings.memory_overridden(), "写回确认后与文件一致");
+        // 显式放弃：回到文件值，标记随之消失
+        settings
+            .set_memory(&MemoryPatch {
+                enabled: Patch::Set(None),
+                target_percent: Patch::Set(None),
+            })
+            .unwrap();
+        assert!(!settings.memory_overridden());
     }
 
     #[test]
