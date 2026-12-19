@@ -50,7 +50,7 @@ fn draw_dash(frame: &mut Frame, model: &Model, now_ms: i64) {
     frame.render_widget(charts.cpu(), cpu);
     frame.render_widget(charts.memory(), memory);
     frame.render_widget(meters_block(&cores, meters.width), meters);
-    frame.render_widget(Paragraph::new("事件（新的在前）"), events_title);
+    frame.render_widget(Paragraph::new("事件（倒序）"), events_title);
     frame.render_widget(event_lines(model), events);
     frame.render_widget(keys_line(), keys);
 }
@@ -880,7 +880,7 @@ mod tests {
         // Tab 回到展示视图：事件标题还在，布局没被改坏
         let (model, _) = model.on_key(Key::SwitchView, NOW_MS);
         let text = render_lines(&render(&model, WIDTH, HEIGHT)).join("\n");
-        assert!(text.contains("事件（新的在前）"), "{text}");
+        assert!(text.contains("事件（倒序）"), "{text}");
     }
 
     #[test]
