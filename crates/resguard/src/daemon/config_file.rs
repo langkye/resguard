@@ -142,7 +142,7 @@ fn project_config(env: &Env) -> Result<Option<PathBuf>, Unusable> {
     }
 }
 
-/// 把模板复制成同目录的运行时副本（条目 10）。模板先过一遍解析与校验：不合法的模板直接报错，
+/// 把模板复制成同目录的运行时副本。模板先过一遍解析与校验：不合法的模板直接报错，
 /// 不留下坏副本。副本是模板的字节级复制（注释与排版原样），经 config_write 的原子写落盘；
 /// 建不出来（目录只读一类）就拒启——与「配置存在但不合法拒启」同一种保守。
 fn make_runtime_copy(template: &Path, copy: &Path) -> Result<PathBuf, Unusable> {
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(write_target(&env, false), None);
     }
 
-    /// 条目 10：副本与模板同目录、文件名固定。测试写字面量（常量随实现引入）。
+    /// 副本与模板同目录、文件名固定。测试写字面量（常量随实现引入）。
     fn runtime_copy(template: &Path) -> PathBuf {
         template.parent().unwrap().join("resguard.runtime.toml")
     }

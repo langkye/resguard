@@ -9,7 +9,7 @@ fail() {
   exit 1
 }
 
-# dist/ 的内容指纹：条目清单，加上每个文件的校验和与大小。
+# dist/ 的内容指纹：文件清单，加上每个文件的校验和与大小。
 dist_fingerprint() {
   {
     find dist | LC_ALL=C sort

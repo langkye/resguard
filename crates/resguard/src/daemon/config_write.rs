@@ -123,7 +123,7 @@ pub fn temporary_path(path: &Path) -> PathBuf {
 }
 
 /// 先写同目录下的临时文件，再改名盖掉原文件：读文件的人不会读到写了一半的配置。
-/// `pub(super)`：条目 10 的运行时副本生成走同一条原子写。
+/// `pub(super)`：运行时副本的生成走同一条原子写。
 pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

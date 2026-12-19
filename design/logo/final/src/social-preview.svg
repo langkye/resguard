@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
   <!-- ResGuard 社交预览 定稿一体版（1280×640）：JB 砖 + JetBrains Mono 排字（产品名 SemiBold、tagline Italic）。文字为轮廓路径，不含 text 元素、不依赖任何字体或图像文件；仓库不提交字体文件。JetBrains Mono v2.304 · SIL OFL 1.1 · © 2020 The JetBrains Mono Project Authors。tagline：hold the line（已选定）。2026-12-19。 -->
   <rect width="1280" height="640" fill="#f9f9f9"/>
-  <g transform="translate(512,64)"><!-- ResGuard logo 定稿·一体版（条目 18 用户裁定：字体 JetBrains Mono）：三色渐变 squircle + 深色内衬 + JetBrains Mono SemiBold 白色 RG + 橙色终端下划线（cap 的 34%/16%、间隙 8%）。文字为轮廓路径；仓库不含任何字体文件。JetBrains Mono v2.304 · SIL OFL 1.1 · © 2020 The JetBrains Mono Project Authors。紫色仅用于 logo/图标资产，产品 UI 面板 token 仍为蓝+橙双色。2026-12-19。 -->
+  <g transform="translate(512,64)"><!-- ResGuard logo 定稿·一体版（定稿裁定：字体 JetBrains Mono）：三色渐变 squircle + 深色内衬 + JetBrains Mono SemiBold 白色 RG + 橙色终端下划线（cap 的 34%/16%、间隙 8%）。文字为轮廓路径；仓库不含任何字体文件。JetBrains Mono v2.304 · SIL OFL 1.1 · © 2020 The JetBrains Mono Project Authors。紫色仅用于 logo/图标资产，产品 UI 面板 token 仍为蓝+橙双色。2026-12-19。 -->
   <defs>
     <linearGradient id="tgJ" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#257de0"/>

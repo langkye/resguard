@@ -105,7 +105,7 @@ fn zero_config_startup_picks_up_the_project_config_by_walking_up() {
         .spawn()
         .expect("拉起 resguard daemon");
     let text = wait_for_stderr(&stderr_path, "ResGuard 已启动", &mut child);
-    // 条目 10：命中的模板被复制成运行时副本，启动信息说用的是副本
+    // 命中的模板被复制成运行时副本，启动信息说用的是副本
     let copy = dir.path().join("conf/resguard.runtime.toml");
     assert!(copy.exists(), "首次启动应生成运行时副本");
     assert!(
@@ -119,7 +119,7 @@ fn zero_config_startup_picks_up_the_project_config_by_walking_up() {
     ensure_dead(&mut child);
 }
 
-/// 条目 10：不传 `--config` 启动 → 模板被复制为副本、启动信息用副本；
+/// 不传 `--config` 启动 → 模板被复制为副本、启动信息用副本；
 /// 经 socket 改目标 → 写回落在副本，受管的模板一个字节不动。
 #[test]
 fn the_project_template_gets_a_runtime_copy_and_write_back_lands_in_the_copy() {

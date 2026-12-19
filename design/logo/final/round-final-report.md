@@ -1,6 +1,6 @@
 # ResGuard logo 定稿交付报告（一体版）
 
-日期：2026-12-19（初稿定稿轮；本版为同日应用轮更新）。最终形态：round3 概念 J 的三色渐变外砖（蓝 → 紫 → 橙 135°）+ 深色内衬 + **JetBrains Mono SemiBold 白色 RG 与橙色终端下划线**（一体版）；产品名「ResGuard_」与 tagline「hold the line」以 JetBrains Mono 轮廓路径排字（条目 18 用户裁定：字体选 JetBrains Mono，砖内 RG_ 同步换 JB 字形）。16px/favicon 已定案 **b 蓝橙硬分割 R**。紫色仅用于 logo / 图标资产；产品 UI 面板 token 仍为蓝+橙双色，本轮未动产品代码与 README.md。
+日期：2026-12-19（初稿定稿轮；本版为同日应用轮更新）。最终形态：round3 概念 J 的三色渐变外砖（蓝 → 紫 → 橙 135°）+ 深色内衬 + **JetBrains Mono SemiBold 白色 RG 与橙色终端下划线**（一体版）；产品名「ResGuard_」与 tagline「hold the line」以 JetBrains Mono 轮廓路径排字（定稿裁定：字体选 JetBrains Mono，砖内 RG_ 同步换 JB 字形）。16px/favicon 已定案 **b 蓝橙硬分割 R**。紫色仅用于 logo / 图标资产；产品 UI 面板 token 仍为蓝+橙双色，本轮未动产品代码与 README.md。
 
 ## 交付清单
 
