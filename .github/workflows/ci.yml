@@ -39,7 +39,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-      # 不用 mlugg/setup-zig（勘误 E-97、E-98）：它的 v1 按旧规则 `zig-<os>-<arch>-<版本>`
+      # 不用 mlugg/setup-zig：它的 v1 按旧规则 `zig-<os>-<arch>-<版本>`
       # 自己拼文件名、官方兜底走 ziglang.org/builds，取 0.17.1 必然 404。脚本直接取官方
       # 发行包，按官方 index.json 的 sha256 校验。0.17.1 与本机开发同一版本：
       # cargo-zigbuild 0.25.0 + zig 0.17.1 每个提交都在 musl 交叉编译里实测可用；
