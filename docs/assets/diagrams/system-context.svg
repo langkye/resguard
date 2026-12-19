@@ -5,7 +5,7 @@
   </defs>
   <rect x="0" y="0" width="960" height="664" fill="#FFFFFF"/>
   <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 系统上下文与安全边界</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 + 2026-12-15 定案修订 · 实线框均为设计文档已写明的内容，本图不含待确认项</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">实线框均为设计文档已写明的内容，本图不含待确认项</text>
 
   <!-- 安全边界 -->
   <rect x="250" y="84" width="686" height="304" rx="12" fill="none" stroke="#C0392B" stroke-width="1.6" stroke-dasharray="7 5"/>
@@ -106,5 +106,5 @@
   <rect x="524" y="594" width="14" height="14" fill="#F4F5F7" stroke="#8A94A6"/><text x="544" y="606" font-size="11" fill="#445060">外部 / 系统</text>
   <rect x="654" y="594" width="14" height="14" fill="none" stroke="#C0392B" stroke-dasharray="4 3"/><text x="674" y="606" font-size="11" fill="#445060">安全边界 / 无交互</text>
 
-  <text x="24" y="646" font-size="11" fill="#6B7280">依据：docs/architecture.md §1、§4、§5 与设计规格 §4、§7（设计基线 763b5f2，2026-12-15 定案修订）。</text>
+  <text x="24" y="646" font-size="11" fill="#6B7280">依据：docs/architecture.md §1、§4、§5。</text>
 </svg>

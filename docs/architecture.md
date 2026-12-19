@@ -145,7 +145,7 @@ Zone = below   if cpu_total < target − deadband
 - **inside**：不动。
 - **above**（连续 2 tick）：`D = max(0, D − (cpu − target) / worker_gain)`。`D = 0` 时不动 —— 外部负载高，按约定不处理。
 
-执行（`load` 模块）：worker 数 `N = ceil(D)`，只在 `D` 跨过整数时 spawn / kill；每个 worker 分得占空比 `D / N`，按周期领取 CPU 时间预算，以线程 CPU 时间计量，未用完结转，预算用完即睡到下一周期。预算周期等实现参数留给实现计划确定。
+执行（`load` 模块）：worker 数 `N = ceil(D)`，只在 `D` 跨过整数时 spawn / kill；每个 worker 分得占空比 `D / N`，按周期领取 CPU 时间预算，以线程 CPU 时间计量，未用完结转，预算用完即睡到下一周期。预算周期等实现参数已在实现时确定（预算周期 100 ms，见 `load` 模块的 `budget.rs`）。
 
 ### 4.3 worker_gain 在线估计
 

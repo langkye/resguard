@@ -4,7 +4,7 @@
   </defs>
   <rect x="0" y="0" width="960" height="664" fill="#FFFFFF"/>
   <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 模块关系</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 + 2026-12-15 定案修订 · 实线箭头是数据流，虚线箭头是状态反馈或跨 crate 调用 · 本图不含待确认项</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">实线箭头是数据流，虚线箭头是状态反馈或跨 crate 调用 · 本图不含待确认项</text>
 
   <!-- 操作系统接口 -->
   <rect x="80" y="88" width="540" height="52" rx="8" fill="#F4F5F7" stroke="#8A94A6" stroke-width="1.4"/>
@@ -100,5 +100,5 @@
   <line x1="96" y1="490" x2="96" y2="558" stroke="#555F6E" stroke-width="1.4" marker-end="url(#ar)"/>
   <text x="104" y="530" font-size="10.5" fill="#445060">读写</text>
 
-  <text x="24" y="648" font-size="11" fill="#6B7280">依据：docs/architecture.md §2、§8（设计基线 763b5f2）。controller 无 IO，store 不依赖网络，api 可对接内存中的假 store，均可独立测试。</text>
+  <text x="24" y="648" font-size="11" fill="#6B7280">依据：docs/architecture.md §2、§8。controller 无 IO，store 不依赖网络，api 可对接内存中的假 store，均可独立测试。</text>
 </svg>

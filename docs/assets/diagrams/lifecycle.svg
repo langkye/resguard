@@ -5,7 +5,7 @@
   </defs>
   <rect x="0" y="0" width="960" height="676" fill="#FFFFFF"/>
   <text x="24" y="38" font-size="18" font-weight="bold" fill="#1F2933">ResGuard 进程生命周期与降级</text>
-  <text x="24" y="60" font-size="12" fill="#6B7280">设计基线 763b5f2 + 2026-12-15 定案修订 · 蓝色框是设计文档已写明的行为 · 橙色虚线框是审查问题的处置标注</text>
+  <text x="24" y="60" font-size="12" fill="#6B7280">蓝色框是设计文档已写明的行为 · 橙色虚线框是审查问题的处置标注</text>
 
   <text x="40" y="94" font-size="14" font-weight="bold" fill="#1F2933">启动</text>
   <text x="352" y="94" font-size="14" font-weight="bold" fill="#1F2933">运行、信号与父子关系</text>
@@ -91,5 +91,5 @@
   <text x="40" y="580" font-size="11.5" fill="#78350F">M5：小内存机器上 64 MB 块可能大于内存死区，引起量化振荡　→　并入实现计划；审查推荐：块取总内存的 1%（限 1–64 MB）</text>
   <text x="40" y="602" font-size="11.5" fill="#78350F">S1：README 配置示例里的 deadband_percent 在内存控制律中没有对应逻辑（补充观察，非原审查编号）　→　并入实现计划；审查推荐：写入控制律</text>
 
-  <text x="24" y="654" font-size="11" fill="#6B7280">依据：docs/architecture.md §5、§7 与设计规格 §5.1、§6、§7（设计基线 763b5f2，2026-12-15 定案修订）。内存控制律见图 3。</text>
+  <text x="24" y="654" font-size="11" fill="#6B7280">依据：docs/architecture.md §5、§7。内存控制律见图 3。</text>
 </svg>
