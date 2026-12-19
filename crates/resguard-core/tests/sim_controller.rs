@@ -25,12 +25,14 @@ fn memory_off() -> memory::MemConfig {
 }
 
 /// 被控对象：整机 CPU = 外部负载 + 真实增益 × 本区间生效的 D，带一阶滞后与 ±0.2 个百分点的测量噪声。
+/// `attribution_scale` 模拟采集器对自贡献的系统性读偏（1.0 = 读准）。
 struct Plant {
     ncpu: usize,
     external: f32,
     true_gain: f32,
     measured: f32,
     seed: u64,
+    attribution_scale: f32,
 }
 
 impl Plant {
@@ -41,6 +43,7 @@ impl Plant {
             true_gain: 100.0 / ncpu as f32,
             measured: external,
             seed: 0x2545_F491_4F6C_DD1D,
+            attribution_scale: 1.0,
         }
     }
 
@@ -52,9 +55,17 @@ impl Plant {
         ((self.seed >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.4
     }
 
-    fn observe(&mut self, d: f32) -> Snapshot {
-        let load_worker = self.true_gain * d;
-        self.measured += 0.5 * (self.external + load_worker - self.measured);
+    /// `zeroed_measurement`：保守模拟 worker 布局变化后的归因损失，将整拍读数置 0。
+    /// 实际采集器仅对新 PID 预热、保留存活 PID 的差分；这里刻意施加更强的测量故障。
+    /// 注意：机器的真实自贡献只由 D 决定，读数只是它的归因投影——两者分开建模。
+    fn observe(&mut self, d: f32, zeroed_measurement: bool) -> Snapshot {
+        let true_self = self.true_gain * d;
+        let load_worker = if zeroed_measurement {
+            0.0
+        } else {
+            true_self * self.attribution_scale
+        };
+        self.measured += 0.5 * (self.external + true_self - self.measured);
         Snapshot {
             ts: 0,
             cpu_total: (self.measured + self.noise()).clamp(0.0, 100.0),
@@ -80,6 +91,10 @@ struct CpuSim {
     cpu_cfg: cpu::CpuConfig,
     /// 下一个采样区间内生效的 D。
     current_d: f32,
+    /// 上一拍决策改过 worker 布局：其后的采样区间读不到自贡献（warmup/尾段）。
+    /// 只在 `model_warmup_measurement_loss` 打开时生效；既有测试保持理想读数物理。
+    zero_next_measurement: bool,
+    model_warmup_measurement_loss: bool,
 }
 
 impl CpuSim {
@@ -94,25 +109,32 @@ impl CpuSim {
                 max_workers: ncpu as u32,
             },
             current_d: 0.0,
+            zero_next_measurement: false,
+            model_warmup_measurement_loss: false,
         }
     }
 
     fn run(&mut self, ticks: usize) -> Vec<(Snapshot, ControlDecision)> {
-        (0..ticks)
-            .map(|_| {
-                // 测得的是"当前生效的 D"带来的负载；决策算出的新 D 从下一个区间开始生效（H1 第二点）
-                let snapshot = self.plant.observe(self.current_d);
-                let decision = self.controller.on_sample(
-                    &snapshot,
-                    &WorkerState::NONE,
-                    &self.cpu_cfg,
-                    &memory_off(),
-                    0,
-                );
-                self.current_d = decision.cpu.d;
-                (snapshot, decision)
-            })
-            .collect()
+        let mut rows = Vec::with_capacity(ticks);
+        for _ in 0..ticks {
+            let last_desired = cpu::desired_workers(self.current_d);
+            // 测得的是"当前生效的 D"带来的负载；决策算出的新 D 从下一个区间开始生效（H1 第二点）
+            let snapshot = self
+                .plant
+                .observe(self.current_d, self.zero_next_measurement);
+            let decision = self.controller.on_sample(
+                &snapshot,
+                &WorkerState::NONE,
+                &self.cpu_cfg,
+                &memory_off(),
+                0,
+            );
+            self.current_d = decision.cpu.d;
+            self.zero_next_measurement =
+                self.model_warmup_measurement_loss && decision.cpu.desired_workers != last_desired;
+            rows.push((snapshot, decision));
+        }
+        rows
     }
 }
 
@@ -206,7 +228,7 @@ fn ten_failed_samples_pause_the_loop_and_three_good_ones_resume_it() {
         deadband: 5.0,
         max_workers: 4,
     };
-    let low = Plant::new(4, 0.0).observe(0.0);
+    let low = Plant::new(4, 0.0).observe(0.0, false);
     let first = controller
         .on_sample(&low, &WorkerState::NONE, &cfg, &memory_off(), 0)
         .cpu
@@ -345,4 +367,70 @@ fn the_safety_floor_releases_and_refill_resumes_at_half_rate() {
         "恢复期每 tick 不超过 32 MiB，实际 {largest_step}"
     );
     assert_eq!(sim.controller.mem.phase, memory::MemPhase::Normal);
+}
+
+#[test]
+fn splitting_a_simulation_run_does_not_invent_a_layout_change() {
+    let mut whole = CpuSim::new(14, 50.0);
+    whole.model_warmup_measurement_loss = true;
+    let expected: Vec<f32> = whole.run(12).iter().map(|(s, _)| s.load_worker).collect();
+    let mut split = CpuSim::new(14, 50.0);
+    split.model_warmup_measurement_loss = true;
+    let actual: Vec<f32> = split
+        .run(6)
+        .into_iter()
+        .chain(split.run(6))
+        .map(|(s, _)| s.load_worker)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn a_persistently_under_reading_measurement_does_not_collapse_the_gain() {
+    // 勘误 E-150：macOS 采集器曾把 rusage tick 当纳秒，自贡献系统性低估 41.67 倍，
+    // 增益估计被拖到 0.08、D 滑进 {0, max} 硬切换极限环。这里用归因尺度 1/41.67
+    // 复刻同款测量回归（布局变化拍读 0），护栏必须把增益钉在下限、维持 D 在中间值。
+    let mut sim = CpuSim::new(14, 50.0);
+    sim.plant.external = 10.0;
+    sim.plant.attribution_scale = 1.0 / 41.67;
+    sim.model_warmup_measurement_loss = true;
+    sim.run(60);
+    let settled = sim
+        .run(1)
+        .pop()
+        .map(|(_, d)| d.cpu.desired_workers)
+        .unwrap_or(0);
+    assert!(settled > 0 && settled < 14, "稳态应在中间档：{settled}");
+    // 外部负载 +43 个百分点抬 10 拍再撤除：回路必须温和收敛回死区
+    sim.plant.external = 53.0;
+    sim.run(10);
+    sim.plant.external = 10.0;
+    let recovered = sim.run(170);
+    let gain = sim.controller.cpu.gain;
+    let floor = (100.0 / 14.0) / 2.0;
+    assert!(
+        gain >= floor - 0.1,
+        "增益被低估读数拖垮（下限 {floor}）：{gain}"
+    );
+    let pinned = recovered
+        .iter()
+        .filter(|(_, d)| {
+            let w = d.cpu.desired_workers;
+            w == 0 || w == 14
+        })
+        .count();
+    assert!(
+        pinned <= 20,
+        "撤除扰动后 D 仍反复打到端点：{pinned}/170 拍停在 {{0, 14}}"
+    );
+    assert!(
+        recovered[60..]
+            .iter()
+            .all(|(_, decision)| decision.cpu.d > 0.0 && decision.cpu.d < 14.0),
+        "稳定恢复后 D 必须始终处于两个端点之间"
+    );
+    assert!(
+        inside_fraction(&recovered[60..], 50.0, 5.0) >= 0.95,
+        "扰动撤除后应回到死区"
+    );
 }

@@ -13,6 +13,11 @@ pub const GAIN_HALF_LIFE_TICKS: f32 = 10.0;
 pub const MIN_D_FOR_GAIN_UPDATE: f32 = 0.1;
 pub const GAIN_MIN: f32 = 0.01;
 pub const GAIN_MAX: f32 = 100.0;
+/// 增益下限 = 理论值（`100 / ncpu`）的比例。观测被系统性低估时（勘误 E-150），
+/// EMA 会把增益拖向「低估值 / D」的吸引子。下限把估计钉在半理论值，
+/// 控制步长至多为采用理论增益时的两倍；误差较大或 max_workers 较小时仍可能触顶。
+/// 该护栏在测量回归仿真中阻止自持硬切换；真实增益低于下限时会低估所需 D，收敛较慢。
+pub const GAIN_FLOOR_RATIO: f32 = 0.5;
 
 /// EMA 平滑系数：`half_life_ticks` 个 tick 后误差减半。
 pub fn ema_alpha(half_life_ticks: f32) -> f32 {
@@ -20,12 +25,13 @@ pub fn ema_alpha(half_life_ticks: f32) -> f32 {
 }
 
 /// 观测值 = 上一个采样区间的 load_worker / 那个区间生效的 D，再做 EMA。
-fn update_gain(d: f32, gain: f32, load_worker: f32) -> f32 {
+fn update_gain(d: f32, gain: f32, load_worker: f32, gain_floor: f32) -> f32 {
     if d < MIN_D_FOR_GAIN_UPDATE || !load_worker.is_finite() {
         return gain;
     }
     let observed = load_worker / d;
-    (gain + ema_alpha(GAIN_HALF_LIFE_TICKS) * (observed - gain)).clamp(GAIN_MIN, GAIN_MAX)
+    (gain + ema_alpha(GAIN_HALF_LIFE_TICKS) * (observed - gain))
+        .clamp(gain_floor.max(GAIN_MIN), GAIN_MAX)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +57,8 @@ pub struct CpuState {
     pub d: f32,
     /// 一个满负荷 worker 贡献的整机百分比（在线估计）。
     pub gain: f32,
+    /// 增益估计的下限：`100 / ncpu × GAIN_FLOOR_RATIO`，随状态走。
+    pub gain_floor: f32,
     /// 连续处于 above 的 tick 数。
     pub above_ticks: u32,
     /// 崩溃风暴暂停增减的截止时间（Unix 毫秒）。
@@ -60,9 +68,11 @@ pub struct CpuState {
 impl CpuState {
     /// 增益初值取理论值 `100 / ncpu`。
     pub fn new(ncpu: usize) -> Self {
+        let theory = 100.0 / ncpu.max(1) as f32;
         Self {
             d: 0.0,
-            gain: 100.0 / ncpu.max(1) as f32,
+            gain: theory,
+            gain_floor: theory * GAIN_FLOOR_RATIO,
             above_ticks: 0,
             suspended_until: 0,
         }
@@ -135,7 +145,7 @@ pub fn step(
             },
         );
     }
-    let gain = update_gain(state.d, state.gain, s.load_worker);
+    let gain = update_gain(state.d, state.gain, s.load_worker, state.gain_floor);
     let zone = classify(s.cpu_total, cfg);
     let above_ticks = if zone == Zone::Above {
         state.above_ticks.saturating_add(1)
@@ -159,6 +169,7 @@ pub fn step(
     let next = CpuState {
         d,
         gain,
+        gain_floor: state.gain_floor,
         above_ticks,
         suspended_until: state.suspended_until,
     };
@@ -210,6 +221,7 @@ mod tests {
         CpuState {
             d,
             gain,
+            gain_floor: 12.5,
             above_ticks: 0,
             suspended_until: 0,
         }
@@ -371,12 +383,24 @@ mod tests {
     }
 
     #[test]
-    fn gain_never_reaches_zero() {
+    fn gain_never_sinks_below_the_floor() {
+        // 持续读不到自贡献（读数 0）时，估计落到下限（25 的 GAIN_FLOOR_RATIO 倍）就停，
+        // 不再向 GAIN_MIN 滑：这是 {0, max} 硬切换极限环的护栏（勘误 E-150）。
         let mut current = state(1.0, 25.0);
         for _ in 0..200 {
             current = step(current, &snap(30.0, 0.0), &cfg(), 0, true).0;
         }
-        assert!(close(current.gain, GAIN_MIN), "{}", current.gain);
+        assert!(close(current.gain, current.gain_floor), "{}", current.gain);
+        assert!(close(current.gain_floor, 12.5), "{}", current.gain_floor);
+    }
+
+    #[test]
+    fn the_floor_tracks_the_core_count_from_construction() {
+        assert!(close(
+            CpuState::new(14).gain_floor,
+            100.0 / 14.0 * GAIN_FLOOR_RATIO
+        ));
+        assert!(close(CpuState::new(1).gain_floor, 50.0));
     }
 
     #[test]
