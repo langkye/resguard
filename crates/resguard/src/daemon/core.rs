@@ -186,6 +186,7 @@ impl DaemonCore {
             control: ControlView {
                 enabled: cpu.enabled,
                 target_cpu: cpu.target,
+                max_target_cpu: self.settings.max_target_cpu(),
                 deadband: cpu.deadband,
                 max_workers: cpu.max_workers,
                 zone: self.zone.map_or("warmup", cpu::Zone::label).into(),
@@ -1295,6 +1296,73 @@ mod tests {
             CONFIG,
             "被拒的请求不碰文件"
         );
+    }
+
+    #[test]
+    fn a_target_above_the_default_soft_cap_is_rejected_with_guidance() {
+        let mut rig = Rig::new(FakeCollector::steady(low_memory()));
+        rig.tick();
+        // 夹具配置没写 max_target_cpu（目标 30）：生效上限 = max(90, 30) = 90，视图里看得见
+        assert_eq!(rig.core.status().control.max_target_cpu, 90.0);
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(91.0)),
+        };
+        assert_eq!(
+            rig.core.control(&patch, rig.now_ms),
+            Err(ApiError::bad_request(
+                "control.target_cpu",
+                "91.0 超过上限 90.0（缺省 90；需要更高目标时在配置文件设置 control.max_target_cpu）"
+            ))
+        );
+        assert!(rig.tick().is_empty(), "被拒的命令不记事件");
+        assert_eq!(rig.core.status().control.target_cpu, 30.0);
+        assert_eq!(
+            std::fs::read_to_string(&rig.config_path).unwrap(),
+            CONFIG,
+            "被拒的请求不碰文件"
+        );
+        // 恰好到上限的 90 放行，写回文件
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(90.0)),
+        };
+        let view = rig.core.control(&patch, rig.now_ms).unwrap();
+        assert_eq!((view.target_cpu, view.max_target_cpu), (90.0, 90.0));
+    }
+
+    #[test]
+    fn an_explicit_soft_cap_limits_runtime_targets_and_reaches_the_view() {
+        let collector = FakeCollector::steady(low_memory());
+        let dir = tempfile::tempdir().unwrap();
+        let base = parts(&collector, dir.path());
+        let text =
+            "[control]\ntarget_cpu = 80.0\nmax_target_cpu = 85.0\n[api]\nhttp_enabled = false\n";
+        std::fs::write(base.config_path.as_ref().unwrap(), text).unwrap();
+        let (mut core, _) = DaemonCore::new(Parts {
+            config: config::parse(text).unwrap(),
+            now_ms: 1_000,
+            ..base
+        });
+        assert_eq!(core.status().control.max_target_cpu, 85.0);
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(86.0)),
+        };
+        let error = core.control(&patch, 2_000).unwrap_err();
+        assert!(
+            matches!(&error, ApiError::BadRequest { field, message }
+                if field == "control.target_cpu"
+                    && message.contains("control.max_target_cpu = 85.0")),
+            "{error:?}"
+        );
+        let patch = ControlPatch {
+            enabled: Patch::Keep,
+            target_cpu: Patch::Set(Some(85.0)),
+        };
+        let view = core.control(&patch, 3_000).unwrap();
+        assert_eq!((view.target_cpu, view.max_target_cpu), (85.0, 85.0));
+        core.shutdown(4_000);
     }
 
     #[test]

@@ -322,6 +322,7 @@ mod tests {
             control: ControlView {
                 enabled: true,
                 target_cpu: 30.0,
+                max_target_cpu: 90.0,
                 deadband: 5.0,
                 max_workers: 4,
                 zone: "below".into(),

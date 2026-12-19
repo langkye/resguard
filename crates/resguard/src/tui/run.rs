@@ -313,13 +313,14 @@ mod tests {
     }
 
     impl FakeDaemon {
-        /// 控制开着、目标 30%；内存开着、目标 40%。
+        /// 控制开着、目标 30%（软上限 99）；内存开着、目标 40%。
         fn online() -> Self {
             Self {
                 status: StatusResponse {
                     control: ControlView {
                         enabled: true,
                         target_cpu: 30.0,
+                        max_target_cpu: 99.0,
                         ..Default::default()
                     },
                     memory: MemoryView {
@@ -578,18 +579,21 @@ mod tests {
                 FakeDaemon::accepts(ControlView {
                     enabled: false,
                     target_cpu: 30.0,
+                    max_target_cpu: 99.0,
                     overridden: true,
                     ..Default::default()
                 }),
                 FakeDaemon::accepts(ControlView {
                     enabled: false,
                     target_cpu: 31.0,
+                    max_target_cpu: 99.0,
                     overridden: true,
                     ..Default::default()
                 }),
                 FakeDaemon::accepts(ControlView {
                     enabled: false,
                     target_cpu: 32.0,
+                    max_target_cpu: 99.0,
                     overridden: true,
                     ..Default::default()
                 }),

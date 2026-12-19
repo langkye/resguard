@@ -153,6 +153,12 @@ impl Settings {
         self.pending.control_overridden()
     }
 
+    /// 目标软上限的生效值（控制视图用）：显式的 `control.max_target_cpu`，或缺省
+    /// `max(90, 配置文件里的 target_cpu)`。运行时修改改不动它，随配置重载走。
+    pub fn max_target_cpu(&self) -> f32 {
+        self.config.control.effective_max_target_cpu()
+    }
+
     /// HTTP 开关的生效值与配置文件不一致（写回失败）。
     pub fn http_overridden(&self) -> bool {
         self.pending.http_enabled.is_some()
@@ -172,6 +178,11 @@ impl Settings {
             target_cpu,
             ..self.pending
         }))?;
+        // 目标软上限只经配置文件：显式上限 `validate` 已按候选拦过；缺省上限锚在配置文件的目标上，
+        // `validate` 按候选目标现算 max(90, 新目标) 拦不住它，这里补一刀。
+        if let Some(new_target) = target_cpu.map(|pending| pending.value) {
+            file.ensure_target_within_cap(new_target)?;
+        }
         self.pending.enabled = enabled;
         self.pending.target_cpu = target_cpu;
         Ok(self.persist())
@@ -655,6 +666,111 @@ mod tests {
         assert_eq!(error.field, "control.deadband");
         assert_eq!(settings.overrides(), Overrides::default());
         assert_eq!(read(&settings), CONFIG, "被拒的请求不碰文件");
+    }
+
+    #[test]
+    fn a_target_above_the_default_cap_is_rejected_with_the_file_pointer() {
+        // CONFIG 没写 max_target_cpu、目标 30：生效上限 = max(90, 30) = 90
+        let (_dir, mut settings) = on_disk(CONFIG);
+        assert_eq!(settings.max_target_cpu(), 90.0);
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(91.0)),
+            })
+            .unwrap_err();
+        assert_eq!(error.field, "control.target_cpu");
+        assert!(
+            error.message.contains(
+                "91.0 超过上限 90.0（缺省 90；需要更高目标时在配置文件设置 control.max_target_cpu）"
+            ),
+            "{}",
+            error.message
+        );
+        assert_eq!(settings.cpu().target, 30.0);
+        assert_eq!(settings.overrides(), Overrides::default());
+        assert_eq!(read(&settings), CONFIG, "被拒的请求不碰文件");
+        // 边界上的 90 放行
+        assert!(matches!(
+            settings
+                .set_control(&ControlPatch {
+                    enabled: Patch::Keep,
+                    target_cpu: Patch::Set(Some(90.0)),
+                })
+                .unwrap(),
+            WriteBack::Saved(_)
+        ));
+    }
+
+    #[test]
+    fn an_explicit_cap_limits_runtime_targets_and_shows_in_the_effective_value() {
+        let (_dir, mut settings) = on_disk("[control]\ntarget_cpu = 30.0\nmax_target_cpu = 85.0\n");
+        assert_eq!(settings.max_target_cpu(), 85.0);
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(86.0)),
+            })
+            .unwrap_err();
+        assert_eq!(error.field, "control.target_cpu");
+        assert!(
+            error.message.contains("control.max_target_cpu = 85.0"),
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            read(&settings),
+            "[control]\ntarget_cpu = 30.0\nmax_target_cpu = 85.0\n"
+        );
+        // 恰好在显式上限上：放行
+        settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(85.0)),
+            })
+            .unwrap();
+        assert_eq!(settings.cpu().target, 85.0);
+    }
+
+    #[test]
+    fn an_old_config_with_a_high_target_keeps_it_and_the_cap_follows_the_file() {
+        // 升级安全：老配置目标 95（配小死区）不报错，缺省上限即 95；运行时也改不过 95。
+        // 死区取 2：推到 96 时死区交叉校验不抢先（2 < min(96, 4)），拦人的是软上限这条
+        let (_dir, mut settings) = on_disk("[control]\ntarget_cpu = 95.0\ndeadband = 2.0\n");
+        assert_eq!(
+            (settings.cpu().target, settings.max_target_cpu()),
+            (95.0, 95.0)
+        );
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(96.0)),
+            })
+            .unwrap_err();
+        assert!(
+            error.message.contains("96.0 超过上限 95.0") && error.message.contains("目标 95.0"),
+            "{}",
+            error.message
+        );
+        // 把目标降下来并写回：文件里的目标变成 90，缺省上限跟着文件走，仍是 90
+        settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(90.0)),
+            })
+            .unwrap();
+        settings.reload(config::parse(&read(&settings)).unwrap());
+        assert_eq!(
+            (settings.cpu().target, settings.max_target_cpu()),
+            (90.0, 90.0)
+        );
+        let error = settings
+            .set_control(&ControlPatch {
+                enabled: Patch::Keep,
+                target_cpu: Patch::Set(Some(91.0)),
+            })
+            .unwrap_err();
+        assert!(error.message.contains("缺省 90"), "{}", error.message);
     }
 
     #[test]

@@ -324,10 +324,19 @@ impl Model {
         };
         let request = match key {
             Key::Toggle => Some(Request::SetEnabled(!control.enabled)),
-            Key::Up => nudged(control.target_cpu, 1.0, limits::TARGET_CPU).map(Request::SetTarget),
-            Key::Down => {
-                nudged(control.target_cpu, -1.0, limits::TARGET_CPU).map(Request::SetTarget)
-            }
+            // 上限用视图里的生效值（守护进程算好的软上限），下限仍是全范围下界
+            Key::Up => nudged(
+                control.target_cpu,
+                1.0,
+                (limits::TARGET_CPU.0, control.max_target_cpu),
+            )
+            .map(Request::SetTarget),
+            Key::Down => nudged(
+                control.target_cpu,
+                -1.0,
+                (limits::TARGET_CPU.0, control.max_target_cpu),
+            )
+            .map(Request::SetTarget),
             _ => None,
         };
         (self, request)
@@ -365,13 +374,14 @@ mod tests {
 
     const NOW_MS: i64 = 1_700_000_000_000;
 
-    /// 守护进程说：控制开着，目标 `target_cpu`%。
+    /// 守护进程说：控制开着，目标 `target_cpu`%（软上限 99：夹具不带软上限语义）。
     fn at(target_cpu: f32) -> Model {
         Model::new().with_status(
             StatusResponse {
                 control: ControlView {
                     enabled: true,
                     target_cpu,
+                    max_target_cpu: 99.0,
                     ..Default::default()
                 },
                 ..Default::default()
@@ -447,6 +457,38 @@ mod tests {
         assert_eq!(
             at(1.0).on_key(Key::Up, NOW_MS).1,
             Some(Request::SetTarget(2.0))
+        );
+    }
+
+    #[test]
+    fn the_target_also_stops_at_the_soft_cap_from_the_view() {
+        // 视图里的 max_target_cpu 是守护进程算好的生效上限：上键到它为止，下键不受影响
+        let at_cap = |target_cpu: f32| {
+            Model::new().with_status(
+                StatusResponse {
+                    control: ControlView {
+                        enabled: true,
+                        target_cpu,
+                        max_target_cpu: 90.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                NOW_MS,
+            )
+        };
+        assert_eq!(
+            at_cap(89.0).on_key(Key::Up, NOW_MS).1,
+            Some(Request::SetTarget(90.0))
+        );
+        assert_eq!(
+            at_cap(90.0).on_key(Key::Up, NOW_MS).1,
+            None,
+            "已经在软上限：没有请求可发"
+        );
+        assert_eq!(
+            at_cap(90.0).on_key(Key::Down, NOW_MS).1,
+            Some(Request::SetTarget(89.0))
         );
     }
 

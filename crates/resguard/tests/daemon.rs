@@ -133,6 +133,35 @@ fn a_second_instance_in_the_same_runtime_dir_refuses_to_start() {
 }
 
 #[test]
+fn a_target_above_the_default_soft_cap_is_rejected_with_guidance() {
+    // QUIET 配置没写 max_target_cpu（目标 30）：生效上限 = max(90, 30) = 90，状态视图里看得见
+    let daemon = Daemon::start(QUIET);
+    assert_eq!(daemon.status().unwrap().control.max_target_cpu, 90.0);
+    let patch = ControlPatch {
+        enabled: Patch::Keep,
+        target_cpu: Patch::Set(Some(91.0)),
+    };
+    let error = daemon.client().unwrap().control(&patch).unwrap_err();
+    // 错误体原样来自守护进程的配置校验：字段、上限与指引都在
+    assert!(
+        matches!(&error, resguard::client::ClientError::Api(body)
+            if body.field == "control.target_cpu"
+                && body.message.contains("91.0 超过上限 90.0（缺省 90；需要更高目标时在配置文件设置 control.max_target_cpu）")),
+        "{error}"
+    );
+    // 被拒的请求不留痕迹；恰好到上限的 90 放行并写回
+    assert_eq!(daemon.status().unwrap().control.target_cpu, 30.0);
+    let patch = ControlPatch {
+        enabled: Patch::Keep,
+        target_cpu: Patch::Set(Some(90.0)),
+    };
+    let view = daemon.client().unwrap().control(&patch).unwrap();
+    assert_eq!((view.target_cpu, view.max_target_cpu), (90.0, 90.0));
+    let text = std::fs::read_to_string(&daemon.config_path).unwrap();
+    assert!(text.contains("target_cpu = 90.0"), "写回了文件：{text}");
+}
+
+#[test]
 fn a_bad_config_stops_startup_and_names_the_offending_field() {
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("config.toml");

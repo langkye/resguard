@@ -163,6 +163,10 @@ pub struct StatusResponse {
 pub struct ControlView {
     pub enabled: bool,
     pub target_cpu: f32,
+    /// 目标软上限的生效值（%）：显式的 `control.max_target_cpu`，或缺省 `max(90, target_cpu)`。
+    /// 各端调目标以它为上限；只经配置文件修改，运行时改不动（`ControlPatch` 不含此字段）。
+    #[serde(default)]
+    pub max_target_cpu: f32,
     pub deadband: f32,
     pub max_workers: u32,
     /// `below` / `inside` / `above`；首个成功采样之前为 `warmup`
@@ -419,6 +423,24 @@ mod tests {
     fn an_unknown_field_is_rejected() {
         assert!(serde_json::from_str::<ControlPatch>(r#"{"target":30}"#).is_err());
         assert!(serde_json::from_str::<HttpPatch>(r#"{"enabled":true,"extra":1}"#).is_err());
+        // 目标软上限只经配置文件：补丁里写它不算未知字段里的例外，一样拒绝
+        assert!(serde_json::from_str::<ControlPatch>(r#"{"max_target_cpu":95}"#).is_err());
+    }
+
+    #[test]
+    fn a_control_view_carries_the_target_cap() {
+        let json = serde_json::to_value(ControlView {
+            max_target_cpu: 90.0,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(json["max_target_cpu"], 90.0);
+        // 没有这个键的旧应答也能解（serde default），只是上限为 0：各端按「未知上限」对待，不放开
+        let view: ControlView = serde_json::from_str(
+            r#"{"enabled":true,"target_cpu":30.0,"deadband":5.0,"max_workers":4,"zone":"inside","d":1.5,"workers":0,"worker_pids":[],"saturated":false,"worker_gain":25.0,"suspended":false,"overridden":false}"#,
+        )
+        .unwrap();
+        assert_eq!(view.max_target_cpu, 0.0);
     }
 
     #[test]
