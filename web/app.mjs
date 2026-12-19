@@ -127,9 +127,10 @@ function renderControl(control) {
   byId("toggle").disabled = !control;
   byId("toggle").textContent = control?.enabled ? "暂停维持" : "开启维持";
   byId("target").textContent = control ? `目标 ${formatPercent(control.target_cpu)}` : "目标 —";
-  // 到了上下限，对应的那一头按不动
+  // 到了上下限，对应的那一头按不动；上限用视图里的生效软上限（缺省字段时退回全范围）
   byId("target-down").disabled = !control || nextTarget(control.target_cpu, -1) === null;
-  byId("target-up").disabled = !control || nextTarget(control.target_cpu, 1) === null;
+  byId("target-up").disabled =
+    !control || nextTarget(control.target_cpu, 1, control.max_target_cpu) === null;
 }
 
 /** 设置弹窗的内存组：按钮换文案，目标步进与状态行一并刷新。 */
@@ -327,7 +328,8 @@ async function toggleHttp() {
 }
 
 function nudge(step) {
-  const target = state.status && nextTarget(state.status.control.target_cpu, step);
+  const control = state.status?.control;
+  const target = control && nextTarget(control.target_cpu, step, control.max_target_cpu);
   if (target != null) return send({ target_cpu: target });
 }
 

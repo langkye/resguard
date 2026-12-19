@@ -89,3 +89,15 @@ test("the target moves one percent and stops at the ends of its range", () => {
   assert.equal(nextTarget(99, 1), null);
   assert.equal(nextTarget(1, -1), null);
 });
+
+test("the target also stops at the soft cap from the status view", () => {
+  // 上限来自视图里的 max_target_cpu（守护进程算好的生效值）：到它为止，往回不受影响
+  assert.equal(nextTarget(30, 1, 90), 31);
+  assert.equal(nextTarget(89, 1, 90), 90);
+  assert.equal(nextTarget(90, 1, 90), null, "已经在软上限：按钮该灰");
+  assert.equal(nextTarget(90, -1, 90), 89);
+  // 不带上限（内存目标那两条路）：维持全范围
+  assert.equal(nextTarget(98, 1), 99);
+  // 上限不会越过全范围的硬顶
+  assert.equal(nextTarget(98, 1, 120), 99);
+});

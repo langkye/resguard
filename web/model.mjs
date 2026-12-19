@@ -114,9 +114,11 @@ export function formatAxisTime(ms, stepMs) {
   return stepMs < DAY ? `${day} ${time}` : day;
 }
 
-/** 目标挪一步（一个百分点）。已经到边上时返回 `null`：按钮这时应该是灰的。 */
-export function nextTarget(target, step) {
-  const [min, max] = TARGET_RANGE;
-  const nudged = Math.min(max, Math.max(min, target + step));
+/** 目标挪一步（一个百分点）。`max` 是这一端目标的软上限：CPU 用状态里守护进程算好的
+ * `max_target_cpu`，不传就是全范围的硬顶（内存目标走的这条）。已经到边上时返回 `null`：按钮这时应该是灰的。 */
+export function nextTarget(target, step, max = TARGET_RANGE[1]) {
+  const [min, hardMax] = TARGET_RANGE;
+  const top = Math.min(max, hardMax);
+  const nudged = Math.min(top, Math.max(min, target + step));
   return nudged === target ? null : nudged;
 }
