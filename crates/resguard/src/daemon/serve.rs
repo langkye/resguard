@@ -230,8 +230,18 @@ mod tests {
             let collector = FakeCollector::steady(low_memory());
             let dir = tempfile::tempdir().unwrap();
             let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
+            let instance = crate::daemon::instance::InstanceMeta {
+                started_at_ms: 0,
+                cwd: None,
+                runtime_dir: dir.path().to_path_buf(),
+                runtime_dir_is_fallback: false,
+                socket: dir.path().join("resguard.sock"),
+                config_path: None,
+                config_source: "内置默认值",
+                data_dir: dir.path().join("history.db"),
+            };
             Self {
-                shared: DaemonShared::new(core).into_shared(),
+                shared: DaemonShared::new(core, instance).into_shared(),
                 _dir: dir,
                 now_ms: 0,
             }

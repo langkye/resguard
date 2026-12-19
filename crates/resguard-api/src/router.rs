@@ -11,6 +11,9 @@ use axum::{extract::State, Json, Router};
 
 use crate::proto::*;
 
+#[cfg(test)]
+use crate::info::RuntimeInfo;
+
 /// `/api/events` 不带 `limit` 时的条数，以及上限（总览 D-13）。
 pub const EVENTS_DEFAULT: u32 = 100;
 pub const EVENTS_MAX: u32 = 1000;
@@ -24,6 +27,7 @@ struct Ctx {
 pub fn api_router(backend: Arc<dyn Backend>) -> Router {
     Router::new()
         .route("/api/status", any(status))
+        .route("/api/info", any(info))
         .route("/api/history", any(history))
         .route("/api/events", any(events))
         .route("/api/control", any(control))
@@ -87,6 +91,14 @@ async fn status(State(ctx): State<Ctx>, method: Method) -> Response {
         return response;
     }
     Json(ctx.backend.status()).into_response()
+}
+
+/// 运行时信息：只读元数据，采集在实现方完成、不会失败。
+async fn info(State(ctx): State<Ctx>, method: Method) -> Response {
+    if let Err(response) = allow(Method::GET, method) {
+        return response;
+    }
+    Json(ctx.backend.info()).into_response()
 }
 
 async fn history(State(ctx): State<Ctx>, method: Method, uri: Uri) -> Response {
@@ -225,6 +237,11 @@ mod tests {
         fn status(&self) -> StatusResponse {
             self.note("status");
             status_response()
+        }
+
+        fn info(&self) -> RuntimeInfo {
+            self.note("info");
+            RuntimeInfo::default()
         }
 
         fn history(
@@ -485,6 +502,25 @@ mod tests {
                 "{body:?}"
             );
         }
+    }
+
+    #[test]
+    fn info_is_get_only_and_reaches_the_backend_once() {
+        let backend = FakeBackend::shared();
+        let (status, json) = call(backend.clone(), "GET", "/api/info", None);
+        assert_eq!(status, 200);
+        assert_eq!(json["instance"]["pid"], 0, "假后端应答的是默认值");
+        assert_eq!(backend.calls(), vec!["info"]);
+        // 方法不符：405，而且不该到后端
+        for method in ["PUT", "POST", "DELETE"] {
+            let (status, json) = call(backend.clone(), method, "/api/info", None);
+            assert_eq!(
+                (status, json["code"].as_str().unwrap()),
+                (405, "method_not_allowed"),
+                "{method}"
+            );
+        }
+        assert_eq!(backend.calls(), vec!["info"]);
     }
 
     #[test]

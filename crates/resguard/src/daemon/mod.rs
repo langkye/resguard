@@ -3,6 +3,7 @@
 pub mod config_file;
 pub mod config_write;
 pub mod core;
+pub mod instance;
 pub mod launch;
 pub mod lock;
 pub mod paths;

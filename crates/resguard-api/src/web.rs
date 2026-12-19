@@ -125,6 +125,10 @@ mod tests {
             unreachable!("网页的请求不该问到后端")
         }
 
+        fn info(&self) -> crate::info::RuntimeInfo {
+            unreachable!("网页的请求不该问到后端")
+        }
+
         fn history(
             &self,
             _from_ms: Option<i64>,

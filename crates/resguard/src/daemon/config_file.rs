@@ -204,6 +204,28 @@ pub fn write_target(env: &Env, system: bool) -> Option<PathBuf> {
     user_config(env)
 }
 
+/// 配置来源级别的文案（`GET /api/info` 的 ③ 组），与 README「配置文件查找顺序」同一套说法。
+/// `explicit`：启动命令给了 `--config`；`found`：实际读到的文件，全默认值时是 `None`。
+/// 到这里的时候文件已经读完：这里只按「启动时怎么走到它」定级别。
+pub fn describe_source(explicit: bool, found: Option<&Path>, env: &Env) -> &'static str {
+    if explicit {
+        return "--config 指定";
+    }
+    let Some(path) = found else {
+        return "内置默认值";
+    };
+    if path.file_name().and_then(|name| name.to_str()) == Some("resguard.runtime.toml") {
+        return "项目级运行时副本";
+    }
+    if path == env.system_config {
+        return "系统级";
+    }
+    if user_config(env).as_deref() == Some(path) {
+        return "用户级";
+    }
+    "配置文件"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +241,40 @@ mod tests {
             system_config: root.join("etc/resguard/config.toml"),
             cwd: None,
         }
+    }
+
+    #[test]
+    fn describe_source_names_the_level_the_same_way_as_the_readme() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_in(dir.path());
+        // 显式 --config 最优先，指向哪里都算它
+        assert_eq!(
+            describe_source(true, Some(Path::new("/anywhere/x.toml")), &env),
+            "--config 指定"
+        );
+        // 没有文件：内置默认值
+        assert_eq!(describe_source(false, None, &env), "内置默认值");
+        // 项目级的运行时副本按文件名认
+        assert_eq!(
+            describe_source(
+                false,
+                Some(&dir.path().join("repo/conf/resguard.runtime.toml")),
+                &env
+            ),
+            "项目级运行时副本"
+        );
+        // 系统级与用户级按既定位置认
+        assert_eq!(
+            describe_source(false, Some(&env.system_config), &env),
+            "系统级"
+        );
+        let user = PathBuf::from(env.home.clone().unwrap()).join(".config/resguard/config.toml");
+        assert_eq!(describe_source(false, Some(&user), &env), "用户级");
+        // 别的路径（--config 之外理论上走不到）：如实说「配置文件」，不编造级别
+        assert_eq!(
+            describe_source(false, Some(Path::new("/tmp/loose.toml")), &env),
+            "配置文件"
+        );
     }
 
     /// 用户目录里的那份：`~/.config/resguard/config.toml`。

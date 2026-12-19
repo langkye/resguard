@@ -381,6 +381,8 @@ impl IntoResponse for ApiError {
 /// 守护进程用 `DaemonCore`（`crates/resguard/src/daemon/shared.rs`），测试用内存里的假实现。
 pub trait Backend: Send + Sync + 'static {
     fn status(&self) -> StatusResponse;
+    /// 运行时信息（`GET /api/info`）：只读元数据，采集不会失败（取不到的字段带占位）。
+    fn info(&self) -> crate::info::RuntimeInfo;
     /// `from_ms` / `to_ms` 为空时取默认窗口（最近一小时，总览 C-2）。单位：Unix 毫秒。
     fn history(
         &self,

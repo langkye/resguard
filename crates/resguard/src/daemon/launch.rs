@@ -17,8 +17,9 @@ use resguard_api::{proto::Backend, router::api_router, web};
 use resguard_core::{collector, config, time::now_ms};
 
 use super::{
-    config_file::{self, Source, Unusable},
+    config_file::{self, describe_source, Source, Unusable},
     core::{DaemonCore, Event, Parts},
+    instance::InstanceMeta,
     lock::{self, InstanceLock, LockError},
     paths, serve,
     shared::DaemonShared,
@@ -143,19 +144,34 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
     let program = std::env::current_exe()
         .map_err(|error| StartError::Io(format!("找不到自己的可执行文件路径：{error}")))?;
     let listen = config.api.http_listen.clone();
+    let started_at = now_ms();
     let (mut core, events) = DaemonCore::new(Parts {
         collector: collector::platform(),
         program,
         config,
         config_path: write_to,
-        store_path,
-        now_ms: now_ms(),
+        store_path: store_path.clone(),
+        now_ms: started_at,
     });
     if let Some(bytes) = &initial {
         core.prime_reload(bytes);
     }
     let socket = instance.socket_path().to_path_buf();
-    let shared = DaemonShared::new(core).into_shared();
+    // `GET /api/info` ③ 组的装配事实：这里全部知道，定格一份
+    let meta = InstanceMeta {
+        started_at_ms: started_at,
+        cwd: std::env::current_dir().ok(),
+        runtime_dir: runtime_dir.clone(),
+        runtime_dir_is_fallback: xdg_runtime_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .is_none(),
+        socket: socket.clone(),
+        config_path: config_file.clone(),
+        config_source: describe_source(config_path.is_some(), config_file.as_deref(), env),
+        data_dir: store_path,
+    };
+    let shared = DaemonShared::new(core, meta).into_shared();
     warn_foreign_instances(&socket);
     Ok(Ready {
         shared,

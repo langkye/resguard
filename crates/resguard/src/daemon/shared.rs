@@ -7,27 +7,33 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::watch;
 
+use resguard_api::info::{BuildInfo, RuntimeInfo};
 use resguard_api::proto::{
     ApiError, Backend, CleanupBody, CleanupView, ControlPatch, ControlView, EventDto,
     HistoryPointDto, HttpPatch, HttpView, MemoryPatch, MemoryView, StatusResponse,
 };
 use resguard_api::router::EVENTS_DEFAULT;
+use resguard_core::collector;
 use resguard_core::time::now_ms;
 
 use super::core::{DaemonCore, Event};
+use super::instance::InstanceMeta;
 
 pub struct DaemonShared {
     core: Mutex<DaemonCore>,
     /// HTTP 应有状态的广播。开关或配置改了它，serve 一侧立刻跟着启停，不用等下一拍（Task 32 订阅）。
     http_wanted: watch::Sender<bool>,
+    /// `GET /api/info` ③ 组的装配事实：启动时定格，只读。
+    instance: InstanceMeta,
 }
 
 impl DaemonShared {
-    pub fn new(core: DaemonCore) -> Self {
+    pub fn new(core: DaemonCore, instance: InstanceMeta) -> Self {
         let http_wanted = watch::channel(core.http_wanted()).0;
         Self {
             core: Mutex::new(core),
             http_wanted,
+            instance,
         }
     }
 
@@ -92,6 +98,16 @@ impl Backend for DaemonShared {
         self.lock().status()
     }
 
+    fn info(&self) -> RuntimeInfo {
+        // 只借一次锁取 HTTP 视图；主机信息与装配事实都在锁外取（它们不碰 DaemonCore）
+        let http = self.lock().status().http;
+        RuntimeInfo {
+            build: BuildInfo::current(),
+            host: collector::info::collect(),
+            instance: self.instance.info(&http),
+        }
+    }
+
     fn history(
         &self,
         from_ms: Option<i64>,
@@ -139,15 +155,52 @@ impl Backend for DaemonShared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
     use crate::daemon::testsupport::{idle, kinds, parts, FakeCollector};
     use resguard_api::proto::{HttpPatch, Patch};
+
+    /// 测试用的装配事实：路径都是占位，数值由用例改。
+    fn test_meta() -> InstanceMeta {
+        InstanceMeta {
+            started_at_ms: 0,
+            cwd: None,
+            runtime_dir: PathBuf::from("/run"),
+            runtime_dir_is_fallback: true,
+            socket: PathBuf::from("/run/resguard.sock"),
+            config_path: None,
+            config_source: "内置默认值",
+            data_dir: PathBuf::from("/tmp"),
+        }
+    }
+
+    #[test]
+    fn the_info_endpoint_reports_the_instance_facts() {
+        let collector = FakeCollector::steady(idle());
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
+        let mut meta = test_meta();
+        meta.started_at_ms = 5_000;
+        meta.data_dir = dir.path().join("history.db");
+        let shared = DaemonShared::new(core, meta).into_shared();
+        let info = shared.info();
+        assert_eq!(info.build.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.instance.version, env!("CARGO_PKG_VERSION"));
+        assert!(info.instance.pid > 0);
+        assert_eq!(info.instance.started_at_ms, 5_000);
+        assert_eq!(
+            info.instance.data_dir,
+            dir.path().join("history.db").to_string_lossy()
+        );
+        assert!(info.host.cpu_logical >= 1, "主机信息是采集出来的");
+    }
 
     #[test]
     fn the_serve_side_hears_http_switch_changes_at_once() {
         let collector = FakeCollector::steady(idle());
         let dir = tempfile::tempdir().unwrap();
         let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
-        let shared = DaemonShared::new(core).into_shared();
+        let shared = DaemonShared::new(core, test_meta()).into_shared();
         let mut wanted = shared.http_wanted();
         assert!(
             !*wanted.borrow_and_update(),
@@ -179,7 +232,7 @@ mod tests {
         let collector = FakeCollector::steady(idle());
         let dir = tempfile::tempdir().unwrap();
         let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
-        let shared = DaemonShared::new(core).into_shared();
+        let shared = DaemonShared::new(core, test_meta()).into_shared();
         // 控制回路走拍：拉起 worker 与 holder
         assert_eq!(kinds(&shared.tick(1_000)), ["control", "control"]);
         let status = shared.status();
