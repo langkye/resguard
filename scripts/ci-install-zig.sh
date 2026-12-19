@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 给 CI 装 Zig：取官方发行包，按官方 index.json 里的 sha256 校验后解包，安装目录交给 GITHUB_PATH。
-# 不用 mlugg/setup-zig（勘误 E-98）：它的 v1 不查 index.json，按旧规则 `zig-<os>-<arch>-<版本>`
+# 不用 mlugg/setup-zig：它的 v1 不查 index.json，按旧规则 `zig-<os>-<arch>-<版本>`
 # 自己拼文件名，官方兜底源又是 ziglang.org/builds。0.17.x 的发行包叫 `zig-<arch>-<os>-<版本>`、
 # 放在 /download/<版本>/ 下，所以它取哪个源都是 404。
 #

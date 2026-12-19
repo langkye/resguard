@@ -12,7 +12,7 @@ use axum::routing::get;
 use axum::Router;
 use rust_embed::RustEmbed;
 
-// 计划写成 `crate::api_router`：`api_router` 定义在 `router` 模块里，未在 crate 根重导出（勘误 E-88）
+// `api_router` 定义在 `router` 模块里，未在 crate 根重导出，导入要带模块路径
 use crate::proto::{ApiError, Backend};
 use crate::router::api_router;
 
@@ -41,7 +41,7 @@ async fn index() -> Response {
 
 /// `GET /<文件>`：页面引到的脚本、样式、图表库。路径不合格或文件不存在都是 404。
 async fn asset(Path(path): Path<String>) -> Response {
-    // axum 0.8 的 `{*path}` 捕获不带前导斜杠（计划假设带了，勘误 E-89）；`asset_path` 收的是带斜杠的 URL 路径
+    // axum 0.8 的 `{*path}` 捕获不带前导斜杠，这里补上；`asset_path` 收的是带斜杠的 URL 路径
     match asset_path(&format!("/{path}")) {
         Some(name) => file(name, false),
         None => ApiError::NotFound.into_response(),
@@ -303,7 +303,7 @@ mod tests {
 
     /// 集成测试（`crates/resguard/tests/web.rs`）里 `quoted_paths` 的同一条规则：源码里双引号
     /// 包着的站内路径（`/…` 开头，或 `./…` 换成 `/`）。不是普通路径字符的碎片不收——csv.mjs
-    /// 里有带双引号的正则，按引号劈开会劈出 `/g, '` 这样的碎片（勘误 E-91）。
+    /// 里有带双引号的正则，按引号劈开会劈出 `/g, '` 这样的碎片。
     fn quoted_site_paths(source: &[u8]) -> Vec<String> {
         let text = String::from_utf8_lossy(source);
         let mut paths = Vec::new();
@@ -326,7 +326,7 @@ mod tests {
 
     /// 页面引到的每个站内路径，都必须在嵌入资源里有一字不差的键。不查文件系统、只比
     /// `Web::iter()` 给出的精确键名字符串：大小写不敏感的文件系统会把错的键也解析到对的
-    /// 文件上（E-96：磁盘上是 `uPlot.*`、页面引用 `uplot.*`，macOS 上查得到，
+    /// 文件上（磁盘上是 `uPlot.*`、页面引用 `uplot.*`，macOS 上查得到，
     /// Linux（产品主平台）上就是 404）。
     #[test]
     fn every_path_the_page_quotes_is_an_exact_embedded_key() {

@@ -279,7 +279,7 @@ async fn serve_until_signal(ready: Ready) -> ExitCode {
         let _ = reload_tx.send(());
     });
     // 两个路由（架构说明 §6）：Unix socket 上只有 API；网页连 API 一起走 HTTP
-    // 计划写成 `Arc::clone(shared)`：泛型推断处不做 unsize 强转，还是得经 `shared.clone()`（勘误 E-90）
+    // 这里 `Arc::clone(shared)` 不行：泛型推断处不做 unsize 强转，还是得经 `shared.clone()`
     let backend: Arc<dyn Backend> = shared.clone();
     let unix = serve::serve_unix(socket, api_router(Arc::clone(&backend)));
     tokio::pin!(unix);

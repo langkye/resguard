@@ -311,7 +311,7 @@ mod tests {
     }
 
     // 整机滴答（HOST_CPU_LOAD_INFO）在安静时段约 1 Hz 成批推进：本机实测读数可冻结
-    // 约 1 s，120 ms 固定间隔有约 2/3 概率落在同一批内得到零增量（勘误 E-92）。改为
+    // 约 1 s，120 ms 固定间隔有约 2/3 概率落在同一批内得到零增量。改为
     // 轮询等待滴答相对基准真实变化后再采第二拍；上限兜底，超时仍按原断言判定。
     const TICK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2);
     const TICK_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);

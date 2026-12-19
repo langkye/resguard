@@ -31,5 +31,5 @@ libc = { workspace = true }
 [dev-dependencies]
 tempfile = "3"
 libc = { workspace = true }
-# 测试辅助按符号宽度跳过宽字符续格（勘误 E-77）
+# 测试辅助按符号宽度跳过宽字符续格
 unicode-width = "0.2"
