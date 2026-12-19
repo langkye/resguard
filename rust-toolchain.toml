@@ -1,0 +1,7 @@
+# 全仓库统一钉定工具链：CI 各作业与本机开发使用同一 rustc/cargo 版本，保证产物可复现。
+# 组件写在这里而不是只写在工作流里：rustup 按本文件自动安装工具链时会一并装齐，
+# 不依赖运行器的默认 profile。musl 两个 target 仍由 scripts/build-static.sh 按需 rustup target add。
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
