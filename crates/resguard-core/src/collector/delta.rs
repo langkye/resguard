@@ -160,6 +160,17 @@ mod tests {
     }
 
     #[test]
+    fn second_reading_equals_the_interval_truth_for_a_full_core_second() {
+        // 勘误 E-150 的单位口径：macOS 采集器修后传入的是 Mach tick（125/3 ns/tick），
+        // 一个 worker 满烧 1 秒 = 24_000_000 tick。第二拍读数必须恰为满核的整机占比 100/14。
+        let unit_ms = (125.0 / 3.0) * 1e-6;
+        let mut delta = ProcDelta::default();
+        assert_eq!(delta.push(9, 0, unit_ms, 0, 14), None);
+        let percent = delta.push(9, 24_000_000, unit_ms, 1_000, 14).unwrap();
+        assert!(close(percent, 100.0 / 14.0), "{percent}");
+    }
+
+    #[test]
     fn a_forgotten_pid_starts_over_from_a_new_baseline() {
         let mut delta = ProcDelta::default();
         delta.push(7, 100, 10.0, 0, 1);

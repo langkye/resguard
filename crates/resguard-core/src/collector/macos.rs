@@ -16,8 +16,24 @@ use super::proc::CpuTimes;
 use super::{Collector, ProcIds, SampleResult};
 use crate::model::Snapshot;
 
-/// `proc_pid_rusage` 的时间单位是纳秒：1 ns = 0.000001 ms。
+/// `proc_pid_rusage` 的时间单位是 Mach 绝对时间 tick，不是文档口径的纳秒：Apple Silicon 上
+/// 1 tick = numer/denom ns（本机实测 125/3 ≈ 41.67 ns），Intel 上 timebase 为 1/1 时恰好等于
+/// 1 ns。毫秒换算必须走 `mach_timebase_info`，写死纳秒会把自贡献低估数十倍
+/// （勘误 E-150：0↔max_workers 硬切换振荡的根因）。
+/// 读不到有效 timebase 时记为 0，由采样路径显式报告失败，避免静默退回错误单位。
 const NS_TO_MS: f64 = 0.000_001;
+
+/// `proc_pid_rusage` 的一个时间单位对应的毫秒数（`mach_timebase_info` 换算）。
+fn rusage_unit_ms() -> f64 {
+    let mut tb = mach2::mach_time::mach_timebase_info_data_t { numer: 0, denom: 0 };
+    // SAFETY: 传入的缓冲区与该类型匹配；调用只读系统 timebase 常量。
+    let kr = unsafe { mach2::mach_time::mach_timebase_info(&mut tb) };
+    if kr == KERN_SUCCESS && tb.numer > 0 && tb.denom > 0 {
+        (tb.numer as f64 / tb.denom as f64) * NS_TO_MS
+    } else {
+        0.0
+    }
+}
 /// `host_statistics` 的 flavor（mach/host_info.h）。mach2 0.8 未导出，按 SDK 头文件写值。
 const HOST_CPU_LOAD_INFO: libc::c_int = 3;
 /// `cpu_ticks` 的槽位数（mach/machine.h 的 CPU_STATE_MAX = 4）。
@@ -71,6 +87,8 @@ pub struct MacCollector {
     ticks: TickUnwrap,
     ncpu: usize,
     page_size: u64,
+    /// `proc_pid_rusage` 时间单位的毫秒数：构造时读一次 timebase（勘误 E-150）。
+    rusage_unit_ms: f64,
 }
 
 impl MacCollector {
@@ -85,6 +103,7 @@ impl MacCollector {
             ticks: TickUnwrap::default(),
             ncpu,
             page_size,
+            rusage_unit_ms: rusage_unit_ms(),
         }
     }
 }
@@ -117,6 +136,9 @@ impl Collector for MacCollector {
 
 impl MacCollector {
     fn sample_inner(&mut self, procs: &ProcIds, now_ms: i64) -> Result<SampleResult, String> {
+        if self.rusage_unit_ms <= 0.0 {
+            return Err("mach_timebase_info 失败或返回无效比例".into());
+        }
         let raw = host_cpu_load().ok_or("host_statistics(HOST_CPU_LOAD_INFO) 失败")?;
         let ext = self.ticks.push(raw);
         let aggregate = CpuTimes {
@@ -138,19 +160,19 @@ impl MacCollector {
             .retain(procs.workers.iter().copied().chain(procs.holder));
         let mut load_worker = 0.0;
         for pid in &procs.workers {
-            if let Some((cpu_ns, _)) = proc_rusage(*pid) {
+            if let Some((cpu_ticks, _)) = proc_rusage(*pid) {
                 load_worker += self
                     .procs
-                    .push(*pid, cpu_ns, NS_TO_MS, now_ms, self.ncpu)
+                    .push(*pid, cpu_ticks, self.rusage_unit_ms, now_ms, self.ncpu)
                     .unwrap_or(0.0);
             }
         }
         let mut load_holder = 0.0;
         if let Some(pid) = procs.holder {
-            if let Some((cpu_ns, _)) = proc_rusage(pid) {
+            if let Some((cpu_ticks, _)) = proc_rusage(pid) {
                 load_holder = self
                     .procs
-                    .push(pid, cpu_ns, NS_TO_MS, now_ms, self.ncpu)
+                    .push(pid, cpu_ticks, self.rusage_unit_ms, now_ms, self.ncpu)
                     .unwrap_or(0.0);
             }
         }
@@ -256,7 +278,7 @@ fn load_average() -> Option<(f32, f32, f32)> {
     Some((v[0] as f32, v[1] as f32, v[2] as f32))
 }
 
-/// (累计 CPU 纳秒, 驻留字节)。进程已退出时返回 `None`。
+/// (累计 CPU 时间——Mach tick 单位，见 `rusage_unit_ms`，驻留字节)。进程已退出时返回 `None`。
 fn proc_rusage(pid: u32) -> Option<(u64, u64)> {
     let mut ri: libc::rusage_info_v2 = unsafe { std::mem::zeroed() }; // SAFETY: 纯数据结构
                                                                       // SAFETY: 缓冲区长度与 flavor 匹配。
@@ -331,5 +353,118 @@ mod tests {
         );
         let ext = unwrap.push([5, 11, 20, 30]);
         assert_eq!(ext, [10, 1, 0, 0], "延伸后的计数单调递增");
+    }
+
+    /// `ps -o time=` 的 `M:SS.cc`（或 `H:MM:SS.cc`）解析成毫秒。解析不了返回 `None`。
+    fn ps_cputime_ms(output: &str) -> Option<u64> {
+        let text = output.trim();
+        let (clock, centis) = text.split_once('.')?;
+        let centis: u64 = centis.parse().ok()?;
+        let mut total_ms = centis * 10;
+        let mut factor = 1_000u64;
+        for part in clock.rsplit(':') {
+            total_ms += part.parse::<u64>().ok()? * factor;
+            factor *= 60;
+        }
+        Some(total_ms)
+    }
+
+    /// 用 wall 时钟毫秒当采样时间戳。
+    fn wall_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    }
+
+    /// 断言或外部命令失败时也回收 burner，不能让失败的测试留下满烧进程。
+    struct Burner(std::process::Child);
+
+    impl Drop for Burner {
+        fn drop(&mut self) {
+            if let Err(error) = self.0.kill() {
+                eprintln!("清理 burner 失败：{error}");
+            }
+            if let Err(error) = self.0.wait() {
+                eprintln!("回收 burner 失败：{error}");
+            }
+        }
+    }
+
+    fn child_cpu_ms(pid: u32) -> u64 {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "time=", "-p", &pid.to_string()])
+            .output()
+            .expect("执行 ps 失败");
+        assert!(output.status.success(), "ps 查询失败：{output:?}");
+        ps_cputime_ms(&String::from_utf8_lossy(&output.stdout)).expect("ps 读不出 cputime")
+    }
+
+    /// 勘误 E-150 的对账测试：子进程满烧 0.5 秒后暂停，其区间真值由 `ps -o time=`
+    /// 独立测得；采集器的 `load_worker` 必须达到真值的一半以上。
+    /// 修复前（tick 被当纳秒）只有真值的 1/41.67，此测试必红。
+    #[test]
+    fn a_spinning_child_is_accounted_close_to_its_true_cpu() {
+        use std::process::{Command, Stdio};
+        let child = Burner(
+            Command::new("yes")
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("拉不起 burner 子进程"),
+        );
+        let mut c = MacCollector::new();
+        let procs = ProcIds {
+            workers: vec![child.0.id()],
+            holder: None,
+        };
+        let t0 = wall_ms();
+        c.sample(&procs, t0);
+        let baseline = host_cpu_load();
+        let ps0 = child_cpu_ms(child.0.id());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // SAFETY: 只暂停本测试创建且尚未回收的子进程；Drop 随后 SIGKILL 并 wait。
+        assert_eq!(unsafe { libc::kill(child.0.id() as i32, libc::SIGSTOP) }, 0);
+        // 整机 tick 可能按约 1 Hz 成批推进；等待时 burner 已暂停，不延长加载时间。
+        wait_for_host_tick_change(baseline);
+        let t1 = wall_ms();
+        let SampleResult::Data(s) = c.sample(&procs, t1) else {
+            panic!("整机 tick 推进后第二拍应产出数据");
+        };
+        let ps1 = child_cpu_ms(child.0.id());
+        drop(child);
+        let truth = (ps1 - ps0) as f32 / (t1 - t0) as f32 * 100.0 / c.ncpu() as f32;
+        assert!(truth > 0.0, "burner 没有实际消耗 CPU，不能验证单位");
+        assert!(
+            s.load_worker >= truth * 0.5,
+            "load_worker {} 远低于 ps 真值 {}（是否又把 tick 当了纳秒？）",
+            s.load_worker,
+            truth
+        );
+        assert!(
+            s.load_worker <= truth * 2.0,
+            "load_worker {} 超出真值 {} 两倍",
+            s.load_worker,
+            truth
+        );
+    }
+
+    #[test]
+    fn an_unavailable_timebase_fails_sampling_instead_of_assuming_nanoseconds() {
+        let mut collector = MacCollector::new();
+        collector.rusage_unit_ms = 0.0;
+        assert!(matches!(
+            collector.sample(&ProcIds::default(), 1_000),
+            SampleResult::Failed(message) if message.contains("mach_timebase_info")
+        ));
+    }
+
+    #[test]
+    fn the_rusage_unit_is_the_mach_timebase() {
+        // timebase 换算与平台一致：Intel 上 1 tick = 1 ns（= NS_TO_MS），
+        // Apple Silicon 上 125/3 ns ≈ 41.67 × NS_TO_MS。物理上 tick 不小于 1 ns，
+        // 也不太可能超过 1 µs——按这两个界卡，不写死平台。
+        let unit = rusage_unit_ms();
+        assert!(unit >= NS_TO_MS, "tick 不可能小于 1 ns：{unit}");
+        assert!(unit <= NS_TO_MS * 1000.0, "换算系数异常放大：{unit}");
     }
 }
