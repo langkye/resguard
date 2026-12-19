@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { formatTime } from "../model.mjs";
 import {
   chips,
+  configControlText,
   cpuBand,
   cpuLegend,
   cpuTable,
@@ -465,4 +466,25 @@ test("lockPageScroll locks the page and pads for the disappearing scrollbar", as
   const odd = fakeRoot(1010);
   lockPageScroll(odd, 1000);
   assert.equal(odd.style.paddingRight, "0px", "下限是 0");
+});
+
+test("configControlText names the source level, the path and the runtime-copy note", () => {
+  const path = "/repo/conf/resguard.toml";
+  assert.equal(configControlText({ config_path: path, config_source: "项目级" }), `项目级 ${path}`);
+  assert.equal(configControlText({ config_path: path, config_source: "用户级" }), `用户级 ${path}`);
+  assert.equal(configControlText({ config_path: path, config_source: "系统级" }), `系统级 ${path}`);
+  assert.equal(
+    configControlText({ config_path: "/tmp/x.toml", config_source: "--config 指定" }),
+    "--config 指定 /tmp/x.toml",
+  );
+  // 运行时副本附「删副本」注记：想重置就删掉它重启
+  assert.equal(
+    configControlText({ config_path: "/repo/conf/resguard.runtime.toml", config_source: "项目级运行时副本" }),
+    "项目级运行时副本 /repo/conf/resguard.runtime.toml；删掉副本并重启，回到仓库默认值",
+  );
+  assert.equal(configControlText({ config_path: null, config_source: "内置默认值" }), "没有配置文件：全部取内置默认值");
+  // 认不得的性质原样写；缺性质说未知；还没有实例是破折号
+  assert.equal(configControlText({ config_path: path, config_source: "mystery" }), `mystery ${path}`);
+  assert.equal(configControlText({ config_path: path }), `未知 ${path}`);
+  assert.equal(configControlText(null), "—");
 });

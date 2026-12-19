@@ -93,6 +93,16 @@ export function httpControlText(http) {
   return `HTTP 服务${state}，监听 ${http.listen}`;
 }
 
+/** 设置弹窗「配置来源」块的一句话：性质与路径，来自 `/api/info` 的实例段（与运行时信息
+ * 弹窗同一份）。运行时副本附「删副本」注记；没有配置文件时明说。认不得的性质原样写。 */
+export function configControlText(instance) {
+  if (!instance) return "—";
+  const source = instance.config_source || "未知";
+  if (instance.config_path == null) return "没有配置文件：全部取内置默认值";
+  const note = source === "项目级运行时副本" ? "；删掉副本并重启，回到仓库默认值" : "";
+  return `${source} ${instance.config_path}${note}`;
+}
+
 /** 计划状态；使用完整本地日期，跨日窗口也能分清。 */
 export function scheduleControlText(schedule) {
   if (!schedule) return "未配置运行计划，请先编辑配置文件";

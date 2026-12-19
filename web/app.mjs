@@ -13,6 +13,7 @@ import { DEFAULT_WINDOW, WINDOWS, cpuRows, formatPercent, memoryRows, nextTarget
 import { loadPrefs, savePrefs } from "./prefs.mjs";
 import {
   chips,
+  configControlText,
   cpuBand,
   cpuLegend,
   cpuTable,
@@ -409,6 +410,9 @@ function toggleTable(kind) {
   renderHistory();
 }
 
+/** 配置来源块每次打开只读一次；重新打开只接收这一次的应答，避免较慢的旧请求覆盖新内容。 */
+const configRequests = latestRequests();
+
 /** 设置弹窗的接线：入口点开；Esc、点遮罩、「关闭」都能收掉。焦点进出交给 dialog 元素：
  * 打开时进弹窗，关闭时浏览器把焦点还给触发按钮。仪表盘在弹窗开着时照常刷新。 */
 function bindSettingsModal() {
@@ -416,6 +420,20 @@ function bindSettingsModal() {
   byId("show-settings").addEventListener("click", () => {
     lockPageScroll(document.documentElement, window.innerWidth);
     modal.showModal();
+    // 生效配置的来源（/api/info 的实例段）：旧守护进程没有这个接口（404）时说明版本过旧，
+    // 其余功能不受影响——与运行时信息弹窗的降级同口径
+    configRequests.send(
+      getInfo,
+      (info) => {
+        byId("config-state").textContent = configControlText(info?.instance ?? null);
+      },
+      (error) => {
+        byId("config-state").textContent =
+          error.status === 404
+            ? "守护进程版本过旧，取不到配置来源"
+            : `取运行时信息失败：${error.message}`;
+      },
+    );
   });
   byId("settings-close").addEventListener("click", () => modal.close());
   // 点在弹窗内容之外（::backdrop 上）也当关闭：这样的点击事件落在 dialog 元素自己身上

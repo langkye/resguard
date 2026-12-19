@@ -136,6 +136,12 @@
         </div>
         <p class="warning">关闭后本页面与 API 都不可达，恢复需在机器上执行 resguard http on</p>
       </section>
+
+      <!-- 生效配置的来源：与运行时信息弹窗同一个接口（/api/info 的实例段），打开弹窗时取一次 -->
+      <section class="panel" aria-labelledby="config-group-title">
+        <h2 id="config-group-title">配置来源</h2>
+        <p id="config-state" class="control-state">—</p>
+      </section>
     </div>
   </dialog>
 
