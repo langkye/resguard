@@ -128,7 +128,6 @@ resguard -v                          # 一行版本号（--version 同义）
 resguard -V                          # 完整运行时信息（--info 同义）：只读，守护进程没在运行也照常输出
 resguard daemon [--config PATH]     # 守护进程，前台运行，交给 systemd
 resguard tui                         # 终端面板
-resguard tui --info                  # 同 -V（tui -V 同义）：打印后退出，不进面板、无需终端
 resguard status [--json]             # 一次性查询，适合脚本
 resguard http on|off                 # 开关 HTTP 服务
 resguard schedule on|off             # 开关运行计划
@@ -146,8 +145,6 @@ resguard worker --role cpu|mem       # 内部使用：负载子进程
 - **实例（守护进程）**：守护进程的版本、PID、启动时间、工作目录、运行时目录、Socket、生效配置文件、HTTP 面板状态、数据目录，末尾附一条连上该实例的 `resguard tui` 命令
 
 版本与主机两组本机就能取到，始终打印；实例组如实写明状态——守护进程没在运行时显示「未运行」与尝试过的 socket 路径，旧版本守护进程没有这个接口（404）时显示「守护进程版本过旧，不支持运行时信息接口」。两种情况都照常退出 0，把输出整段贴进 issue 就够排查环境。守护进程版本与本命令不同时另有一行「可能是升级后没有重启」的提示。
-
-`resguard tui --info`（`tui -V` 同义）输出与 `-V` 完全相同：打印后退出，不进终端面板、无需 TTY。
 
 网页面板页头的「运行时信息」按钮在「设置」旁边：点开是同样三组的快照弹窗，每次打开取一次，不自动刷新。
 

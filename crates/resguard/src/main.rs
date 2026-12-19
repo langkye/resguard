@@ -19,8 +19,7 @@ fn main() -> ExitCode {
     }
     match cli.command {
         Some(Command::Daemon { config }) => launch::daemon(config),
-        Some(Command::Tui { info: false }) => tui::run(xdg_runtime_dir.as_deref()),
-        Some(Command::Tui { info: true }) => commands::info(xdg_runtime_dir.as_deref()),
+        Some(Command::Tui) => tui::run(xdg_runtime_dir.as_deref()),
         Some(Command::Status { json }) => commands::status(json, xdg_runtime_dir.as_deref()),
         Some(Command::Http { state }) => commands::http(state, xdg_runtime_dir.as_deref()),
         Some(Command::Schedule { state }) => commands::schedule(state, xdg_runtime_dir.as_deref()),

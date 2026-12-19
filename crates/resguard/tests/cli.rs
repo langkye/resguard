@@ -58,27 +58,6 @@ fn full_info_prints_and_exits_zero_without_a_daemon() {
 }
 
 #[test]
-fn tui_info_matches_the_global_v_output() {
-    if !fallback_socket_is_free() {
-        eprintln!("跳过：/run/resguard.sock 上有实例在运行");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let (v_code, v_out, _v_err) = run(&["-V"], Some(dir.path()));
-    let (t_code, t_out, t_err) = run(&["tui", "--info"], Some(dir.path()));
-    assert_eq!(v_code, 0);
-    assert_eq!(t_code, 0, "{t_err}");
-    assert_eq!(
-        v_out, t_out,
-        "`resguard tui --info` 与 `resguard -V` 逐字相同"
-    );
-    // `tui -V` 是同一条路
-    let (tv_code, tv_out, _) = run(&["tui", "-V"], Some(dir.path()));
-    assert_eq!(tv_code, 0);
-    assert_eq!(tv_out, v_out);
-}
-
-#[test]
 fn giving_both_v_and_v_is_a_usage_error() {
     let (code, stdout, stderr) = run(&["-v", "-V"], None);
     assert_eq!(code, 2, "用法错误退出码 2");
@@ -101,7 +80,11 @@ fn help_lists_the_new_flags() {
     assert!(stdout.contains("-v, --version"), "{stdout}");
     assert!(stdout.contains("-V, --info"), "{stdout}");
     let (_, tui_help, _) = run(&["tui", "--help"], None);
-    assert!(tui_help.contains("-V, --info"), "{tui_help}");
+    assert!(
+        !tui_help.contains("--info"),
+        "tui 不应有全局信息参数：{tui_help}"
+    );
+    assert!(!tui_help.contains("-V"), "tui 不应有 -V 参数：{tui_help}");
 }
 
 #[test]

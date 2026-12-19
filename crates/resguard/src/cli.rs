@@ -53,11 +53,7 @@ pub enum Command {
         config: Option<PathBuf>,
     },
     /// 终端面板：趋势图、各核负载、事件，可启停与调目标
-    Tui {
-        /// 打印完整运行时信息后退出，不进入面板（与 `resguard -V` 相同）
-        #[arg(short = 'V', long = "info")]
-        info: bool,
-    },
+    Tui,
     /// 一次性查询状态，适合脚本
     Status {
         /// 以 JSON 输出
@@ -167,17 +163,6 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.use_stderr());
-    }
-
-    #[test]
-    fn the_tui_subcommand_takes_the_info_flag() {
-        let cli = Cli::try_parse_from(["resguard", "tui", "--info"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Tui { info: true })));
-        let cli = Cli::try_parse_from(["resguard", "tui", "-V"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Tui { info: true })));
-        // 不带参数仍是普通面板
-        let cli = Cli::try_parse_from(["resguard", "tui"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Tui { info: false })));
     }
 
     #[test]

@@ -128,7 +128,7 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 已实现并可用：
 
 - `resguard daemon`（以及内部子命令 `resguard worker`）、Unix socket 与 HTTP 的九个 API 端点
-- 命令行 `resguard status`、`resguard http on|off`、`resguard memory on|off|target PERCENT`、`resguard schedule on|off`、`resguard cleanup`；运行时信息 `resguard -V`（`resguard -v` 一行版本；`resguard tui --info` 同义且无需 TTY，守护进程未运行时实例段如实标注）；TUI `resguard tui`（`p` 键切换计划）；网页面板与 `GET /`
+- 命令行 `resguard status`、`resguard http on|off`、`resguard memory on|off|target PERCENT`、`resguard schedule on|off`、`resguard cleanup`；运行时信息 `resguard -V`（`resguard -v` 一行版本，守护进程未运行时实例段如实标注）；TUI `resguard tui`（`p` 键切换计划）；网页面板与 `GET /`
 - 单条运行计划（固定速率 / cron / 一次性时刻 + 窗口时长）、完整热重载；配置和语义见 [README 的运行计划](../README.md#运行计划)
 - 配置热重载（SIGHUP 与文件监听）、SQLite 存储、自动清理
 - systemd 单元文件 `packaging/resguard.service`（已在真装 systemd 的容器里按真实安装路径逐项检查）

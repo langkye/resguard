@@ -130,7 +130,6 @@ resguard -v                          # one-line version (--version)
 resguard -V                          # full read-only runtime info (--info); works even with the daemon down
 resguard daemon [--config PATH]      # the daemon, runs in the foreground
 resguard tui                         # terminal panel
-resguard tui --info                  # same as -V (alias tui -V): prints and exits, no TTY needed
 resguard status [--json]             # one-shot query, script-friendly
 resguard http on|off                 # toggle the HTTP service
 resguard schedule on|off             # toggle the run schedule
@@ -148,8 +147,6 @@ resguard worker --role cpu|mem       # internal: load child process
 - **Instance (daemon)**: the daemon's version, PID, start time, working directory, runtime directory, socket, effective config file, HTTP panel state, and data directory, plus a ready-to-run `resguard tui` command that connects to the instance
 
 Build and host are collected locally and always print. The instance group states its status honestly: "not running" with the socket paths it tried when the daemon is unreachable, and "daemon too old for the runtime-info endpoint" when an older daemon answers 404. Either way the command still exits 0 — paste the whole output into an issue. A version mismatch between daemon and CLI adds a "you may have upgraded without restarting" note.
-
-`resguard tui --info` (alias `tui -V`) prints exactly the same output as `-V` and exits — no terminal panel, no TTY required.
 
 The web panel header has a "Runtime info" button next to "Settings": it opens a dialog with the same three groups as a snapshot, fetched once per open, no auto-refresh.
 
