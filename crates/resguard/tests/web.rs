@@ -136,3 +136,41 @@ fn every_file_the_page_reaches_for_is_served_over_http() {
     let api = http_request(&listen, "GET", "/api/status").expect("有应答");
     assert_eq!(api.status, 200);
 }
+
+/// 标签页图标按 design 源文件的字节原样给出：ico 兜底与两张 png，各自的 Content-Type
+/// 与正文都对得上源文件（`web/` 里的是拷贝，源在 `design/logo/final/favicon/`）。
+#[test]
+fn favicon_paths_serve_the_source_bytes_with_icon_types() {
+    let listen = free_address();
+    let daemon = Daemon::start_with_http(QUIET, &listen);
+    let output = run(&daemon.root, &["http", "on"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for (path, content_type, source) in [
+        (
+            "/favicon.ico",
+            "image/x-icon",
+            include_bytes!("../../../design/logo/final/favicon/favicon.ico").as_slice(),
+        ),
+        (
+            "/favicon-16.png",
+            "image/png",
+            include_bytes!("../../../design/logo/final/favicon/favicon-16.png").as_slice(),
+        ),
+        (
+            "/favicon-32.png",
+            "image/png",
+            include_bytes!("../../../design/logo/final/favicon/favicon-32.png").as_slice(),
+        ),
+    ] {
+        let message =
+            http_request(&listen, "GET", path).unwrap_or_else(|| panic!("{path} 没有应答"));
+        assert_eq!(message.status, 200, "{path}");
+        assert_eq!(message.header("content-type"), Some(content_type), "{path}");
+        assert_eq!(message.body, source, "{path} 的字节与 design 源文件不一致");
+    }
+}

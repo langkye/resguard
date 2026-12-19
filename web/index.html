@@ -6,8 +6,10 @@
   <!-- 浅色与暗色都支持：输入框之类的原生控件跟着系统走 -->
   <meta name="color-scheme" content="light dark">
   <title>ResGuard</title>
-  <!-- 空图标：浏览器不会再去找 /favicon.ico -->
-  <link rel="icon" href="data:,">
+  <!-- 标签页图标：ico 兜底（里面装着 16 与 32 两档），两张 png 给认 type 的浏览器直接挑 -->
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="stylesheet" href="/vendor/uplot.min.css">
   <link rel="stylesheet" href="/style.css">
   <!-- uPlot 是普通脚本（它没有 export），要排在模块前面：模块一启动就要用 window.uPlot -->

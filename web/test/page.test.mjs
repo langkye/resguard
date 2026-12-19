@@ -33,8 +33,25 @@ test("the page carries no inline script or style: the strict CSP would block the
 
 test("the page asks only for files that exist, with uplot ahead of the module", () => {
   const urls = [...page.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(([, url]) => url);
-  assert.deepEqual(urls, ["/vendor/uplot.min.css", "/style.css", "/vendor/uplot.iife.min.js", "/app.mjs"]);
+  assert.deepEqual(urls, [
+    "/favicon.ico",
+    "/favicon-16.png",
+    "/favicon-32.png",
+    "/vendor/uplot.min.css",
+    "/style.css",
+    "/vendor/uplot.iife.min.js",
+    "/app.mjs",
+  ]);
   for (const url of urls) assert.ok(existsSync(new URL(`..${url}`, import.meta.url)), `${url} 不存在`);
+});
+
+test("the head points the browser at real favicons: ico fallback plus both png sizes", () => {
+  const head = page.slice(0, page.indexOf("</head>"));
+  // 旧页面的空图标占位（`data:,`）已由三份真图标接替
+  assert.equal(page.includes('href="data:,"'), false, "空图标占位已经退场");
+  assert.match(head, /<link rel="icon" href="\/favicon\.ico" sizes="any">/, "ico 兜底要在 head 里");
+  assert.match(head, /<link rel="icon" type="image\/png" sizes="16x16" href="\/favicon-16\.png">/);
+  assert.match(head, /<link rel="icon" type="image\/png" sizes="32x32" href="\/favicon-32\.png">/);
 });
 
 test("dashboard order: tiles, cores, cpu, memory, events", () => {

@@ -17,8 +17,9 @@ use crate::proto::{ApiError, Backend};
 use crate::router::api_router;
 
 /// 响应头 `Content-Security-Policy` 的值。页面不带内联脚本与内联样式（Task 42 的测试守着），
-/// 所以可以一律禁止：脚本与样式只认本站，接口只连本站，不嵌进别人的页面，也不提交表单。
-pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// 所以可以一律禁止：脚本与样式只认本站，接口只连本站，图也只认本站（标签页图标是站内文件，
+/// 早先给空图标占位放行的 `data:` 已随它退场），不嵌进别人的页面，也不提交表单。
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// `web/` 目录。相对路径从本 crate 的根算起。
 #[derive(RustEmbed)]
