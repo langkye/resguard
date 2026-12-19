@@ -37,10 +37,7 @@ fn the_socket_endpoint_answers_the_instance_facts() {
     );
     assert!(!info.instance.runtime_dir_is_fallback);
     assert_eq!(info.instance.socket_path, daemon.socket.to_string_lossy());
-    assert_eq!(
-        info.instance.data_dir,
-        daemon.root.join("history.db").to_string_lossy()
-    );
+    assert_eq!(info.instance.data_dir, daemon.root.to_string_lossy());
     assert!(!info.instance.http.enabled, "夹具把 HTTP 关着");
     // ② 主机不变量（不依赖本机网卡情况）
     assert!(info.host.cpu_logical >= 1);

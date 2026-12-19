@@ -238,7 +238,7 @@ mod tests {
                 socket: dir.path().join("resguard.sock"),
                 config_path: None,
                 config_source: "内置默认值",
-                data_dir: dir.path().join("history.db"),
+                data_dir: dir.path().to_path_buf(),
             };
             Self {
                 shared: DaemonShared::new(core, instance).into_shared(),

@@ -169,7 +169,7 @@ fn start(config_path: Option<&Path>, env: &config_file::Env) -> Result<Ready, St
         socket: socket.clone(),
         config_path: config_file.clone(),
         config_source: describe_source(config_path.is_some(), config_file.as_deref(), env),
-        data_dir: store_path,
+        data_dir: store_path.parent().unwrap_or(&store_path).to_path_buf(),
     };
     let shared = DaemonShared::new(core, meta).into_shared();
     warn_foreign_instances(&socket);

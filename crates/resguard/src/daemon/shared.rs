@@ -181,17 +181,14 @@ mod tests {
         let (core, _) = DaemonCore::new(parts(&collector, dir.path()));
         let mut meta = test_meta();
         meta.started_at_ms = 5_000;
-        meta.data_dir = dir.path().join("history.db");
+        meta.data_dir = dir.path().to_path_buf();
         let shared = DaemonShared::new(core, meta).into_shared();
         let info = shared.info();
         assert_eq!(info.build.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(info.instance.version, env!("CARGO_PKG_VERSION"));
         assert!(info.instance.pid > 0);
         assert_eq!(info.instance.started_at_ms, 5_000);
-        assert_eq!(
-            info.instance.data_dir,
-            dir.path().join("history.db").to_string_lossy()
-        );
+        assert_eq!(info.instance.data_dir, dir.path().to_string_lossy());
         assert!(info.host.cpu_logical >= 1, "主机信息是采集出来的");
     }
 

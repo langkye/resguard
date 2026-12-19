@@ -185,12 +185,26 @@ fn http_line(http: &resguard_api::proto::HttpView) -> String {
     text
 }
 
+fn shell_quote(value: &str) -> String {
+    if value
+        .chars()
+        .all(|char| char.is_ascii_alphanumeric() || "_./:@%+=,-".contains(char))
+    {
+        value.to_owned()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
 /// 给用户的一句怎么进这个实例的 TUI：回退目录不用带环境变量前缀。
 fn connect_command(info: &InstanceInfo) -> String {
     if info.runtime_dir_is_fallback {
         "resguard tui".to_owned()
     } else {
-        format!("XDG_RUNTIME_DIR={} resguard tui", info.runtime_dir)
+        format!(
+            "XDG_RUNTIME_DIR={} resguard tui",
+            shell_quote(&info.runtime_dir)
+        )
     }
 }
 
@@ -357,6 +371,17 @@ mod tests {
         assert!(
             text.contains("连接命令: resguard tui") && !text.contains("XDG_RUNTIME_DIR="),
             "回退目录不带环境变量前缀：{text}"
+        );
+    }
+
+    #[test]
+    fn the_connect_command_quotes_a_runtime_dir_that_needs_shell_quoting() {
+        let mut instance = fixture_instance();
+        instance.runtime_dir = "/tmp/rare dir".into();
+        let text = info_text(&fixture_build(), &fixture_host(), &Ok(instance));
+        assert!(
+            text.contains("连接命令: XDG_RUNTIME_DIR='/tmp/rare dir' resguard tui"),
+            "{text}"
         );
     }
 
