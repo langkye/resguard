@@ -206,6 +206,34 @@ pub mod limits {
     pub const SCHEDULE_DURATION: (i64, i64) = (1_000, 7 * 86_400_000);
 }
 
+/// CPU 目标对死区的合法性：必须严格落在死区窗口里（`validate` 现行的 cross-field 规则）。
+pub fn cpu_target_valid(target: f32, deadband: f32) -> bool {
+    target > deadband && target < 100.0 - deadband
+}
+
+/// 内存目标对安全底线与预留的合法性（`validate` 现行的 cross-field 规则）。
+pub fn memory_target_valid(target: f32, safety_floor_percent: f32) -> bool {
+    target + safety_floor_percent + MEMORY_HEADROOM_PERCENT <= 100.0
+}
+
+/// CPU 目标步进的整数边界：区间内每个整数都能过 `validate` 与软上限检查，区间外都不能。
+/// `max_target_cpu` 是以配置文件为锚的生效软上限（与 `ControlSection::ensure_target_within_cap`
+/// 同一个锚）：上界取「死区允许的最大整数」与「软上限允许的最大整数」的较小者。只对
+/// `validate` 限定过的输入（deadband、上限都在各自 limits 内）有意义。
+pub fn cpu_target_step_bounds(deadband: f32, max_target_cpu: f32) -> (u32, u32) {
+    let low = 1u32.max(deadband.floor() as u32 + 1);
+    let high = 99u32
+        .min((100.0 - deadband).ceil() as u32 - 1)
+        .min(max_target_cpu.floor() as u32);
+    (low, high)
+}
+
+/// 内存目标步进的整数边界，同上；内存目标没有软上限。
+pub fn memory_target_step_bounds(safety_floor_percent: f32) -> (u32, u32) {
+    let high = 99u32.min((100.0 - MEMORY_HEADROOM_PERCENT - safety_floor_percent).floor() as u32);
+    (1, high)
+}
+
 /// 解析并校验一段 TOML 文本。
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let cfg: Config = toml::from_str(text).map_err(|e| ConfigError {
@@ -236,7 +264,7 @@ pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
     c.ensure_target_within_cap(c.target_cpu)?;
     in_range("control.deadband", c.deadband, limits::DEADBAND)?;
     // 跨字段：死区上下界必须落在 0–100 内
-    if c.deadband >= c.target_cpu.min(100.0 - c.target_cpu) {
+    if !cpu_target_valid(c.target_cpu, c.deadband) {
         return Err(ConfigError {
             field: "control.deadband".into(),
             message: format!(
@@ -274,7 +302,7 @@ pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
         limits::SAFETY_FLOOR_PERCENT,
     )?;
     // 跨字段：内存到达目标时不能贴近安全底线
-    if m.target_percent + m.safety_floor_percent + MEMORY_HEADROOM_PERCENT > 100.0 {
+    if !memory_target_valid(m.target_percent, m.safety_floor_percent) {
         return Err(ConfigError {
             field: "memory.target_percent".into(),
             message: format!(
@@ -820,6 +848,66 @@ http_listen = "127.0.0.1:7788"
         assert!(e.message.contains("unknown field"), "{e}");
         let e = err("[[schedule]]\nevery = \"2h\"\ntier_mem_enabled = true\n");
         assert!(e.message.contains("unknown field"), "{e}");
+    }
+
+    #[test]
+    fn the_predicates_reject_the_window_edges() {
+        assert!(cpu_target_valid(6.0, 5.0));
+        assert!(cpu_target_valid(94.0, 5.0));
+        assert!(!cpu_target_valid(5.0, 5.0));
+        assert!(!cpu_target_valid(95.0, 5.0));
+        assert!(memory_target_valid(80.0, 12.0));
+        assert!(!memory_target_valid(80.5, 12.0));
+        assert!(memory_target_valid(1.0, 50.0));
+    }
+
+    #[test]
+    fn the_bounds_take_the_documented_example_values() {
+        // 死区规则给 6–94；软上限（缺省 90，以配置文件为锚）把上界压到 90
+        assert_eq!(cpu_target_step_bounds(5.0, 90.0), (6, 90));
+        assert_eq!(
+            cpu_target_step_bounds(5.0, 95.0),
+            (6, 94),
+            "上限 95 不再收紧"
+        );
+        assert_eq!(cpu_target_step_bounds(0.5, 99.0), (1, 99));
+        assert_eq!(cpu_target_step_bounds(1.0, 90.0), (2, 90));
+        assert_eq!(memory_target_step_bounds(12.0), (1, 80));
+        assert_eq!(memory_target_step_bounds(1.0), (1, 91));
+    }
+
+    #[test]
+    fn the_step_bounds_admit_exactly_the_integers_the_api_accepts() {
+        // 谓词 + in_range + 软上限（以配置文件为锚，与 `Settings::set_control` 同锚）的合取，
+        // 对整数等价于步进边界：区间内每个整数 PUT 都被接受，区间外都被 400。两端公式错了测试必红。
+        for deadband in [0.0, 0.5, 1.0, 3.0, 5.0, 12.0, 20.0] {
+            for cap in [90.0, 95.0, 99.0] {
+                let (low, high) = cpu_target_step_bounds(deadband, cap);
+                for n in 0u32..=100 {
+                    let valid = (limits::TARGET_CPU.0..=limits::TARGET_CPU.1).contains(&(n as f32))
+                        && cpu_target_valid(n as f32, deadband)
+                        && n as f32 <= cap;
+                    assert_eq!(
+                        (low..=high).contains(&n),
+                        valid,
+                        "deadband {deadband}、上限 {cap}：整数 {n} 与步进边界 {low}–{high} 不一致"
+                    );
+                }
+            }
+        }
+        for safety_floor in [1.0, 8.0, 12.0, 30.0, 50.0] {
+            let (low, high) = memory_target_step_bounds(safety_floor);
+            for n in 0u32..=100 {
+                let valid = (limits::TARGET_PERCENT.0..=limits::TARGET_PERCENT.1)
+                    .contains(&(n as f32))
+                    && memory_target_valid(n as f32, safety_floor);
+                assert_eq!(
+                    (low..=high).contains(&n),
+                    valid,
+                    "safety_floor {safety_floor}：整数 {n} 与步进边界 {low}–{high} 不一致"
+                );
+            }
+        }
     }
 
     #[test]
