@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
@@ -8,6 +9,8 @@ use resguard::tui;
 
 fn main() -> ExitCode {
     let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    // `config --edit` 要把终端交给编辑器：stdin 是不是终端在这里一次判好
+    let is_tty = std::io::stdin().is_terminal();
     let cli = Cli::parse();
     // `-v` / `-V` 是全局参数，写在子命令前：一出现就打印并退出，后面的子命令不处理
     if cli.version {
@@ -26,6 +29,9 @@ fn main() -> ExitCode {
         Some(Command::Memory { action }) => commands::memory(action, xdg_runtime_dir.as_deref()),
         Some(Command::Cleanup { older_than }) => {
             commands::cleanup(older_than, xdg_runtime_dir.as_deref())
+        }
+        Some(Command::Config { edit }) => {
+            commands::config(edit, xdg_runtime_dir.as_deref(), is_tty)
         }
         Some(Command::Worker {
             role,

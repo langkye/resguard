@@ -1,10 +1,12 @@
 //! 命令行子命令（README「命令」一节）：连上守护进程、发一个请求、把结果打成文字。
 //! 文字怎么排都在 `text` 里（纯函数）；这里只做连接、等待与退出码。
 
+pub mod config;
 pub mod info;
 pub mod text;
 
-// `commands::info(…)` 走函数命名空间：模块与函数同名，调用侧不用写两遍。
+// `commands::info(…)`、`commands::config(…)` 走函数命名空间：模块与函数同名，调用侧不用写两遍。
+pub use config::config;
 pub use info::info;
 
 use std::ffi::OsStr;

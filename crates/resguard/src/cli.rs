@@ -81,6 +81,12 @@ pub enum Command {
         #[arg(long, value_name = "DAYS")]
         older_than: Option<u32>,
     },
+    /// 查看当前生效的配置文件（路径与来源级别）
+    Config {
+        /// 用编辑器打开配置文件；保存后守护进程自动热重载，非法内容会被拒绝并保留旧值
+        #[arg(long)]
+        edit: bool,
+    },
     /// 内部使用：守护进程把自己再拉起来一次，扮演 CPU worker 或内存 holder
     #[command(hide = true)]
     Worker {
@@ -190,5 +196,15 @@ mod tests {
         ));
         // 缺参数：解析失败
         assert!(Cli::try_parse_from(["resguard", "memory", "target"]).is_err());
+    }
+
+    #[test]
+    fn config_parses_with_and_without_edit() {
+        let cli = Cli::try_parse_from(["resguard", "config"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Config { edit: false })));
+        let cli = Cli::try_parse_from(["resguard", "config", "--edit"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Config { edit: true })));
+        // 不接别的参数（不做 --set 一类）
+        assert!(Cli::try_parse_from(["resguard", "config", "x"]).is_err());
     }
 }
