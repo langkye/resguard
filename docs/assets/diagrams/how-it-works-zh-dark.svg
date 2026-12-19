@@ -34,12 +34,12 @@
   <text x="816" y="123" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="end">WORKERS · DUTY CYCLE</text>
   <text x="476" y="154" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5">BELOW TARGET</text>
   <text x="816" y="154" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="end">ON TARGET</text>
-    <clipPath id="cpu-clip-l-0"><rect x="476" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-l-1"><rect x="501" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-l-2"><rect x="526" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-l-3"><rect x="551" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-l-4"><rect x="576" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-l-5"><rect x="601" y="160" width="20" height="96" rx="8"/></clipPath>
+    <clipPath id="cpu-clip-l-0"><rect x="476.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-l-1"><rect x="501.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-l-2"><rect x="526.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-l-3"><rect x="551.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-l-4"><rect x="576.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-l-5"><rect x="601.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
     <g clip-path="url(#cpu-clip-l-0)">
       <path d="M 478 256 L 478 246 Q 478 243 481 243 L 491 243 Q 494 243 494 246 L 494 256 Z" fill="#338ced"/>
     </g>
@@ -64,12 +64,12 @@
     <rect x="551" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
     <rect x="576" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
     <rect x="601" y="160" width="20" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <clipPath id="cpu-clip-r-0"><rect x="671" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-r-1"><rect x="696" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-r-2"><rect x="721" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-r-3"><rect x="746" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-r-4"><rect x="771" y="160" width="20" height="96" rx="8"/></clipPath>
-    <clipPath id="cpu-clip-r-5"><rect x="796" y="160" width="20" height="96" rx="8"/></clipPath>
+    <clipPath id="cpu-clip-r-0"><rect x="671.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-r-1"><rect x="696.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-r-2"><rect x="721.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-r-3"><rect x="746.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-r-4"><rect x="771.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
+    <clipPath id="cpu-clip-r-5"><rect x="796.75" y="160.75" width="18.5" height="94.5" rx="7.25"/></clipPath>
     <g clip-path="url(#cpu-clip-r-0)">
       <path d="M 673 256 L 673 246 Q 673 243 676 243 L 686 243 Q 689 243 689 246 L 689 256 Z" fill="#338ced"/>
       <path d="M 673 241 L 673 175 Q 673 172 676 172 L 686 172 Q 689 172 689 175 L 689 241 Z" fill="#e76624"/>
@@ -112,14 +112,14 @@
   <text x="816" y="335" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1" text-anchor="end">HOLDER · PAGES ON DEMAND</text>
   <text x="476" y="366" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5">BELOW TARGET</text>
   <text x="816" y="366" font-size="11" fill="#9c9c9c" font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace" letter-spacing="1.5" text-anchor="end">ON TARGET</text>
-    <clipPath id="mem-clip-l"><rect x="476" y="372" width="145" height="96" rx="8"/></clipPath>
+    <clipPath id="mem-clip-l"><rect x="476.75" y="372.75" width="143.5" height="94.5" rx="7.25"/></clipPath>
     <g clip-path="url(#mem-clip-l)">
       <path d="M 478 436 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 L 619 468 L 478 468 Z" fill="#338ced"/>
       <path d="M 478 446 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0" fill="none" stroke="#338ced" stroke-opacity="0.3" stroke-width="1"/>
     </g>
     <path d="M 478 436 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
     <rect x="476" y="372" width="145" height="96" rx="8" fill="none" stroke="#474747" stroke-width="1.5"/>
-    <clipPath id="mem-clip-r"><rect x="671" y="372" width="145" height="96" rx="8"/></clipPath>
+    <clipPath id="mem-clip-r"><rect x="671.75" y="372.75" width="143.5" height="94.5" rx="7.25"/></clipPath>
     <g clip-path="url(#mem-clip-r)">
       <path d="M 673 386 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 L 814 468 L 673 468 Z" fill="#e76624"/>
       <path d="M 673 422 q 11.75 -6 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 t 23.5 0 L 814 468 L 673 468 Z" fill="#338ced"/>
