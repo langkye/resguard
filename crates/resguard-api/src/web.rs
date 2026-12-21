@@ -1,5 +1,6 @@
 //! 内嵌网页（架构说明 §6、规格 §5.4）：`web/` 目录在发布构建时编进二进制，经 `GET /` 提供。
-//! 只挂在 HTTP 那一侧，Unix socket 上的路由里没有它。
+//! 只挂在 HTTP 那一侧，Unix socket 上的路由里没有它；HTTP 侧的另一个非 API 端点 `/metrics`
+//! 见 `metrics` 模块。
 //!
 //! 调试构建不内嵌：rust-embed 直接从磁盘上的 `web/` 读。排除规则两边一样——`web/test/` 不提供。
 
@@ -27,9 +28,13 @@ pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'
 #[exclude = "test/*"]
 struct Web;
 
-/// HTTP 那一侧的路由：六个 API 端点，加上内嵌网页。Unix socket 上用的是 `api_router`。
+/// HTTP 那一侧的路由：六个 API 端点、`/metrics`（Prometheus 文本格式），加上内嵌网页。
+/// Unix socket 上用的是 `api_router`：没有网页，也没有 `/metrics`。
 pub fn http_router(backend: Arc<dyn Backend>) -> Router {
-    api_router(backend)
+    Router::new()
+        .route("/metrics", get(crate::metrics::serve))
+        .with_state(Arc::clone(&backend))
+        .merge(api_router(backend))
         .route("/", get(index))
         .route("/{*path}", get(asset))
 }

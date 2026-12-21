@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use resguard::client::{Client, ClientError};
@@ -269,6 +269,15 @@ pub fn free_address() -> String {
         .local_addr()
         .unwrap()
         .to_string()
+}
+
+/// 跑一次 `resguard <args…>`，运行时目录是 `runtime_dir`：经命令行改运行时开关的测试用它。
+pub fn cli(runtime_dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_resguard"))
+        .args(args)
+        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .output()
+        .expect("启动 resguard")
 }
 
 /// 连上 HTTP 发一个不带正文的请求，读回整个应答（状态码、响应头、正文）。

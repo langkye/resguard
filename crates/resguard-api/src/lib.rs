@@ -2,6 +2,7 @@
 
 pub mod http1;
 pub mod info;
+pub mod metrics;
 pub mod proto;
 pub mod router;
 #[cfg(test)]

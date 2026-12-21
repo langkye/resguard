@@ -48,7 +48,7 @@ HTTP 服务本身可以关闭。若 TUI 依赖 HTTP，关 HTTP 就等于关 TUI�
 | `load` | `resguard-core` | 执行 `ControlDecision`：spawn/kill worker 与 holder，为 worker 分配占空比预算，施加 nice 10（可选 cgroup 上限暂未实现，预留），孤儿保护 | OS 进程 API |
 | `store` | `resguard-core` | 写 samples/events，1 分钟降采样，按保留期清理，查询接口，写失败降级 | SQLite |
 | `config` | `resguard-core` | 加载、校验 TOML，监听文件变化热重载 | `serde` + `notify` |
-| `api` | `resguard-api` | Unix socket + HTTP，JSON 端点，内嵌静态网页，共享路由 | `axum` + `rust-embed` |
+| `api` | `resguard-api` | Unix socket + HTTP，JSON 端点，`/metrics` 指标，内嵌静态网页，共享路由 | `axum` + `rust-embed` |
 | CLI / TUI | `resguard` | 子命令解析、daemon 装配、ratatui 面板 | `clap` + `ratatui` |
 
 每个模块可独立测试：controller 不需要进程和 SQLite，store 不需要网络，api 可以对着内存中的假 store 测试。
@@ -215,6 +215,7 @@ Unix socket 和 HTTP 共用同一套路由。
 | PUT | `/api/memory` | 开关与内存目标 `{"enabled":true,"target_percent":45}` |
 | POST | `/api/cleanup` | 手动触发保留期清理 |
 | GET | `/` | 内嵌网页（仅 HTTP） |
+| GET | `/metrics` | Prometheus 文本格式（0.0.4，统一 `resguard_` 前缀、全部 gauge）：整机与各核 CPU、内存、自身占用、维持状态与构建信息（仅 HTTP）。快照类指标在首个成功采样之前整组省略、`schedule_enabled` 在未配置 `[[schedule]]` 时省略，HELP 里说明。`/metrics` 暴露的信息与 `/api/status` 同集：无鉴权、与 API 同一信任模型，监听地址由 `http_listen` 决定（默认仅本机）；HTTP 关闭时监听器整体拆除，本端点随之不可达 |
 
 ## 7. 降级策略
 
@@ -234,7 +235,7 @@ resguard/
 ├── Cargo.toml                 # workspace
 ├── crates/
 │   ├── resguard-core/         # collector, controller, load, store, config（lib）
-│   ├── resguard-api/          # socket + http + 内嵌网页
+│   ├── resguard-api/          # socket + http + /metrics 指标 + 内嵌网页
 │   └── resguard/              # bin：CLI、TUI、daemon 装配
 ├── web/                       # 网页静态资源（无构建链）
 ├── packaging/resguard.service

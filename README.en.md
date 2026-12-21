@@ -55,6 +55,7 @@ ResGuard is built for these: **low footprint, single binary, no external depende
 - **Memory line-holding**: a single holder process that only reads its own RSS each second and faults pages back in on demand — near-zero steady-state cost
 - **Safety boundary**: spawns/kills only its own processes; the memory holder runs with `oom_score_adj=1000` and yields unconditionally under memory pressure; HTTP binds 127.0.0.1 only; `flock` single-instance guard in the runtime directory
 - **Panels**: both the TUI and the web panel are pure clients — toggle them freely, the daemon keeps working
+- **Metrics**: `GET /metrics` serves the Prometheus text format (0.0.4, unified `resguard_` prefix, gauges only) covering whole-machine and per-core CPU, memory, self-usage and control state; it exposes exactly the same information as `/api/status`, listens on the address from `http_listen` (loopback by default), and becomes unreachable once HTTP is turned off
 - **Runtime info**: `resguard -V` and a web header dialog give a read-only build / host / instance snapshot, ready to paste into an issue
 - **Data**: SQLite (WAL), 1-second sampling, 7-day retention by default, automatic downsampling and cleanup
 - **Orphan protection**: a crashed parent never leaves runaway busy loops behind
@@ -265,7 +266,6 @@ Most documentation is written in Chinese ([docs index](docs/README.md)):
 
 ## Roadmap
 
-- Prometheus `/metrics` endpoint
 - disk IO / network traffic dimensions
 - `.deb` / `.rpm` packages
 - multi-host aggregate panel and alerting

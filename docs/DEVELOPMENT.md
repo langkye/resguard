@@ -127,6 +127,18 @@ curl --silent -X POST --unix-socket "$SOCK" http://localhost/api/cleanup \
 
 `http_listen` 只允许回环地址（`127.0.0.1` 或 `[::1]`），配别的会被校验拒绝。默认监听开着时，同样的端点也能 `curl http://127.0.0.1:7788/api/status`。
 
+九个 `/api` 端点之外，HTTP 侧还有 `GET /metrics`：输出 Prometheus 文本格式（0.0.4），统一 `resguard_` 前缀、全部 gauge，覆盖整机与各核 CPU、内存、自身占用、维持状态与构建信息。它只挂在 HTTP 那一侧（Unix socket 上没有），与 `/api/status` 同一信任模型；HTTP 关闭时监听器整体拆除，`/metrics` 随之不可达：
+
+```bash
+curl --silent http://127.0.0.1:7788/metrics
+```
+
+输出格式由测试内置的严格解析器校验（`resguard-api` 的 `metrics` 模块，逐行查 HELP/TYPE、命名、转义与重复组）。本机装有 promtool 时可以再手动复核一次（可选说明，不进 CI）：
+
+```bash
+curl --silent http://127.0.0.1:7788/metrics | promtool check metrics
+```
+
 ## 跨平台
 
 - Linux（生产目标）：CPU / 内存采集走 `/proc`，真采集。
