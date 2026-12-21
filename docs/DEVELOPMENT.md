@@ -4,14 +4,19 @@
 
 ## 环境准备
 
-- Rust stable（rustup 安装；实测 `rustc` / `cargo` 1.100.1）。
-- 交叉编译用 zig 与 cargo-zigbuild（实测 zig 0.17.1、cargo-zigbuild 0.25.0），以及两个 musl 目标：
+唯一硬前置是 rustup。工具链版本由仓库根 [rust-toolchain.toml](../rust-toolchain.toml) 全仓库统一钉定：当前 `1.100.1`，profile `minimal`，`rustfmt` / `clippy` / `llvm-tools-preview` 三个组件直接写在文件里。rustup 的目录级覆盖优先于 `rustup default`——在仓库目录内跑 `cargo` / `rustc` 都解析到钉定版本，组件随工具链自动装齐，CI 各作业与本机开发因此使用同一版本，产物可复现。日常原生构建不需要 `rustup target add`（host 目标随工具链自带）；全仓库显式使用的交叉目标只有两个 musl，见下。
+
+各开发机器在 rustup 之外的差异只有采集来源与交叉工具：
+
+- **Linux**：零系统库依赖——CPU / 内存采集走 `/proc`，三个 crate（`resguard-core`、`resguard-api`、`resguard`）都是纯 Rust 依赖。与 CI 同构：`ci.yml` 的五个作业（lint / test / build / e2e / coverage）全部跑在 Linux 上。
+- **macOS（Apple Silicon）**：原生目标 `aarch64-apple-darwin`，编译、运行、调试都在本机原生进行；CPU 采集走 Mach 接口（libSystem 自带），同样零系统库依赖。
+- **两个平台产 musl 静态产物时**（本地跑 `scripts/build-static.sh` 或做提交前例程都需要）：zig 与 cargo-zigbuild（与 CI 对齐的实测版本 zig 0.17.1、cargo-zigbuild 0.25.0；Homebrew 装到的 cargo-zigbuild 可能更新，实测 0.25.1 搭 zig 0.17.1 同样可用），加两个 musl 目标：
 
 ```bash
 rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
 ```
 
-- macOS 上不需要额外系统库：CPU 采集走 Mach 接口（libSystem 自带）；Linux 采集走 `/proc`，也不需要额外依赖。三个 crate（`resguard-core`、`resguard-api`、`resguard`）都是纯 Rust 依赖。
+安装途径：zig 在 CI 由 `scripts/ci-install-zig.sh` 安装（`bash scripts/ci-install-zig.sh 0.17.1 <绝对安装目录>`：取官方发行包，按官方 index.json 的 sha256 校验；依赖 curl、jq、tar、sha256sum，装完把目录加进 PATH），macOS 上也可用 Homebrew（formula `zig`，实测 0.17.1）；cargo-zigbuild 可 `cargo install cargo-zigbuild` 或 Homebrew（formula `cargo-zigbuild`）。
 
 ## 编译与测试
 
@@ -47,6 +52,35 @@ cargo zigbuild --workspace --tests --target x86_64-unknown-linux-musl
 ```
 
 改了任何 `Cargo.toml` 之后 `Cargo.lock` 一起提交（`cargo metadata --format-version 1 --locked` 退出码 0 才算同步）。
+
+## 多平台产物构建
+
+发布产物全部是 Linux musl 全静态二进制，加上 systemd 单元与校验和清单：
+
+| 产物 | 说明 | 产出途径 |
+|---|---|---|
+| `resguard-linux-amd64` | x86_64 musl 全静态二进制 | 本地：`scripts/build-static.sh` → `dist/`；CI：build 作业 artifact `resguard`（`dist/` 整目录） |
+| `resguard-linux-arm64` | aarch64 musl 全静态二进制 | 同上 |
+| `resguard.service` | systemd 单元（构建时从 `packaging/` 复制） | 同上 |
+| `SHA256SUMS` | 上面三资产的 sha256 清单 | 仅 `release.yml`（推 `v*` tag 时） |
+
+macOS 没有发布产物：CI 没有面向 macOS 的作业，macOS 只作开发机原生目标（平台语义见下文[平台支持](#平台支持)）。
+
+本地静态构建（脚本先跑 `rustup target add`，目标已装则幂等）：
+
+```bash
+bash scripts/build-static.sh             # 产出 dist/resguard-linux-amd64、dist/resguard-linux-arm64、dist/resguard.service
+bash scripts/build-static.sh --dry-run   # 只打印将执行的命令，不执行
+```
+
+脚本内部逐目标 `cargo zigbuild --release --target <目标>`，二进制经 `install` 落 `dist/`；单独手动交叉编译时，产物是全静态二进制 `target/<目标>/release/resguard`：
+
+```bash
+cargo zigbuild --release --target aarch64-unknown-linux-musl
+cargo zigbuild --release --target x86_64-unknown-linux-musl
+```
+
+与 CI 是同一条 pipeline：`ci.yml` 的 build 作业与 `release.yml` 都用同一 zig 版本（0.17.1，经 `scripts/ci-install-zig.sh` 安装）、同一 cargo-zigbuild、同一 `scripts/build-static.sh`。区别只在产物去向：build 作业把 `dist/` 整目录传为 artifact `resguard`；`release.yml` 在推 `v*` tag 时构建后生成 `SHA256SUMS`（显式按固定顺序列出三个文件名，文件名 ASCII 升序、逐字节可复现），创建草稿 release 并上传四个资产，由人工逐项核对资产指纹与 `SHA256SUMS` 一致后再手动 publish——工作流里没有任何非 draft 的创建路径。`SHA256SUMS` 随该工作流引入（晚于现有各 release 的发布时间），历史 release 资产因此只有三件、没有这份清单；下次推 `v*` tag 生成的草稿会带上。
 
 ## 运行守护进程（零配置直启）
 
@@ -139,17 +173,10 @@ curl --silent http://127.0.0.1:7788/metrics
 curl --silent http://127.0.0.1:7788/metrics | promtool check metrics
 ```
 
-## 跨平台
+## 平台支持
 
 - Linux（生产目标）：CPU / 内存采集走 `/proc`，真采集。
-- macOS（开发机）：CPU 采集走 Mach `host_statistics`，与 Linux 同语义；只用于开发调试。
-- musl 静态构建，产物是全静态二进制 `target/<目标>/release/resguard`：
-
-```bash
-cargo zigbuild --release --target aarch64-unknown-linux-musl
-cargo zigbuild --release --target x86_64-unknown-linux-musl
-```
-
+- macOS（开发机）：CPU 采集走 Mach `host_statistics`，与 Linux 同语义；只用于开发调试（产物现状见上文[多平台产物构建](#多平台产物构建)）。
 - 容器端到端测试（容器 e2e）已在 CI 运行（`#[ignore]` 标记，本地 `cargo test --workspace` 不会跑到它）。
 
 ## 当前边界（如实标注）
@@ -162,7 +189,7 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl
 - 配置热重载（SIGHUP 与文件监听）、SQLite 存储、自动清理
 - systemd 单元文件 `packaging/resguard.service`（已在真装 systemd 的容器里按真实安装路径逐项检查）
 
-还没有的：预编译二进制的 Releases 下载——首个 release 发布后提供，在那之前请从源码构建（见上文）。
+还没有的：macOS 发布产物——CI 现状只在 Linux 构建，macOS 仅作开发机原生目标；发布渠道现状：GitHub Releases 已提供预编译二进制（v0.3.0 资产为 `resguard-linux-amd64`、`resguard-linux-arm64`、`resguard.service` 三件，[README 的安装](../README.md#安装)），产物构成见上文[多平台产物构建](#多平台产物构建)。
 
 ## 常见问题
 
