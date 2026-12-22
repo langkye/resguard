@@ -2,14 +2,15 @@
 //!
 //! ReportEventW 写进 Application 日志的事件，查看器渲染时按源名到注册表找
 //! EventMessageFile。源没注册时渲染不出插入串（本地化样板文）——服务安装时注册、
-//! 卸载时注销，这条路径才是通的。可执行文件不带消息模板：注册指向自身即可，
-//! 渲染结果就是插入串原文（语言中立，正好是验证程序 C2e 的判据）。
+//! 卸载时注销，这条路径才是通的。可执行文件自带单条 Unicode 消息表
+//! （windows/resguard.msg.bin，模板 `%1`）：渲染结果就是插入串原文
+//! （语言中立，正好是验证程序 C2e 的判据）。
 
 use std::path::Path;
 
 /// HKLM 下本产品事件源键的相对路径。
 const REG_PATH: &str = r"SYSTEM\CurrentControlSet\Services\EventLog\Application\ResGuard";
-/// 消息模板文件：本可执行文件（不带模板，渲染即插入串原文）。
+/// 消息表文件：本可执行文件（自带消息表，模板 `%1`，渲染即插入串原文）。
 const VALUE_EVENT_MESSAGE_FILE: &str = "EventMessageFile";
 /// 支持的事件类别：ERROR | WARNING | INFORMATION。
 const VALUE_TYPES_SUPPORTED: &str = "TypesSupported";

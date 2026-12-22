@@ -3,7 +3,7 @@ name: CI
 on:
   push:
   pull_request:
-  # 条目 17：SelfTest 快速通道（只跑 verify.ps1 -SelfTest），纯函数迭代的短反馈环
+  # workflow_dispatch 供 SelfTest 快速通道手动触发（见 selftest 作业）：纯函数迭代的短反馈环
   workflow_dispatch:
 
 # 同一分支上有新推送时，取消还在跑的旧一轮
@@ -80,7 +80,7 @@ jobs:
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo llvm-cov --workspace --fail-under-lines 80
 
-  # Windows 第一步（条目 12）：所有 #[cfg(windows)] 代码在这里第一次真正编译与执行。
+  # Windows 作业：所有 #[cfg(windows)] 代码在这里第一次真正编译与执行。
   # fmt 平台无关（Linux lint 已覆盖）；容器 e2e 与覆盖率是 Linux 语义，不进本作业（规格 §8）。
   windows:
     if: github.event_name != 'workflow_dispatch'
@@ -97,7 +97,7 @@ jobs:
       - name: Rename artifact
         shell: bash
         run: mv target/release/resguard.exe resguard-windows-amd64.exe
-      # 条目 17：被测物指纹 sidecar——与 exe 同目录同名单（D2；C0c 核对、停轮报告引用）
+      # 被测物指纹 sidecar：与 exe 同目录同名单，供 C0c 核对与验证报告引用
       - name: Write sidecar
         shell: powershell
         run: |
@@ -110,19 +110,19 @@ jobs:
           path: |
             resguard-windows-amd64.exe
             resguard-windows-amd64.exe.sha256
-      # 条目 17：验证程序自测（PowerShell 5.1；D1/D10）
+      # 验证程序自测（PowerShell 5.1）：
       # 用 -File 调：shell: powershell 的 dot-source 包装下，子脚本的 exit 只退自己、进程退出码永远是 0；
       # -File 把脚本 exit 变成进程退出码（文档保证），外层再接 $LASTEXITCODE（原生命令语义，同样文档保证）
       - name: Verify harness self-test
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-verify\verify.ps1 -SelfTest; exit $LASTEXITCODE
-      # 条目 20：ci 冒烟（服务拓扑全链路），不带 -KnownFail——检查有失败按失败算：
+      # ci 冒烟（服务拓扑全链路），不带 -KnownFail——检查有失败按失败算：
       #   C2e 已转正：服务安装时注册经典事件源 ResGuard（EventMessageFile 指向被测 exe）
-      #   C2g/C2h/C5c 已随停止链修复（条目 20 第 1 项，launch.rs 真通道就位）移出已知集
+      #   C2g/C2h/C5c 已移出已知集：launch.rs 停止通道换成真实现后三项实测稳定通过
       - name: Verify harness ci smoke
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-verify\verify.ps1 -Tier ci -Mode Report -Exe resguard-windows-amd64.exe -Commit $env:GITHUB_SHA -OutputDir "$env:RUNNER_TEMP\resguard-verify"; exit $LASTEXITCODE
-      # 条目 17：样例报告 artifact（失败也要传——排查就靠它）
+      # 样例报告 artifact（失败也要传——排查就靠它）
       - name: Upload verify report
         if: always()
         uses: actions/upload-artifact@v4
@@ -130,7 +130,7 @@ jobs:
           name: resguard-windows-verify-report
           path: ${{ runner.temp }}/resguard-verify/
 
-  # 条目 17：SelfTest 快速通道（workflow_dispatch 触发；只跑纯函数自测，缩短迭代反馈环）
+  # SelfTest 快速通道（workflow_dispatch 触发；只跑纯函数自测，缩短迭代反馈环）
   selftest:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest

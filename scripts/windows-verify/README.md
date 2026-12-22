@@ -1,6 +1,6 @@
 # ResGuard Windows 真机验证程序
 
-对 Windows 真机上的 `resguard.exe` 做逐项验证并出报告（条目 17）。设计规格见
+对 Windows 真机上的 `resguard.exe` 做逐项验证并出报告。设计规格见
 `docs/superpowers/specs/2026-12-18-windows-verify-harness-design.md`，任务分解见
 `docs/superpowers/plans/2026-12-18-windows-verify-harness.md`。
 

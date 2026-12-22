@@ -301,7 +301,7 @@ function Invoke-C5cSystemConfigMarker {
 }
 
 function Hide-SecretEnvLines {
-    # 纯函数：`cmd /c set` 输出逐行脱敏（条目 20 第 3 项——CI run 50277301547 泄露 PGPASSWORD=root 的教训）。
+    # 纯函数：`cmd /c set` 输出逐行脱敏（CI run 50277301547 曾原样吐出 PGPASSWORD=root 的教训）。
     # 方案＝键名 denylist（TOKEN/SECRET/PASSWORD/PASSWD/PWD/KEY/CREDENTIAL/AUTH，大小写不敏感）：
     # 命中行只留 `键=[已脱敏]`（键名保留以便诊断），其余行原样；首行插策略说明。
     # 不做值形态兜底：值形态误报率高，且 C5d 的目的是看环境上下文，宁多留一行明键不带明值。
@@ -327,7 +327,7 @@ function Hide-SecretEnvLines {
 
 function Invoke-C5dSystemEnvEvidence {
     # C5d（仅诊断，不参与判定）：C5b/C5c fail 时——一次性计划任务以 SYSTEM 跑 `cmd /c set`。
-    # 原始转储落在证据目录之外（凭证明文不进 evidence/报告 zip，§4.4 精神，条目 20 第 3 项），
+    # 原始转储落在证据目录之外（凭证明文不进 evidence/报告 zip，§4.4 精神），
     # 键名 denylist 脱敏后才写进 evidence/system-env.txt；原始文件与计划任务跑完即删。
     param([Parameter(Mandatory)]$Ctx)
     $evidencePath = Join-Path $Ctx.EvidenceDir 'system-env.txt'
@@ -389,7 +389,7 @@ function Invoke-FilesChecksSelfTests {
     & $assert 'store 候选: 缺 SystemRoot 只剩 ProgramData' (@(Get-DefaultStoreCandidates -SystemRoot '' -ProgramDataDir 'C:\ProgramData').Count -eq 1)
     & $assert 'store 候选: 两个都缺给空' (@(Get-DefaultStoreCandidates -SystemRoot '' -ProgramDataDir '').Count -eq 0)
 
-    # Hide-SecretEnvLines：凭证键名脱敏（条目 20 第 3 项——CI 泄露 PGPASSWORD 的教训）
+    # Hide-SecretEnvLines：凭证键名脱敏（CI 曾泄露 PGPASSWORD 的教训）
     $red = @(Hide-SecretEnvLines -Text "PGPASSWORD=root`r`nPGUSER=postgres`r`nPATH=C:\x")
     & $assert 'env 脱敏: PGPASSWORD 值替换键名保留' (@($red) -contains 'PGPASSWORD=[已脱敏]')
     & $assert 'env 脱敏: 普通键原样' (@($red) -contains 'PGUSER=postgres' -and @($red) -contains 'PATH=C:\x')

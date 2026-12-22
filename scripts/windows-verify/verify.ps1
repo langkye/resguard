@@ -1,4 +1,4 @@
-﻿# ResGuard Windows 真机验证程序（条目 17）：入口与编排。
+﻿# ResGuard Windows 真机验证程序：入口与编排。
 # 设计规格：docs/superpowers/specs/2026-12-18-windows-verify-harness-design.md
 # 拓扑与顺序（规格 §7）：管理员=服务拓扑（C2a–C2f → C1a/C1b/C3/C4/C5a/C5b → C2i → C2g → C2h →
 # C5c → C5d 条件）；非管理员=前台 daemon 拓扑（C1b/C3/C4/C5a，服务组 blocked）。
@@ -181,7 +181,7 @@ $ctx = @{
     EvidenceDir = $evidenceDir
     HttpPort = $port
     State = $state
-    # 条目 20 第 D 项：不再泛写 'evidence/' 占位——检查行 evidence 只列具体文件名
+    # 检查行 evidence 不再泛写 'evidence/' 占位——只列具体文件名
     #（检查内写证据的自己带名单，采集器写的由编排侧 Add-EvidenceToCheck 归属）
     Evidence = @()
     ReportStart = $reportStart
@@ -369,7 +369,7 @@ try {
                 Invoke-C2eEventMessageClean -Ctx $ctx
                 # C2 窗口取证（服务活着时）：事件/管道/进程/sc 快照（第八轮前根本没人调它，evidence 是空的）
                 $c2eEvidence = Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'c2e'
-                # 快照归属到 C2e 行（条目 20 第 D 项：检查行 evidence 列具体文件名）
+                # 快照归属到 C2e 行（检查行 evidence 列具体文件名）
                 Add-EvidenceToCheck -State $state -Id 'C2e' -Files $c2eEvidence
                 # 服务活着 + HTTP 还开着（harness 配置 http_enabled=true）的窗口：C1/C3/C4/C5a/C5b
                 Invoke-C1aSystemPipeAcl -Ctx $ctx
@@ -386,7 +386,7 @@ try {
                 Invoke-C2hUninstall -Ctx $ctx
                 # 服务不在窗口：C5c（自带安装/卸载），C5d 条件
                 Invoke-C5cSystemConfigMarker -Ctx $ctx
-                # 收尾取证：停止/卸载/C5c 之后的最终 SCM 状态；快照归属到 C2h/C5c（条目 20 第 D 项）
+                # 收尾取证：停止/卸载/C5c 之后的最终 SCM 状态；快照归属到 C2h/C5c
                 $finalEvidence = Collect-ServiceEvidence -EvidenceDir $evidenceDir -Since $reportStart -Prefix 'final'
                 Add-EvidenceToCheck -State $state -Id 'C2h' -Files $finalEvidence
                 Add-EvidenceToCheck -State $state -Id 'C5c' -Files $finalEvidence
@@ -434,7 +434,7 @@ finally {
 }
 
 # ---------- 报告与产物 ----------
-# harness.log 在索引定稿前写完（判定/新失败/已知集日志先行）——索引记录的字节数才与落盘一致（条目 20 第 B 项）
+# harness.log 在索引定稿前写完（判定/新失败/已知集日志先行）——索引记录的字节数才与落盘一致
 Emit-PendingChecks -State $state -Emitted ([ref]$emitted)
 $summaryNow = Get-SummaryCounts -State $state
 if ($Mode -eq 'Direct') {
@@ -464,7 +464,7 @@ Save-ManualChecksMd -State $state -Path (Join-Path $OutputDir 'manual-checks.md'
 # （C5d 的原始转储不该存在，见 Checks.Files.psm1）。
 $zipName = "resguard-windows-verify-{0}.zip" -f (Get-Date -Format 'yyyyMMdd-HHmmss')
 # 报告产物路径打出来（目录 / report.md / zip），失败排查直接定位文件——必须在下面的索引枚举之前：
-# harness.log 自身按字节数入索引（条目 20 第 B 项），索引定稿后就不再写它
+# harness.log 自身按字节数入索引，索引定稿后就不再写它
 Log-Step ("报告目录：{0}" -f $OutputDir)
 Log-Step ("report.md：{0}" -f (Join-Path $OutputDir 'report.md'))
 Log-Step ("zip：{0}" -f (Join-Path $OutputDir $zipName))
@@ -489,7 +489,7 @@ foreach ($entry in $indexEntries) { $state.EvidenceIndex.Add($entry) }
 [void](Save-ReportJson -State $state -Path (Join-Path $OutputDir 'report.json'))
 
 # zip（<5 MB 期望；超限记进 evidence_index 注记，不判）。失败只上控制台：harness.log 已定稿，
-# 索引之后不再写入（条目 20 第 B 项）
+# 索引之后不再写入
 $zipPath = Join-Path $OutputDir $zipName
 try {
     Compress-Archive -Path (Join-Path $OutputDir 'report.json'), (Join-Path $OutputDir 'report.md'), (Join-Path $OutputDir 'manual-checks.md'), (Join-Path $OutputDir 'manual-config.toml'), (Join-Path $OutputDir 'evidence') -DestinationPath $zipPath -Force

@@ -122,7 +122,7 @@ function Add-Result {
 }
 
 function Add-EvidenceToCheck {
-    # 采集器写的证据文件归属到既有检查行（条目 20 第 D 项：检查行 evidence 列具体文件名，
+    # 采集器写的证据文件归属到既有检查行（检查行 evidence 列具体文件名，
     # 不再泛写 evidence/）。采集发生在检查行落位之后（C2 窗口快照/收尾快照），由编排侧把
     # 采集器返回的文件名追加到对应行。只追加不覆盖；行不存在或清单为空则不动。
     # 写法只用本仓库在 5.1 严格模式下跑通过的形态：按下标取行、List[string] 逐个加、
@@ -327,7 +327,7 @@ function Invoke-ReportSelfTests {
     & $assert 'summary verdict 正确' ($summary.verdict -eq 'pass_with_skips')
     & $assert 'measurements 落位' ($state.Checks[0].measurements.sha256 -eq 'ab12')
     & $assert 'evidence 落位' ($state.Checks[0].evidence[0] -eq 'evidence/c0a.txt')
-    # Add-EvidenceToCheck：采集器证据归属到检查行（条目 20 第 D 项）。C2a 是第 2 行（下标 1）
+    # Add-EvidenceToCheck：采集器证据归属到检查行。C2a 是第 2 行（下标 1）
     Add-EvidenceToCheck -State $state -Id 'C2a' -Files @('evidence/final-sc.txt', 'evidence/final-events.txt')
     & $assert 'evidence 归属: 追加到指定行' (@($state.Checks[1].evidence).Count -eq 2 -and @($state.Checks[1].evidence)[0] -eq 'evidence/final-sc.txt')
     & $assert 'evidence 归属: 别的行不动' (@($state.Checks[0].evidence).Count -eq 1)

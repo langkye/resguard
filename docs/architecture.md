@@ -39,7 +39,7 @@
 
 HTTP 服务本身可以关闭。若 TUI 依赖 HTTP，关 HTTP 就等于关 TUI，"开关"失去意义。因此 Unix socket 常驻，HTTP 可开关，两者共用同一套路由和 JSON 逻辑。
 
-Windows 第一步（条目 12）上，常驻通道换成命名管道：系统实例 `\\.\pipe\resguard`、用户实例 `\\.\pipe\resguard-<SID>`，语义同 Unix socket——常驻、HTTP 可开关、共用同一套路由和 JSON 逻辑。
+Windows 版上，常驻通道换成命名管道：系统实例 `\\.\pipe\resguard`、用户实例 `\\.\pipe\resguard-<SID>`，语义同 Unix socket——常驻、HTTP 可开关、共用同一套路由和 JSON 逻辑。
 
 ## 2. 模块划分
 
@@ -201,7 +201,7 @@ systemd ──▶ resguard daemon (父)
 - **零配置直启与目录自建**（2026-12-17 增量）：配置按 `--config` → cwd 逐级向上的 `conf/resguard.toml`（root 实例跳过）→ 用户级 → 系统级 → 默认值发现，启动时 stderr 打印所用文件；项目级配置首次使用时自动复制出同目录的 `conf/resguard.runtime.toml`（git 忽略）并改用副本，运行时修改只写副本，受管的 `conf/resguard.toml` 永不被写；`$XDG_RUNTIME_DIR` 已设置时 daemon 自动创建运行时目录末级（0700，失败拒绝启动；回退 `/run` 永不创建）。
 - `SIGTERM`/`SIGINT`：kill 全部 worker → flush SQLite → 退出，目标 < 2 秒。
 - `SIGHUP`：热重载配置；非法配置保留旧值并记事件。（Windows 无此信号：只靠文件监听重载。）
-- **Windows 第一步（条目 12）**：服务经 `resguard service install|uninstall|start|stop` 管理（SCM，自动启动，异常退出 2 秒后自动重启），服务模式日志写 Event Log（源 `ResGuard`）；前台停止面是 Ctrl+C / Ctrl+Break，服务停止面是 SCM——都走同一条退出流程；单实例锁是命名互斥量 `Global\resguard-instance-<SID|system>`（语义同 flock）；负载维持不可用，配置开着维持拒绝启动（§7）。
+- **Windows 版**：服务经 `resguard service install|uninstall|start|stop` 管理（SCM，自动启动，异常退出 2 秒后自动重启），服务模式日志写 Event Log（源 `ResGuard`）；前台停止面是 Ctrl+C / Ctrl+Break，服务停止面是 SCM——都走同一条退出流程；单实例锁是命名互斥量 `Global\resguard-instance-<SID|system>`（语义同 flock）；负载维持不可用，配置开着维持拒绝启动（§7）。
 
 ## 6. API
 
@@ -230,7 +230,7 @@ Unix socket 和 HTTP 共用同一套路由。
 | CPU worker 异常退出 | 下一 tick 自然补回，使 worker 数回到 `ceil(D)`；同分钟退出 > 3 次 → 降速并记 error |
 | holder 被 OOM 杀或异常退出 | `held` 清零；重建受安全底线状态门控 —— 底线以下或未回到 `safety_floor + 3%` 时不重建，之后按减半速率重填；否则下一 tick 重建（见 §4.4） |
 | 配置非法 | 拒绝加载，保留旧配置 |
-| Windows 第一步（条目 12） | 负载维持不可用：配置开着维持拒绝启动，运行中经 API/面板打开回 400；worker 拒绝运行；采样与存储的降级行为与上表一致 |
+| Windows 版 | 负载维持不可用：配置开着维持拒绝启动，运行中经 API/面板打开回 400；worker 拒绝运行；采样与存储的降级行为与上表一致 |
 
 ## 8. 仓库布局
 
