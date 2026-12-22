@@ -40,7 +40,7 @@ function Get-ServiceExpectation {
 
 function Test-EventMessageClean {
     # 纯函数：语言中立判据——渲染后的 Message（去空白）与插入串（Properties[0]，去空白）一致。
-    # 提供商未注册（E-145）时 Message 是本地化样板文，判不洁。
+    # 事件源未注册时 Message 是本地化样板文，判不洁。
     # 注意：PowerShell 变量名大小写不敏感——局部名不能与参数只差大小写
     # （$message = '' 会覆写参数 $Message，函数恒返回 false；第七轮 CI 的码点诊断抓到）
     param([string]$Message, [string]$InsertionText)
@@ -78,7 +78,7 @@ function Filter-ResguardEvents {
 
 function Get-ResguardEvents {
     # 事件读取：窗口内 Application 日志整体读进来后客户端过滤 ProviderName=ResGuard。
-    # 不能用 FilterHashtable 的 ProviderName 过滤——Event Log 源未注册（E-145）时该过滤按注册表
+    # 不能用 FilterHashtable 的 ProviderName 过滤——Event Log 源未注册时该过滤按注册表
     # 枚举 provider，未注册源不在枚举里，查询恒空（第九轮 CI 实测：事件确实写进去了，主查询读 0）。
     # MaxEvents 2000 只是窗口上限防日志洪泛（CI 窗口约 2 分钟，实际量远小于此）。
     param([datetime]$Since)
@@ -178,7 +178,7 @@ function Collect-EventDiagnostics {
         $sourceKeys = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName })
         $lines.Add(("源总数: {0}" -f $sourceKeys.Count))
         $hits = @($sourceKeys | Where-Object { $_ -match 'resguard' })
-        if ($hits.Count -gt 0) { $lines.Add(("resguard 相关: {0}" -f ($hits -join ', '))) } else { $lines.Add('resguard 相关: （无——源未注册，与勘误 E-145 一致）') }
+        if ($hits.Count -gt 0) { $lines.Add(("resguard 相关: {0}" -f ($hits -join ', '))) } else { $lines.Add('resguard 相关: （无——事件源未注册）') }
     }
     catch { $lines.Add("registry 查询失败：$($_.Exception.Message)") }
     Write-EvidenceFile -Path (Join-Path $EvidenceDir 'events-diag.txt') -Text ($lines -join "`n") | Out-Null
@@ -309,7 +309,7 @@ function Invoke-C2dEventsExist {
 }
 
 function Invoke-C2eEventMessageClean {
-    # C2e：D4 裁定——E-145 未裁定前 Event Log 源未注册，判 fail 并注明；裁定后此检查自然转正
+    # C2e：事件源未注册时 Message 是本地化样板文，判不洁；源注册后渲染与插入串一致即过
     param([Parameter(Mandatory)]$Ctx)
     $checkStartedAt = Get-Date
     $events = @(Get-ResguardEvents -Since $Ctx.ReportStart)
@@ -326,7 +326,7 @@ function Invoke-C2eEventMessageClean {
         $clean = Test-EventMessageClean -Message $messageText -InsertionText $insertion
         if ($clean) { $status = 'pass'; $reason = '' }
         else {
-            $reason = '渲染 Message 与插入串不一致：Event Log 源未注册（勘误 E-145，D4 预期失败，裁定注册方案后转正）'
+            $reason = '渲染 Message 与插入串不一致：事件源未注册或消息渲染异常'
         }
     }
     Add-Result -State $Ctx.State -Id 'C2e' -Title '事件消息语言中立可读（无本地化样板文）' -SpecRef 'windows-step1 §11 / C2e' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt

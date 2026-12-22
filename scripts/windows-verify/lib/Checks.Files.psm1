@@ -2,14 +2,14 @@
 # C5a 原子写 sharing violation 实况（锁文件→写回失败→overridden/文件不变/事件→解锁→落盘）；
 # C5b 服务账户 store 默认路径（产品契约 config_file.rs：LOCALAPPDATA 优先，缺失退 %ProgramData%；
 #   LocalSystem 环境实测带 LOCALAPPDATA=systemprofile 的 AppData\Local——systemprofile 主、
-#   %ProgramData% 兜底，勘误 E-148）；
+#   %ProgramData% 兜底）。
 # C5c 服务经 %ProgramData% 找系统级配置（仅当系统配置不存在时：标记 37 + 不带 --config 安装）；
 # C5d 服务账户环境原始取证（仅 C5b/C5c fail 时跑，不参与判定）。
 Set-StrictMode -Version 2.0
 
 function Get-DefaultStoreCandidates {
     # 纯函数：默认 store 候选落点，按产品契约排序（config_file.rs:47-48——LOCALAPPDATA 优先，
-    # 缺失退 %ProgramData%）。systemprofile 在前：LocalSystem 的环境实测带 LOCALAPPDATA（E-148）。
+    # 缺失退 %ProgramData%）。systemprofile 在前：LocalSystem 的环境实测带 LOCALAPPDATA。
     param([string]$SystemRoot, [string]$ProgramDataDir)
     $candidates = @()
     if ($SystemRoot) { $candidates += ,@('systemprofile_localappdata', (Join-Path $SystemRoot 'System32\config\systemprofile\AppData\Local\resguard\history.db')) }
@@ -173,7 +173,7 @@ function Invoke-C5aWriteBackLock {
 function Invoke-C5bServiceStoreDefault {
     # C5b：harness 配置不含 [store] path → 服务实例默认 store 按产品契约落
     # LOCALAPPDATA（LocalSystem=systemprofile）或 %ProgramData%（缺失兜底），且 store_degraded==false。
-    # 任一候选出现即过（E-148：原「只认 %ProgramData%」的期望错了——CI 实测 LocalSystem 带 LOCALAPPDATA）。
+    # 任一候选出现即过（原「只认 %ProgramData%」的期望与产品契约不符——CI 实测 LocalSystem 带 LOCALAPPDATA）。
     # fail 时记全部候选的存在性。
     param([Parameter(Mandatory)]$Ctx)
     $checkStartedAt = Get-Date
@@ -381,7 +381,7 @@ function Invoke-FilesChecksSelfTests {
         $results.Add([pscustomobject]@{ Name = $Name; Pass = [bool]$Condition; Detail = $Detail })
     }
 
-    # Get-DefaultStoreCandidates：契约排序（systemprofile 主、ProgramData 兜底，E-148）、缺根裁剪
+    # Get-DefaultStoreCandidates：契约排序（systemprofile 主、ProgramData 兜底）、缺根裁剪
     $cands = Get-DefaultStoreCandidates -SystemRoot 'C:\Windows' -ProgramDataDir 'C:\ProgramData'
     & $assert 'store 候选: 两个候选 systemprofile 在前' (@($cands).Count -eq 2 -and @($cands)[0][0] -eq 'systemprofile_localappdata' -and @($cands)[1][0] -eq 'programdata')
     & $assert 'store 候选: systemprofile 路径拼接' (@($cands)[0][1] -eq 'C:\Windows\System32\config\systemprofile\AppData\Local\resguard\history.db')

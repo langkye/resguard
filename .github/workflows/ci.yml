@@ -117,7 +117,7 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows-verify\verify.ps1 -SelfTest; exit $LASTEXITCODE
       # 条目 20：ci 冒烟（服务拓扑全链路）。KnownFail：
-      #   C2e = D4 预期失败（E-145，Event Log 源未注册；待用户裁定注册方案后移除）
+      #   C2e = 已知预期失败：Windows 事件源未注册（服务安装尚未注册 ResGuard 源）
       #   C2g/C2h/C5c 已随停止链修复（条目 20 第 1 项，launch.rs 真通道就位）移出已知集
       - name: Verify harness ci smoke
         shell: powershell

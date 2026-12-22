@@ -164,7 +164,7 @@ $state = New-ReportState -Mode $Mode -Tier $Tier
 $state.Harness.started_at = (Format-UtcIso8601 -Time $reportStart)
 $emitted = 0
 
-# 预检快照（C5b/C5c 清理判定、§7.1 护栏）——store 存在性按全部候选路径判（E-148：不止 %ProgramData%）
+# 预检快照（C5b/C5c 清理判定、§7.1 护栏）——store 存在性按全部候选路径判（不止 %ProgramData%）
 $systemConfigBefore = (Test-Path -LiteralPath (Join-Path $env:ProgramData 'resguard\config.toml'))
 $storeExistedBefore = $false
 foreach ($candidate in (Get-DefaultStoreCandidates -SystemRoot $env:SystemRoot -ProgramDataDir $env:ProgramData)) {
