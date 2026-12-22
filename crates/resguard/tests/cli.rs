@@ -213,10 +213,12 @@ fn subcommand_help_stays_native_on_stdout() {
     let (code, stdout, stderr) = run(&["daemon", "-h"], None);
     assert_eq!(code, 0, "子命令帮助退出 0：{stderr}");
     assert!(stderr.is_empty(), "子命令帮助走 stdout：{stderr}");
-    assert!(
-        stdout.contains("Usage: resguard daemon"),
-        "clap 原生用法行：\n{stdout}"
-    );
+    // 用法行里的程序名带平台后缀（unix：resguard；Windows：resguard.exe）
+    #[cfg(unix)]
+    let usage_head = "Usage: resguard daemon";
+    #[cfg(windows)]
+    let usage_head = "Usage: resguard.exe daemon";
+    assert!(stdout.contains(usage_head), "clap 原生用法行：\n{stdout}");
     assert!(stdout.contains("--config <PATH>"), "{stdout}");
     assert!(!stdout.contains("Print help"), "英文残留清零：\n{stdout}");
     // 嵌套子命令的帮助同样自洽，且没有 help 伪子命令

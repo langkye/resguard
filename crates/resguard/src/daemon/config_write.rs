@@ -233,9 +233,10 @@ mod tests {
             "[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\nenabled = true # switch\n",
             "schedule = [{ every = \"2h\", duration = \"15m\", enabled = true }] # plan\n",
         ] {
-            let (_dir, path) = file(text);
+            // 夹具与期望都过 q（Windows 第一步两个维持开关关着，规格 §7），unix 原样
+            let (_dir, path) = file(&q(text));
             update(&path, |doc| put_schedule(doc, value(false))).unwrap();
-            assert_eq!(read(&path), text.replace("true", "false"));
+            assert_eq!(read(&path), q(&text.replace("true", "false")));
         }
     }
 

@@ -420,13 +420,20 @@ mod tests {
             ),
             "项目级运行时副本"
         );
-        // 系统级与用户级按既定位置认
+        // 系统级与用户级按既定位置认。用户级的位置两边都从 env 的用户级字段取
+        // （unix 是 $XDG_CONFIG_HOME / HOME 回退，Windows 只认 %APPDATA% 同一字段），
+        // 不在用例里手拼 `~/.config` 形状——那不是所有平台的既定位置
         assert_eq!(
             describe_source(false, Some(&env.system_config), &env),
             "系统级"
         );
-        let user = PathBuf::from(env.home.clone().unwrap()).join(".config/resguard/config.toml");
-        assert_eq!(describe_source(false, Some(&user), &env), "用户级");
+        let appdata = dir.path().join("appdata");
+        let mut env_user = env_in(dir.path());
+        env_user.xdg_config_home = Some(appdata.clone().into_os_string());
+        assert_eq!(
+            describe_source(false, Some(&appdata.join(USER_CONFIG)), &env_user),
+            "用户级"
+        );
         // 别的路径（--config 之外理论上走不到）：如实说「配置文件」，不编造级别
         assert_eq!(
             describe_source(false, Some(Path::new("/tmp/loose.toml")), &env),
@@ -744,12 +751,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("workspace");
         let template = workspace.join(PROJECT_CONFIG);
-        write(&template, "[control]\ntarget_cpu = 30\n");
+        write(&template, &q("[control]\ntarget_cpu = 30\n"));
         let copy = runtime_copy(&template);
         let mut env = env_with_cwd(dir.path(), workspace.join("src"));
 
         // 项目级已有运行时副本：就是它；级别用 /api/info 的同一套文案
-        write(&copy, "[control]\ntarget_cpu = 45\n");
+        write(&copy, &q("[control]\ntarget_cpu = 45\n"));
         assert_eq!(
             locate(&env),
             Ok(Located::File {
@@ -772,7 +779,7 @@ mod tests {
 
         // 用户级：$XDG_CONFIG_HOME 优先于 HOME
         let xdg = dir.path().join("xdg");
-        write(&xdg.join(USER_CONFIG), "[control]\ntarget_cpu = 40\n");
+        write(&xdg.join(USER_CONFIG), &q("[control]\ntarget_cpu = 40\n"));
         env.xdg_config_home = Some(xdg.clone().into_os_string());
         assert_eq!(
             locate(&env),
@@ -783,18 +790,22 @@ mod tests {
             })
         );
         env.xdg_config_home = None;
-        write(&home_config(&env), "[control]\ntarget_cpu = 20\n");
-        assert_eq!(
-            locate(&env),
-            Ok(Located::File {
-                path: home_config(&env),
-                level: "用户级",
-                runtime_copy_pending: None,
-            })
-        );
+        // HOME 回退（unix）：Windows 用户级只认 %APPDATA% 一处，没有这段
+        #[cfg(unix)]
+        {
+            write(&home_config(&env), &q("[control]\ntarget_cpu = 20\n"));
+            assert_eq!(
+                locate(&env),
+                Ok(Located::File {
+                    path: home_config(&env),
+                    level: "用户级",
+                    runtime_copy_pending: None,
+                })
+            );
+            std::fs::remove_file(home_config(&env)).unwrap();
+        }
         // 系统级
-        std::fs::remove_file(home_config(&env)).unwrap();
-        write(&env.system_config, VALID);
+        write(&env.system_config, &q(VALID));
         assert_eq!(
             locate(&env),
             Ok(Located::File {
@@ -813,7 +824,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("workspace");
         let template = workspace.join(PROJECT_CONFIG);
-        write(&template, VALID);
+        write(&template, &q(VALID));
         let env = env_with_cwd(dir.path(), workspace.join("src"));
         let conf = workspace.join("conf");
         let before = listing(&conf);
@@ -828,7 +839,7 @@ mod tests {
         assert_eq!(listing(&conf), before, "只读解析不产生任何文件");
         assert_eq!(
             std::fs::read_to_string(&template).unwrap(),
-            VALID,
+            q(VALID),
             "模板原样保留"
         );
     }
@@ -839,21 +850,23 @@ mod tests {
         let workspace = dir.path().join("workspace");
         write(
             &workspace.join(PROJECT_CONFIG),
-            "[control]\ntarget_cpu = 150\n",
+            &q("[control]\ntarget_cpu = 150\n"),
         );
-        let env = env_with_cwd(dir.path(), workspace.join("src"));
-        write(&home_config(&env), VALID);
+        let mut env = env_with_cwd(dir.path(), workspace.join("src"));
+        write(&home_config(&env), &q(VALID));
         // 模板不合法：报它的错，不去用用户级那份
         let error = locate(&env).unwrap_err();
         assert_eq!(error.path, workspace.join(PROJECT_CONFIG));
         assert_eq!(error.error.field, "control.target_cpu");
-        // 用户级那份坏了也一样：报它的错，不去用系统级
+        // 用户级那份坏了也一样：报它的错，不去用系统级。用户级位置从 env 的用户级字段取
+        // （unix 是 $XDG_CONFIG_HOME 优先，Windows 是 %APPDATA%——同一个字段，两边都指到它）
         std::fs::remove_file(workspace.join(PROJECT_CONFIG)).unwrap();
-        let home = home_config(&env);
-        write(&home, "[control]\ntarget_cpu = 150\n");
-        write(&env.system_config, VALID);
+        let xdg = dir.path().join("xdg");
+        write(&xdg.join(USER_CONFIG), &q("[control]\ntarget_cpu = 150\n"));
+        env.xdg_config_home = Some(xdg.clone().into_os_string());
+        write(&env.system_config, &q(VALID));
         let error = locate(&env).unwrap_err();
-        assert_eq!(error.path, home);
+        assert_eq!(error.path, xdg.join(USER_CONFIG));
         assert_eq!(error.error.field, "control.target_cpu");
     }
 
@@ -864,14 +877,17 @@ mod tests {
         let workspace = dir.path().join("workspace");
         write(
             &workspace.join(PROJECT_CONFIG),
-            "[control]\ntarget_cpu = 10\n",
+            &q("[control]\ntarget_cpu = 10\n"),
         );
         write(
             &runtime_copy(&workspace.join(PROJECT_CONFIG)),
-            "[control]\ntarget_cpu = 90\n",
+            &q("[control]\ntarget_cpu = 90\n"),
         );
         let inner = workspace.join("crates/x");
-        write(&inner.join(PROJECT_CONFIG), "[control]\ntarget_cpu = 20\n");
+        write(
+            &inner.join(PROJECT_CONFIG),
+            &q("[control]\ntarget_cpu = 20\n"),
+        );
         let env = env_with_cwd(dir.path(), inner.join("src"));
         assert_eq!(
             locate(&env),

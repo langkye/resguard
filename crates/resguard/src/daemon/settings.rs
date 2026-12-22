@@ -372,7 +372,7 @@ mod tests {
             settings.set_schedule(&off).unwrap(),
             WriteBack::Saved(_)
         ));
-        assert_eq!(read(&settings), PLAN.replace("true", "false"));
+        assert_eq!(read(&settings), q(&PLAN.replace("true", "false")));
         settings.reload(config::parse(&read(&settings)).unwrap());
         assert_eq!(settings.schedule_enabled(), Some(false));
         assert!(!settings.overrides().schedule_enabled.is_some());
@@ -386,7 +386,7 @@ mod tests {
             WriteBack::Failed(_)
         ));
         assert_eq!(settings.schedule_enabled(), Some(true));
-        settings.reload(config::parse(&PLAN.replace("true", "false")).unwrap());
+        settings.reload(config::parse(&q(&PLAN.replace("true", "false"))).unwrap());
         assert!(settings.overrides().schedule_enabled.is_some());
         settings
             .set_schedule(&SchedulePatch {
@@ -730,7 +730,7 @@ mod tests {
         );
         assert_eq!(settings.cpu().target, 30.0);
         assert_eq!(settings.overrides(), Overrides::default());
-        assert_eq!(read(&settings), CONFIG, "被拒的请求不碰文件");
+        assert_eq!(read(&settings), q(CONFIG), "被拒的请求不碰文件");
         // 边界上的 90 放行
         assert!(matches!(
             settings
@@ -761,7 +761,7 @@ mod tests {
         );
         assert_eq!(
             read(&settings),
-            "[control]\ntarget_cpu = 30.0\nmax_target_cpu = 85.0\n"
+            q("[control]\ntarget_cpu = 30.0\nmax_target_cpu = 85.0\n")
         );
         // 恰好在显式上限上：放行
         settings

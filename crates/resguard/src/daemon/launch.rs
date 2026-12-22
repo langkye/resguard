@@ -538,6 +538,7 @@ mod tests {
                 resolve_store_path("C:\\tmp\\a.db", None, None).unwrap(),
                 PathBuf::from("C:\\tmp\\a.db")
             );
+            // 词汇归约同 unix：join 之后 `conf\..\var\data` 不带 `..` 段
             assert_eq!(
                 resolve_store_path(
                     "../var/data/history.db",
@@ -545,7 +546,7 @@ mod tests {
                     None
                 )
                 .unwrap(),
-                PathBuf::from("C:\\repo\\conf\\..\\var\\data\\history.db")
+                PathBuf::from("C:\\repo\\var\\data\\history.db")
             );
         }
         // `~` 展开按平台各给一个真实形态的家目录（Windows 上 `/home/u/x.db` 不是绝对路径）
