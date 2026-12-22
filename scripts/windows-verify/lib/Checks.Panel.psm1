@@ -26,12 +26,15 @@ function Test-CspHeader {
 
 function Get-ExpectedContentType {
     # 纯函数：按扩展名的期望 content-type（mime_guess + textual 加 charset=utf-8 的口径）
+    # .ico/.png：页面现在挂 favicon（ico 兜底 + 两档 png），mime_guess 给的是 image/x-icon / image/png
     param([string]$Path)
     $lower = $Path.ToLowerInvariant()
     if ($lower.EndsWith('.css')) { return 'text/css; charset=utf-8' }
     if ($lower.EndsWith('.mjs')) { return 'application/javascript; charset=utf-8' }
     if ($lower.EndsWith('.js')) { return 'text/javascript; charset=utf-8' }
     if ($lower.EndsWith('.html')) { return 'text/html; charset=utf-8' }
+    if ($lower.EndsWith('.ico')) { return 'image/x-icon' }
+    if ($lower.EndsWith('.png')) { return 'image/png' }
     return $null
 }
 
