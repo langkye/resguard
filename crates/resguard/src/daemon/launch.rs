@@ -520,7 +520,8 @@ mod tests {
                 resolve_store_path("/tmp/a.db", None, None).unwrap(),
                 PathBuf::from("/tmp/a.db")
             );
-            // join 保留 `..`，由文件系统解释（不做 canonicalize：库文件可能尚不存在）
+            // join 之后做词汇归约：`conf/../var/data` 不再带 `..` 段（不做 canonicalize：
+            // 库文件可能尚不存在，也不解析符号链接；两条字符串指向同一个文件）
             assert_eq!(
                 resolve_store_path(
                     "../var/data/history.db",
@@ -528,7 +529,7 @@ mod tests {
                     None
                 )
                 .unwrap(),
-                PathBuf::from("/repo/conf/../var/data/history.db")
+                PathBuf::from("/repo/var/data/history.db")
             );
         }
         #[cfg(windows)]
