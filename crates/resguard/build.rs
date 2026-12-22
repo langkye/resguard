@@ -11,5 +11,5 @@ fn main() {
     println!("cargo:rerun-if-changed=windows/resguard.rc");
     println!("cargo:rerun-if-changed=windows/resguard.msg.bin");
     #[cfg(windows)]
-    embed_resource::compile("windows/resguard.rc", embed_resource::NONE);
+    let _ = embed_resource::compile("windows/resguard.rc", embed_resource::NONE);
 }
