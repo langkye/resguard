@@ -47,7 +47,11 @@ fn the_socket_endpoint_answers_the_instance_facts() {
         assert!(!info.instance.runtime_dir_is_fallback);
     }
     assert_eq!(info.instance.socket_path, daemon.socket.to_string_lossy());
-    assert_eq!(info.instance.data_dir, daemon.root.to_string_lossy());
+    // data_dir 取自配置里的 store 路径（夹具按 TOML 习惯写成正斜杠形态）：两边同形态比对
+    assert_eq!(
+        info.instance.data_dir,
+        daemon.root.to_string_lossy().replace('\\', "/")
+    );
     assert!(!info.instance.http.enabled, "夹具把 HTTP 关着");
     // ② 主机不变量（不依赖本机网卡情况）
     assert!(info.host.cpu_logical >= 1);
