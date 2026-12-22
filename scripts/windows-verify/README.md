@@ -32,7 +32,7 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-verify\verify.ps1 -Self
 
 参数一览：`-Exe`（被测 exe，缺省从脚本目录/父目录探测）、`-Tier ci|full`、`-SecondAccount`、
 `-Commit`（sidecar 缺席时的指纹兜底）、`-OutputDir`（报告目录）、`-BootCheck`、`-SelfTest`、
-`-Mode Report|Direct`、`-KnownFail`（已知预期失败的检查 id，如 `C2e`）、`-KeepFiles`（保留临时目录）。
+`-Mode Report|Direct`、`-KnownFail`（已知预期失败的检查 id，逗号分隔）、`-KeepFiles`（保留临时目录）。
 
 ## 产物
 

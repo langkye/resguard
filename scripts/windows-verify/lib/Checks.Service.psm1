@@ -309,7 +309,7 @@ function Invoke-C2dEventsExist {
 }
 
 function Invoke-C2eEventMessageClean {
-    # C2e：事件源未注册时 Message 是本地化样板文，判不洁；源注册后渲染与插入串一致即过
+    # C2e：服务安装注册事件源后，渲染 Message 应与插入串一致；未注册源的本地化样板文判不洁
     param([Parameter(Mandatory)]$Ctx)
     $checkStartedAt = Get-Date
     $events = @(Get-ResguardEvents -Since $Ctx.ReportStart)
@@ -326,7 +326,7 @@ function Invoke-C2eEventMessageClean {
         $clean = Test-EventMessageClean -Message $messageText -InsertionText $insertion
         if ($clean) { $status = 'pass'; $reason = '' }
         else {
-            $reason = '渲染 Message 与插入串不一致：事件源未注册或消息渲染异常'
+            $reason = '渲染 Message 与插入串不一致（消息渲染异常）'
         }
     }
     Add-Result -State $Ctx.State -Id 'C2e' -Title '事件消息语言中立可读（无本地化样板文）' -SpecRef 'windows-step1 §11 / C2e' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt

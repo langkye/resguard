@@ -1,5 +1,7 @@
 //! `resguard config [--edit]` 的集成用例：对着真的守护进程（或只会 404 的假老版守护进程）跑真命令。
 //! HOME、cwd、运行时目录全部指进临时目录，不碰机器上真实的 `~/.config`、`/etc` 与正在跑的实例。
+//! 假守护进程与编辑器脚本走 Unix socket 与 POSIX 权限位：unix 专属，Windows 作业不跑。
+#![cfg(unix)]
 
 mod support;
 

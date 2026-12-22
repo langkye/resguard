@@ -351,16 +351,16 @@ mod tests {
             Cli::try_parse_from(["resguard", "service", "install", "--config", "x.toml"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Service {
+            Some(Command::Service {
                 action: ServiceAction::Install { config: Some(_) }
-            }
+            })
         ));
         let cli = Cli::try_parse_from(["resguard", "service", "install"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Service {
+            Some(Command::Service {
                 action: ServiceAction::Install { config: None }
-            }
+            })
         ));
         for (name, expected) in [
             ("uninstall", ServiceAction::Uninstall),
@@ -368,7 +368,7 @@ mod tests {
             ("stop", ServiceAction::Stop),
         ] {
             let cli = Cli::try_parse_from(["resguard", "service", name]).unwrap();
-            let Command::Service { action } = cli.command else {
+            let Some(Command::Service { action }) = cli.command else {
                 panic!("{name} 应解析成 service 子命令");
             };
             assert_eq!(action, expected, "{name} 应解析成对应动作");
@@ -377,9 +377,9 @@ mod tests {
             Cli::try_parse_from(["resguard", "service", "run", "--config", "x.toml"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Service {
+            Some(Command::Service {
                 action: ServiceAction::Run { config: Some(_) }
-            }
+            })
         ));
     }
 }

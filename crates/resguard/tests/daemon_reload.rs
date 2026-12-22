@@ -60,6 +60,9 @@ fn schedule_is_fully_hot_reloadable_and_invalid_changes_keep_the_old_plan() {
     assert!(!daemon.stderr_text().contains("要重启才生效"));
 }
 
+// 用例机制依赖 SIGHUP 与 Unix socket 补丁：unix 专属（Windows 无 SIGHUP，
+// 文件监听热重载由真机验证程序覆盖）
+#[cfg(unix)]
 #[test]
 fn a_change_seen_by_both_sighup_and_the_watcher_reloads_only_once() {
     let daemon = Daemon::start(&config_with_target(30));

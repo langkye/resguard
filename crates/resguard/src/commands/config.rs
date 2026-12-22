@@ -245,7 +245,8 @@ fn editor_command(visual: Option<&OsStr>, editor: Option<&OsStr>) -> Vec<OsStrin
     vec![OsString::from("vi")]
 }
 
-#[cfg(test)]
+// 测试用假守护进程走 Unix socket 与 /bin/sh 脚本：unix 专属，Windows 作业不跑
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{BufReader, Write};

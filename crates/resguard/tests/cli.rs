@@ -37,8 +37,15 @@ fn version_flags_print_the_version_line_and_exit_zero() {
 }
 
 /// 回退目录 `/run/resguard.sock` 上有实例在跑时，拿它做不了「连不上」的用例（TUI 测试同款守卫）。
+#[cfg(unix)]
 fn fallback_socket_is_free() -> bool {
     std::os::unix::net::UnixStream::connect("/run/resguard.sock").is_err()
+}
+
+/// Windows 没有这条回退 socket：CI 上也不会有系统级实例在跑，守卫恒过。
+#[cfg(windows)]
+fn fallback_socket_is_free() -> bool {
+    true
 }
 
 #[test]

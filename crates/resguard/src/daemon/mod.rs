@@ -3,10 +3,13 @@
 pub mod config_file;
 pub mod config_write;
 pub mod core;
-pub mod instance;
+/// 经典事件源的注册与注销（服务安装/卸载时各调一次）。
+#[cfg(windows)]
+pub mod event_source;
 /// 平台化测试夹具（Windows 第一步的「维持必须关」规则，规格 §7）。
 #[cfg(test)]
 mod fixture;
+pub mod instance;
 pub mod launch;
 pub mod lock;
 pub mod log;

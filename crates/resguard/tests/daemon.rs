@@ -7,8 +7,7 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-// 控制补丁只有 unix 门控的前两条用例在用
-#[cfg(unix)]
+// 补丁类型跨平台（proto 层），unix 门控的用例之外 main 侧用例也用
 use resguard_api::proto::{ControlPatch, Patch};
 
 #[cfg(unix)]

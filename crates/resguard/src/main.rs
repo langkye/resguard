@@ -55,7 +55,7 @@ fn main() -> ExitCode {
         }
         // Windows 服务管理（规格 §5）
         #[cfg(windows)]
-        Command::Service { action } => service::handle(action),
+        Some(Command::Service { action }) => service::handle(action),
     }
 }
 

@@ -22,7 +22,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{service_dispatcher, Error};
 
 use crate::cli::ServiceAction;
-use crate::daemon::{config_file, launch, log};
+use crate::daemon::{config_file, event_source, launch, log};
 
 /// SCM 里的服务名。
 pub const SERVICE_NAME: &str = "resguard";
@@ -93,6 +93,11 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
     // 2. 建服务（LocalSystem 即系统实例，规格 §5）。binPath 由 windows-service 组装并转义
     let executable =
         std::env::current_exe().map_err(|error| format!("找不到自己的可执行文件路径：{error}"))?;
+    // 3. 注册经典事件源（Application 日志，EventMessageFile 指向本可执行文件）：
+    //    ReportEventW 写的事件要渲染得出来，源先得在注册表里。放在建服务之前——
+    //    注册失败就什么都不装；注册是无副作用的单键写入，建服务失败留下的空键无害，
+    //    uninstall 重跑会一并清掉
+    event_source::register(&executable)?;
     let info = ServiceInfo {
         name: SERVICE_NAME.into(),
         display_name: "ResGuard".into(),
@@ -136,7 +141,7 @@ fn install(config: Option<PathBuf>) -> Result<(), String> {
         })
         .map_err(|error| service_error("更新故障恢复动作", error))?;
     eprintln!(
-        "resguard: 服务已安装（{SERVICE_NAME}，启动类型：自动，可执行文件 {}，配置 {}）",
+        "resguard: 服务已安装（{SERVICE_NAME}，启动类型：自动，可执行文件 {}，配置 {}，事件源 ResGuard 已注册）",
         executable.display(),
         path.display()
     );
@@ -152,8 +157,12 @@ fn uninstall() -> Result<(), String> {
     service
         .delete()
         .map_err(|error| service_error("标记删除", error))?;
+    // 事件源注册一并清掉（install 时注册的）；键本就不在不算错
+    event_source::unregister()?;
     // SCM 的删除是标记删除：正在运行的实例停止后才真正消失
-    eprintln!("resguard: 服务已卸载（标记删除；正在运行的实例停止后真正消失）");
+    eprintln!(
+        "resguard: 服务已卸载（标记删除；正在运行的实例停止后真正消失；事件源 ResGuard 已注销）"
+    );
     Ok(())
 }
 

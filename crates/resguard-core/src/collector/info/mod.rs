@@ -6,13 +6,19 @@
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "windows")]
+pub mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
+#[cfg(target_os = "windows")]
+use windows as platform;
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+#[cfg(unix)]
+use std::net::Ipv4Addr;
+use std::net::Ipv6Addr;
 
 use serde::{Deserialize, Serialize};
 
@@ -70,13 +76,21 @@ pub fn collect() -> HostInfo {
     host
 }
 
-/// 逻辑核数。`sysconf` 只读系统常量；答 0 的极端情形按 1 算（与采样器 `ncpu` 同口径）。
+/// 逻辑核数。unix 走 `sysconf`，Windows 走 `GetSystemInfo`；答 0 的极端情形按 1 算
+/// （与采样器 `ncpu` 同口径）。
+#[cfg(unix)]
 fn logical_cores() -> u32 {
     // SAFETY: sysconf 只读取系统常量。
     unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as u32
 }
 
-/// 主机名。`gethostname` 失败、或名字太长写不进 256 字节缓冲（没有 NUL 结尾）都算取不到。
+#[cfg(windows)]
+fn logical_cores() -> u32 {
+    platform::logical_cores()
+}
+
+/// 主机名。取不到（调用失败、空名）就是 `None`。
+#[cfg(unix)]
 fn hostname() -> Option<String> {
     let mut buf = [0u8; 256];
     // SAFETY: 缓冲区与长度一致；gethostname 失败时不动缓冲区。
@@ -89,8 +103,15 @@ fn hostname() -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+#[cfg(windows)]
+fn hostname() -> Option<String> {
+    platform::hostname()
+}
+
 /// 按网卡枚举地址：非回环的 IPv4 全列；IPv6 只列全局地址（`Ipv6Addr::is_global`：
-/// 回环、链路本地、唯一本地都不算）。同一地址去重。
+/// 回环、链路本地、唯一本地都不算）。同一地址去重。unix 走 `getifaddrs`，
+/// Windows 走 `GetAdaptersAddresses`。
+#[cfg(unix)]
 fn interface_addresses() -> Result<Vec<IpAddress>, String> {
     let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: head 由 getifaddrs 填写，最后用 freeifaddrs 释放；中途只读。
@@ -145,6 +166,12 @@ fn interface_addresses() -> Result<Vec<IpAddress>, String> {
     Ok(out)
 }
 
+#[cfg(windows)]
+fn interface_addresses() -> Result<Vec<IpAddress>, String> {
+    platform::interface_addresses()
+}
+
+#[cfg(unix)]
 fn ipv4_from_sockaddr(addr: &libc::sockaddr_in) -> Ipv4Addr {
     Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr).to_be_bytes())
 }
@@ -302,6 +329,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn ipv4_sockaddr_keeps_network_order_octets() {
         // SAFETY: sockaddr_in is a plain C address struct; zero is a valid empty value,
