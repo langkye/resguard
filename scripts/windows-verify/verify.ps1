@@ -243,7 +243,8 @@ try {
         # C0b 版本探测
         $c0bStart = Get-Date
         $probe = Invoke-VersionProbe -ExePath $resolvedExe
-        $versionOk = ($probe.exit_code -eq 0 -and $probe.output -match '^resguard\s+\d+\.\d+\.\d+')
+        # 版本行两种历史形态都认：`resguard 0.3.0` 与 `resguard version: 0.3.0`（版本子命令现行格式）
+        $versionOk = ($probe.exit_code -eq 0 -and $probe.output -match '^resguard(\s+version:)?\s+\d+\.\d+\.\d+')
         Add-Result -State $state -Id 'C0b' -Title '版本探测' -SpecRef 'C0b' -Tier 'ci' -Status $(if ($versionOk) { 'pass' } else { 'fail' }) -Reason $(if ($versionOk) { '' } else { "退出码 $($probe.exit_code)，输出「$($probe.output)」" }) -Measurements @{ exit_code = $probe.exit_code; output = $probe.output } -StartedAt $c0bStart
 
         # C0c sidecar 完整性

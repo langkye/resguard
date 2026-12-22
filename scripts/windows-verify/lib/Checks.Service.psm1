@@ -81,12 +81,15 @@ function Get-ResguardEvents {
     # 不能用 FilterHashtable 的 ProviderName 过滤——Event Log 源未注册时该过滤按注册表
     # 枚举 provider，未注册源不在枚举里，查询恒空（第九轮 CI 实测：事件确实写进去了，主查询读 0）。
     # MaxEvents 2000 只是窗口上限防日志洪泛（CI 窗口约 2 分钟，实际量远小于此）。
+    # 读 0 不轻信：服务重启/写回测试的写入洪峰里日志文件会轮转，wevtapi 报 file changed、
+    # -ErrorAction Stop 整个抛掉。改 SilentlyContinue 收部分结果，空了再重试两轮
+    #（run 50977580461：主查询 0、两毫秒后的诊断查询读到 2、收尾快照读到全量）。
     param([datetime]$Since)
-    try {
-        $recent = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since } -MaxEvents 2000 -ErrorAction Stop)
-    }
-    catch {
-        return @()
+    $recent = @()
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $recent = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since } -MaxEvents 2000 -ErrorAction SilentlyContinue)
+        if ($recent.Count -gt 0) { break }
+        Start-Sleep -Seconds 2
     }
     return (Filter-ResguardEvents -Events $recent)
 }

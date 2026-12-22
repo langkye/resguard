@@ -43,6 +43,10 @@ windows-sys = { version = "0.101", features = [
 ] }
 windows-service = "0.8"
 
+# 事件消息表嵌入 exe 的 .rsrc 段（build.rs 里 rc.exe 编译 windows/resguard.rc）
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempfile = "3"
 libc = { workspace = true }

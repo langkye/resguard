@@ -3,7 +3,7 @@
 # C4d/C4e 是 real（人工），由编排层写进 manual_checks。
 Set-StrictMode -Version 2.0
 
-$script:ExpectedCsp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+$script:ExpectedCsp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 function Get-AssetPaths {
     # 纯函数：从 index.html 提取本站静态资源路径（src/href；跳过外链、data:、锚点、协议相对）
@@ -166,7 +166,7 @@ function Invoke-PanelChecksSelfTests {
     & $assert '资产路径: 空 HTML 给空' (@(Get-AssetPaths -Html '').Count -eq 0)
 
     # Test-CspHeader：常量一致/不一致
-    & $assert 'CSP: 与常量一致判过' (Test-CspHeader -Header "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    & $assert 'CSP: 与常量一致判过' (Test-CspHeader -Header "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     & $assert 'CSP: 少一段判不过' (-not (Test-CspHeader -Header "default-src 'none'; script-src 'self'"))
 
     # Get-ExpectedContentType：css/js/html

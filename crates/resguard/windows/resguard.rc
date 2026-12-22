@@ -1,0 +1,7 @@
+// 事件消息表资源：资源 ID 1（Event Log 查找消息表用的固定 ID）、类型 MESSAGETABLE。
+// 二进制 resguard.msg.bin 按 winnt.h 的 MESSAGE_RESOURCE_DATA 直出（28 字节）：
+// 单块 [事件 ID 0..0] 指向一条 Unicode 条目，模板就是 "%1"——渲染结果 = 第一插入串。
+// 守护进程 ReportEventW 用 ID 0 + 单插入串（日志行，daemon/log.rs），查看器把消息
+// 渲染成该行本身：语言中立、无本地化样板文（C2e 判据）。不依赖 mc.exe。
+LANGUAGE 0x9, 0x1
+1 MESSAGETABLE "resguard.msg.bin"
