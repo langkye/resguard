@@ -30,12 +30,22 @@ fn the_socket_endpoint_answers_the_instance_facts() {
         info.instance.config_source, "--config 指定",
         "夹具总是显式给 --config"
     );
-    assert_eq!(
-        info.instance.runtime_dir,
-        daemon.root.to_string_lossy(),
-        "运行时目录就是夹具目录，不是回退"
-    );
-    assert!(!info.instance.runtime_dir_is_fallback);
+    // 运行时目录：unix 是夹具目录；Windows 第一步没有运行时目录——本地通道是命名管道，
+    // 挂在全局 \\.\pipe\ 命名空间下，回填的就是管道根（两边都不是回退）
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            info.instance.runtime_dir,
+            daemon.root.to_string_lossy(),
+            "运行时目录就是夹具目录，不是回退"
+        );
+        assert!(!info.instance.runtime_dir_is_fallback);
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(info.instance.runtime_dir, r"\\.\pipe\");
+        assert!(!info.instance.runtime_dir_is_fallback);
+    }
     assert_eq!(info.instance.socket_path, daemon.socket.to_string_lossy());
     assert_eq!(info.instance.data_dir, daemon.root.to_string_lossy());
     assert!(!info.instance.http.enabled, "夹具把 HTTP 关着");

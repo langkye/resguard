@@ -834,12 +834,15 @@ http_listen = "127.0.0.1:7788"
     fn a_missing_max_target_cpu_defaults_to_max_of_90_and_the_target() {
         // 没写就是缺省上限 max(90, target_cpu)：常规目标下限 90；老配置的高目标（如 95 配小死区）
         // 升级到带软上限的版本不报错，上限即当前目标
-        let cfg = parse("[control]\ntarget_cpu = 30.0\n").unwrap();
+        let cfg = parse(&q("[control]\ntarget_cpu = 30.0\n")).unwrap();
         assert_eq!(cfg.control.max_target_cpu, None);
         assert_eq!(cfg.control.effective_max_target_cpu(), 90.0);
-        let old = parse("[control]\ntarget_cpu = 95.0\ndeadband = 4.0\n").unwrap();
+        let old = parse(&q("[control]\ntarget_cpu = 95.0\ndeadband = 4.0\n")).unwrap();
         assert_eq!(old.control.effective_max_target_cpu(), 95.0);
-        assert_eq!(parse("").unwrap().control.effective_max_target_cpu(), 90.0);
+        assert_eq!(
+            parse(&q("")).unwrap().control.effective_max_target_cpu(),
+            90.0
+        );
     }
 
     #[test]
@@ -848,31 +851,33 @@ http_listen = "127.0.0.1:7788"
             // 目标取在上限上（死区跟着压小，别让交叉校验抢戏）：写多少就是多少
             let text =
                 format!("[control]\ntarget_cpu = {cap}\ndeadband = 0.5\nmax_target_cpu = {cap}\n");
-            let cfg = parse(&text).unwrap();
+            let cfg = parse(&q(&text)).unwrap();
             assert_eq!(cfg.control.max_target_cpu, Some(cap), "{text}");
             assert_eq!(cfg.control.effective_max_target_cpu(), cap, "{text}");
         }
         for bad in ["0.5", "100.0", "nan"] {
             let text = format!("[control]\nmax_target_cpu = {bad}\n");
-            assert_eq!(err(&text).field, "control.max_target_cpu", "{text}");
+            assert_eq!(err(&q(&text)).field, "control.max_target_cpu", "{text}");
         }
     }
 
     #[test]
     fn a_target_above_an_explicit_cap_is_rejected_with_guidance() {
-        let e = err("[control]\ntarget_cpu = 95.0\ndeadband = 2.0\nmax_target_cpu = 90.0\n");
+        let e = err(&q(
+            "[control]\ntarget_cpu = 95.0\ndeadband = 2.0\nmax_target_cpu = 90.0\n",
+        ));
         assert_eq!(e.field, "control.target_cpu");
         assert!(e.message.contains("超过上限 90.0"), "{e}");
         assert!(e.message.contains("control.max_target_cpu"), "{e}");
         // 恰好等于上限：放行
-        parse("[control]\ntarget_cpu = 90.0\nmax_target_cpu = 90.0\n").unwrap();
+        parse(&q("[control]\ntarget_cpu = 90.0\nmax_target_cpu = 90.0\n")).unwrap();
     }
 
     #[test]
     fn a_target_above_the_default_cap_gets_the_pointer_to_the_config_file() {
         // 缺省上限对配置文件恒满足（见上一条）；这条文案只在运行时改目标时出现——
         // 守护进程拿配置文件里的节当锚（`Settings::set_control`），这里直接锚出两条。
-        let section = parse("[control]\ntarget_cpu = 30.0\n").unwrap().control;
+        let section = parse(&q("[control]\ntarget_cpu = 30.0\n")).unwrap().control;
         let e = section.ensure_target_within_cap(91.0).unwrap_err();
         assert_eq!(e.field, "control.target_cpu");
         assert!(
@@ -880,7 +885,7 @@ http_listen = "127.0.0.1:7788"
                 .contains("91.0 超过上限 90.0（缺省 90；需要更高目标时在配置文件设置 control.max_target_cpu）"),
             "{e}"
         );
-        let old = parse("[control]\ntarget_cpu = 95.0\ndeadband = 4.0\n")
+        let old = parse(&q("[control]\ntarget_cpu = 95.0\ndeadband = 4.0\n"))
             .unwrap()
             .control;
         let e = old.ensure_target_within_cap(96.0).unwrap_err();
@@ -892,16 +897,25 @@ http_listen = "127.0.0.1:7788"
     fn the_cap_and_the_deadband_cross_check_both_apply() {
         // 目标越过了显式上限：先报更根本的那条
         assert_eq!(
-            err("[control]\ntarget_cpu = 96.0\ndeadband = 5.0\nmax_target_cpu = 90.0\n").field,
+            err(&q(
+                "[control]\ntarget_cpu = 96.0\ndeadband = 5.0\nmax_target_cpu = 90.0\n"
+            ))
+            .field,
             "control.target_cpu"
         );
         // 目标在上限内：死区交叉校验照旧拦人
         assert_eq!(
-            err("[control]\ntarget_cpu = 92.0\ndeadband = 8.0\nmax_target_cpu = 95.0\n").field,
+            err(&q(
+                "[control]\ntarget_cpu = 92.0\ndeadband = 8.0\nmax_target_cpu = 95.0\n"
+            ))
+            .field,
             "control.deadband"
         );
         // 两条都满足：放行
-        parse("[control]\ntarget_cpu = 92.0\ndeadband = 2.0\nmax_target_cpu = 95.0\n").unwrap();
+        parse(&q(
+            "[control]\ntarget_cpu = 92.0\ndeadband = 2.0\nmax_target_cpu = 95.0\n",
+        ))
+        .unwrap();
     }
 
     #[test]
@@ -968,8 +982,8 @@ http_listen = "127.0.0.1:7788"
     #[test]
     fn a_schedule_section_parses_with_its_defaults() {
         // 没有 [[schedule]] 就没有计划（完全向后兼容）
-        assert!(parse("").unwrap().schedule.is_empty());
-        let cfg = parse("[[schedule]]\nevery = \"2h\"\n").unwrap();
+        assert!(parse(&q("")).unwrap().schedule.is_empty());
+        let cfg = parse(&q("[[schedule]]\nevery = \"2h\"\n")).unwrap();
         assert_eq!(cfg.schedule.len(), 1);
         let section = &cfg.schedule[0];
         assert!(section.enabled, "缺省开启");
@@ -982,9 +996,10 @@ http_listen = "127.0.0.1:7788"
             ),
             (Some("2h"), None, None)
         );
-        let cfg =
-            parse("[[schedule]]\ncron = \"0 8 * * 1-5\"\nduration = \"10h\"\nenabled = false\n")
-                .unwrap();
+        let cfg = parse(&q(
+            "[[schedule]]\ncron = \"0 8 * * 1-5\"\nduration = \"10h\"\nenabled = false\n",
+        ))
+        .unwrap();
         assert_eq!(cfg.schedule[0].duration, "10h");
         assert!(!cfg.schedule[0].enabled);
     }
@@ -1028,11 +1043,11 @@ http_listen = "127.0.0.1:7788"
                 "schedule.duration",
             ),
         ] {
-            assert_eq!(err(text).field, field, "{text}");
+            assert_eq!(err(&q(text)).field, field, "{text}");
         }
         // 边界上的值放行：1m / 31d / 1s / 7d / duration 恰好小于 every
-        parse("[[schedule]]\nevery = \"1m\"\nduration = \"59s\"\n").unwrap();
-        parse("[[schedule]]\nevery = \"31d\"\nduration = \"7d\"\n").unwrap();
+        parse(&q("[[schedule]]\nevery = \"1m\"\nduration = \"59s\"\n")).unwrap();
+        parse(&q("[[schedule]]\nevery = \"31d\"\nduration = \"7d\"\n")).unwrap();
     }
 
     #[test]
@@ -1040,7 +1055,7 @@ http_listen = "127.0.0.1:7788"
         // 分钟/小时是「当日网格」：超过一天的步长只会每天触发一次，与「每 30 小时」的直觉不符，直接拒绝。
         for raw in ["1500m", "30h"] {
             let text = format!("[[schedule]]\nevery = {raw:?}\nduration = \"15m\"\n");
-            let error = parse(&text).unwrap_err();
+            let error = parse(&q(&text)).unwrap_err();
             assert_eq!(error.field, "schedule.every", "{raw}");
             assert!(
                 error.message.contains("不能超过一天") && error.message.contains("d/w"),
@@ -1049,8 +1064,8 @@ http_listen = "127.0.0.1:7788"
             );
         }
         // 恰好一天放行：1440m / 24h 就是「每天零点」的网格语义
-        parse("[[schedule]]\nevery = \"1440m\"\nduration = \"1h\"\n").unwrap();
-        parse("[[schedule]]\nevery = \"24h\"\nduration = \"1h\"\n").unwrap();
+        parse(&q("[[schedule]]\nevery = \"1440m\"\nduration = \"1h\"\n")).unwrap();
+        parse(&q("[[schedule]]\nevery = \"24h\"\nduration = \"1h\"\n")).unwrap();
     }
 
     #[test]
@@ -1061,14 +1076,17 @@ http_listen = "127.0.0.1:7788"
             "9223372036854775807m",
         ] {
             let text = format!("[[schedule]]\nevery = {raw:?}\nduration = \"1s\"\n");
-            assert_eq!(parse(&text).unwrap_err().field, "schedule.every");
+            assert_eq!(parse(&q(&text)).unwrap_err().field, "schedule.every");
         }
     }
 
     #[test]
     fn only_one_schedule_is_currently_supported() {
         assert_eq!(
-            err("[[schedule]]\nevery = \"1h\"\n\n[[schedule]]\nevery = \"2h\"\n").field,
+            err(&q(
+                "[[schedule]]\nevery = \"1h\"\n\n[[schedule]]\nevery = \"2h\"\n"
+            ))
+            .field,
             "schedule"
         );
     }

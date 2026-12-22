@@ -82,22 +82,26 @@ mod tests {
 
     #[test]
     fn a_changed_schedule_is_hot_reloaded_not_restart_required() {
-        // 计划完全热重载（设计 4.5）：换了计划不进重启名单
-        let base = crate::config::parse("[[schedule]]\nevery = \"2h\"\n").unwrap();
-        let changed =
-            crate::config::parse("[[schedule]]\ncron = \"0 8 * * 1-5\"\nduration = \"10h\"\n")
-                .unwrap();
+        // 计划完全热重载（设计 4.5）：换了计划不进重启名单。夹具过 q（Windows 平台规则，规格 §7）
+        let base =
+            crate::config::parse(&crate::config::q("[[schedule]]\nevery = \"2h\"\n")).unwrap();
+        let changed = crate::config::parse(&crate::config::q(
+            "[[schedule]]\ncron = \"0 8 * * 1-5\"\nduration = \"10h\"\n",
+        ))
+        .unwrap();
         assert!(restart_required(&base, &changed).is_empty());
-        let removed = crate::config::parse("").unwrap();
+        let removed = crate::config::parse(&crate::config::q("")).unwrap();
         assert!(restart_required(&base, &removed).is_empty());
     }
 
     #[test]
     fn a_changed_target_cap_is_hot_reloaded_not_restart_required() {
-        // 目标软上限跟着 [control] 一起热重载：调大调小都不用重启
-        let base = crate::config::parse("[control]\nmax_target_cpu = 90.0\n").unwrap();
-        let raised = crate::config::parse("[control]\nmax_target_cpu = 96.0\n").unwrap();
-        let dropped = crate::config::parse("[control]\n").unwrap();
+        // 目标软上限跟着 [control] 一起热重载：调大调小都不用重启。夹具过 q（同上）
+        let base =
+            crate::config::parse(&crate::config::q("[control]\nmax_target_cpu = 90.0\n")).unwrap();
+        let raised =
+            crate::config::parse(&crate::config::q("[control]\nmax_target_cpu = 96.0\n")).unwrap();
+        let dropped = crate::config::parse(&crate::config::q("[control]\n")).unwrap();
         assert!(restart_required(&base, &raised).is_empty());
         assert!(restart_required(&raised, &dropped).is_empty());
     }

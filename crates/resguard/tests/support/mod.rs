@@ -364,11 +364,13 @@ pub fn free_address() -> String {
         .to_string()
 }
 
-/// 跑一次 `resguard <args…>`，运行时目录是 `runtime_dir`：经命令行改运行时开关的测试用它。
-pub fn cli(runtime_dir: &Path, args: &[&str]) -> Output {
+/// 跑一次 `resguard <args…>`，对准 `daemon` 的运行时隔离面：经命令行改运行时开关的测试用它。
+/// unix 注入它的 `XDG_RUNTIME_DIR`；windows 注入它的 `RESGUARD_RUNTIME_BASE`（对象基名）——
+/// 两边都靠它算出同一个本地通道位置，CLI 才连得上这个守护进程。
+pub fn cli(daemon: &Daemon, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_resguard"))
         .args(args)
-        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env(daemon.runtime_env.key, &daemon.runtime_env.value)
         .output()
         .expect("启动 resguard")
 }

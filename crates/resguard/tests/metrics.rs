@@ -22,7 +22,7 @@ fn metrics_live_and_die_with_the_http_switch() {
         http_request(&listen, "GET", "/metrics").is_none(),
         "HTTP 关着时 /metrics 不该可达"
     );
-    let output = cli(&daemon.root, &["http", "on"]);
+    let output = cli(&daemon, &["http", "on"]);
     assert!(
         output.status.success(),
         "{}",
@@ -83,7 +83,7 @@ fn metrics_live_and_die_with_the_http_switch() {
     );
 
     // 关掉 HTTP：监听器整体拆除，/metrics 随之不可达
-    let output = cli(&daemon.root, &["http", "off"]);
+    let output = cli(&daemon, &["http", "off"]);
     assert!(
         output.status.success(),
         "{}",

@@ -1,4 +1,8 @@
 //! 系统本地时区的夏令时边界。独立子进程携带 TZ，避免修改并行测试的进程环境。
+//! 只跑 unix：TZ 环境变量是 unix libc 的机制，Windows 的 chrono::Local 读系统时区
+//! （CI runner 是 UTC，没有可拨的夏令时边界）——这份覆盖留在能控制时区的平台。
+#![cfg(unix)]
+
 use chrono::{Local, TimeZone};
 use resguard_core::schedule::{evaluate, Trigger};
 
