@@ -462,6 +462,11 @@ Save-ManualChecksMd -State $state -Path (Join-Path $OutputDir 'manual-checks.md'
 # zip 又含 report.json，同理。§4.1 样例本就只列 evidence/* 文件。system-env-raw.tmp 防御性排除
 # （C5d 的原始转储不该存在，见 Checks.Files.psm1）。
 $zipName = "resguard-windows-verify-{0}.zip" -f (Get-Date -Format 'yyyyMMdd-HHmmss')
+# 报告产物路径打出来（目录 / report.md / zip），失败排查直接定位文件——必须在下面的索引枚举之前：
+# harness.log 自身按字节数入索引（条目 20 第 B 项），索引定稿后就不再写它
+Log-Step ("报告目录：{0}" -f $OutputDir)
+Log-Step ("report.md：{0}" -f (Join-Path $OutputDir 'report.md'))
+Log-Step ("zip：{0}" -f (Join-Path $OutputDir $zipName))
 $indexEntries = @()
 $truncMap = Get-EvidenceTruncationMap
 $excludedFromIndex = @('report.json', $zipName, 'system-env-raw.tmp')
