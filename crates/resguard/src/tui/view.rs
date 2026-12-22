@@ -17,8 +17,10 @@ use super::theme;
 use crate::fmt::{bytes, pct, ratio, zone_label};
 use crate::timefmt;
 
-/// 各核条形图里，一个核占的列数：两位序号、空格、8 格的条、空格、`100%`。
-const METER_WIDTH: u16 = 17;
+/// 各核条形图里，一个核条的实宽：两位序号、空格、8 格的条、空格、三位百分数和 `%`。
+const METER_WIDTH: u16 = 16;
+/// 相邻两格的步距：条宽加上 `meters_block` 里 `join("   ")` 的 3 列间隔。
+const METER_STRIDE: u16 = METER_WIDTH + 3;
 /// 各核条形图最多占几行：核很多的机器只画排得下的前几个，把高度留给图表。
 const MAX_METER_ROWS: usize = 4;
 
@@ -508,11 +510,11 @@ impl Charts {
     }
 }
 
-/// 纵轴：0–100%。
+/// 纵轴：0–100%。ratatui 的 y 轴刻度按给定顺序自下而上画，所以低位在前。
 fn percent_axis() -> Axis<'static> {
     Axis::default()
         .bounds([0.0, 100.0])
-        .labels(["100", "50", "0"])
+        .labels(["0", "50", "100"])
         .style(Style::new().fg(theme::SECONDARY))
 }
 
@@ -600,9 +602,9 @@ fn core_percents(model: &Model) -> Vec<f32> {
         .map_or_else(Vec::new, |snapshot| snapshot.cpu_cores.clone())
 }
 
-/// 一行排得下几个核。
+/// 一行排得下几个核：按步距（条宽加间隔）整除。
 fn per_row(width: u16) -> usize {
-    usize::from(width / METER_WIDTH).max(1)
+    usize::from(width / METER_STRIDE).max(1)
 }
 
 /// 条形图要占几行。

@@ -134,6 +134,15 @@ fn braille_per_row(buffer: &Buffer, color: Color) -> BTreeMap<u16, usize> {
     rows
 }
 
+/// y 轴刻度所在行的文字：刻度画在图表内区左侧的第 1–3 列（第 0 列是边框）。
+fn axis_label_at(buffer: &Buffer, y: u16) -> String {
+    (1..4)
+        .map(|x| buffer[(x, y)].symbol())
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 #[test]
 fn the_header_sums_up_cpu_and_memory() {
     let lines = render_lines(&render(&model(), WIDTH, HEIGHT));
@@ -291,6 +300,45 @@ fn per_core_meters_show_every_core() {
         "{text}"
     );
     assert!(text.contains("19 █░░░░░░░  10%"), "{text}");
+}
+
+#[test]
+fn the_percent_axis_reads_0_at_the_bottom_and_100_at_the_top() {
+    let buffer = render(&model(), WIDTH, HEIGHT);
+    let lines = render_lines(&buffer);
+    let cpu = lines.iter().position(|l| l.contains("CPU 趋势")).unwrap();
+    let memory = lines.iter().position(|l| l.contains("内存趋势")).unwrap();
+    let row_of = |label: &str| {
+        (cpu + 1..memory).find(|&y| axis_label_at(&buffer, u16::try_from(y).unwrap()) == label)
+    };
+    let hundred = row_of("100").expect("找不到刻度 100");
+    let fifty = row_of("50").expect("找不到刻度 50");
+    let zero = row_of("0").expect("找不到刻度 0");
+    assert!(
+        hundred < fifty && fifty < zero,
+        "100@{hundred} 50@{fifty} 0@{zero}"
+    );
+}
+
+#[test]
+fn per_row_counts_by_the_real_stride_of_a_meter_row() {
+    // 一格条实宽 METER_WIDTH 列，格与格之间还有 3 列空格。
+    assert_eq!((per_row(178), per_row(120), per_row(80)), (9, 6, 4));
+}
+
+#[test]
+fn a_row_of_meters_never_overflows_the_terminal_width() {
+    // 一行 n 格占 n×步距 − (步距 − 条宽) 列（n 格条加 n−1 个 3 列间隔），
+    // 宽 40..=300 都不得超出。
+    let stride = usize::from(METER_STRIDE);
+    let cell = usize::from(METER_WIDTH);
+    for width in 40..=300u16 {
+        let count = per_row(width);
+        assert!(
+            count * stride - (stride - cell) <= usize::from(width),
+            "宽 {width} 排 {count} 格会溢出"
+        );
+    }
 }
 
 #[test]
