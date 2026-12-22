@@ -11,7 +11,7 @@
 **前置约定（适用于所有任务）：**
 
 - 命令都在仓库根下跑；shell 是 zsh。
-- Mac 上 `cargo check --target x86_64-pc-windows-msvc` 需要 `rustup target add x86_64-pc-windows-msvc`（规格 D1，放行后由用户确认是否授权；未授权时该命令跳过，以 Task 12 的 Windows 作业为准）。构建脚本（libsqlite3-sys）在 Mac 交叉下未验证——check 失败于 C 构建脚本时如实记录，不算任务失败，改以 CI Windows 作业验证。
+- Mac 上 `cargo check --target x86_64-pc-windows-msvc` 需要 `rustup target add x86_64-pc-windows-msvc`（规格 D1，评审通过后由用户确认是否授权；未授权时该命令跳过，以 Task 12 的 Windows 作业为准）。构建脚本（libsqlite3-sys）在 Mac 交叉下未验证——check 失败于 C 构建脚本时如实记录，不算任务失败，改以 CI Windows 作业验证。
 - 每个任务完成即提交，提交信息 `<type>: <描述>`，**无署名行**。
 - TDD 五步中「跑测试确认失败/通过」在没有对应平台运行时（Mac 上写 Windows 代码）的场合，改为：Linux 全量测试零回归 + `cargo check --target x86_64-pc-windows-msvc`（或 CI 作业）作为本任务的红绿验证；`#[cfg(windows)]` 测试在 Windows 作业上首跑即其 RED→GREEN 记录。
 - 规格里标注「实现时核实」的点（如 windows-sys 的 `Win32_System_Time` feature 名、`SYSTEM_PAGEFILE_INFORMATION` 字段单位）在对应任务实现时以 docs.rs/crate 源码核对，结论直接回填本文与规格的相应位置（均已回填）。
@@ -1874,7 +1874,7 @@ rg -n "/U[s]ers/|\.claude" README.md docs/DEVELOPMENT.md docs/architecture.md do
 
 预期：全部通过（敏感扫描 exit 1 = 无命中）；覆盖率以 Linux 作业的 llvm-cov Lines ≥ 80% 为准（Windows 不引入覆盖率工具——规格 §8）。
 
-- [ ] **Step 3: Commit + 推送 + CI 守望 + 停轮报告**
+- [ ] **Step 3: Commit + 推送 + CI 守望 + 收尾报告**
 
 ```bash
 git add -A
@@ -1882,7 +1882,7 @@ git commit -m "docs: Windows 第一步平台文档同步（README/DEVELOPMENT/ar
 git push -u origin <实现分支名>
 ```
 
-停轮报告按用户要求：任务清单、提交号、红绿记录、CI 链接、「CI 可验 / 须真机」两清单、三个最大风险。
+收尾报告按约定包含：任务清单、提交号、红绿记录、CI 链接、「CI 可验 / 须真机」两清单、三个最大风险。
 
 ---
 

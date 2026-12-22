@@ -1,12 +1,12 @@
 # Windows 真机验证程序 设计规格
 
-> 状态：文档先行轮（2026-12-18），**待用户审阅；实现轮在审阅通过后另行安排**。
-> 上游：[Windows 移植第一步规格增量](2026-12-18-windows-step1-design.md)（下称「windows-step1 规格」）的 §11「须真机」清单；Windows 第一步实现轮停轮报告的风险 1–3。
-> 定位：**独立验证程序**，默认报告模式——用户在真机跑出报告交协调侧分析；直连模式仅作疑难时升级手段（§10）。本程序不修改产品代码；它暴露的问题走单独的 fix 轮。
+> 本文是 2026-12-18 的设计记录，当时流程为文档先行：用户审阅通过后另行安排实现。实现与 CI 验证均已完成。
+> 上游：[Windows 移植第一步规格增量](2026-12-18-windows-step1-design.md)（下称「windows-step1 规格」）的 §11「须真机」清单；Windows 第一步实现收尾报告的风险 1–3。
+> 定位：**独立验证程序**，默认报告模式——用户在真机跑出报告交开发侧分析；直连模式仅作疑难时升级手段（§10）。本程序不修改产品代码；它暴露的问题走单独的修复提交。
 
 ## 0. 目标与非目标
 
-目标：把 windows-step1 规格 §11 的「须真机」清单变成一台 Windows 10+/Server 2016+ 机器上**一次运行、一份报告**：逐项 pass/fail/skip/blocked、失败自动取证、人工项只留 2–3 条。CI 的 Windows 作业顺带跑它的 ci-tier 冒烟，保证用户拿到手就能跑（doneMeans：程序入仓 + CI 跑通 ci-tier 冒烟 + runner 产出样例报告 + 用户在真机产出报告交协调侧复核）。
+目标：把 windows-step1 规格 §11 的「须真机」清单变成一台 Windows 10+/Server 2016+ 机器上**一次运行、一份报告**：逐项 pass/fail/skip/blocked、失败自动取证、人工项只留 2–3 条。CI 的 Windows 作业顺带跑它的 ci-tier 冒烟，保证用户拿到手就能跑（完成标准：程序入仓 + CI 跑通 ci-tier 冒烟 + runner 产出样例报告 + 用户在真机产出报告交开发侧复核）。
 
 非目标见 §13。
 
@@ -19,8 +19,8 @@
 | 目标机准备 | Win10+/Server 2016+ 自带 5.1，解 zip 即跑（用户已定「PowerShell 5.1 在线可作默认假设」） | 要拿 artifact 里的第二个 exe；版本错配时还得重发 |
 | 提权前可审计性 | **明文**：用户以管理员运行前可以先通读 | 黑盒：提权运行未审计的二进制 |
 | 诊断面 | 事件日志（`Get-WinEvent`）、SCM（`Get-CimInstance Win32_Service`）、ACL（`Get-Acl`）、计数器（CIM 类）都是原生 cmdlet | 每一样都要子进程调 `powershell`/`sc.exe` 再解析**本地化文本**输出，两层字符串处理 |
-| 真机迭代速度 | 文本补丁、分钟级重跑；直连排障时协调侧可直接改脚本 | 每个修复要重编译、重分发 artifact |
-| 新增依赖 | 零（`Compress-Archive`、`Read-Host -AsSecureString`、`Get-CimInstance` 都是系统自带） | 要加 crate（zip、口令输入），超出已授权的 windows-sys/windows-service 须停下裁定 |
+| 真机迭代速度 | 文本补丁、分钟级重跑；直连排障时开发侧可直接改脚本 | 每个修复要重编译、重分发 artifact |
+| 新增依赖 | 零（`Compress-Archive`、`Read-Host -AsSecureString`、`Get-CimInstance` 都是系统自带） | 要加 crate（zip、口令输入），超出产品代码既有的 windows-sys/windows-service 依赖范围，须先停下评审 |
 | 类型安全/测试 | 无编译期检查；靠 `-SelfTest`（纯函数单测）+ CI 在 **powershell.exe 5.1** 下冒烟兜底（§9） | cargo test/clippy 全套；但被测的「glue」逻辑多半是进程编排，单测价值有限 |
 | 仓库一致性 | 脚本不进 cargo llvm-cov 覆盖率口径——**验证工具不是产品代码**，测试策略=SelfTest+CI 冒烟，规格写明 | 与仓库语言一致 |
 
@@ -122,7 +122,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File verify.ps1 [参数]
 | C5c | 服务经 %ProgramData% 找系统级配置 | ci | 仅当 `%ProgramData%\resguard\config.toml` **不存在**时：放一份带标记值（`target_cpu = 37`）的配置 + 不带 `--config` 安装 → `status.control.target_cpu==37`（证明服务进程内 ProgramData 解析），结束删除；已存在→skip（不改用户的真实配置、也不拿它跑） |
 | C5d | 服务账户环境原始取证（**仅诊断**） | ci | 仅当 C5b/C5c fail 才跑：一次性计划任务以 SYSTEM 跑 `cmd /c set` 存 evidence，跑完删除；不参与判定 |
 
-## 4. 报告契约（协调侧复核的依据）
+## 4. 报告契约（开发侧复核的依据）
 
 ### 4.1 report.json 结构（`schema_version: 1`）
 
@@ -227,7 +227,7 @@ busy-loop 进程：恒 `finally` 终止；不打 CPU 亲和；上限 16 个、�
 - 意外中断的残留：下次运行开头检测并如实报告（不自动清别人可能还在用的东西；C2a 的安装前置已挡住服务残留）。
 
 ### 7.3 开机自启两步法
-程序本身不要求重启。流程：C2 全绿后报告里给出手动步——用户自行 `resguard service install --config <manual-config.toml>` 并重启；重启后跑 `verify.ps1 -BootCheck`，程序自动判 C2j 三条件（存在+Auto、RUNNING、进程启动时刻∈[LastBootUpTime, LastBootUpTime+2min]），产出独立小报告（同 schema、只有这一项），由用户交协调侧。没跑过 → 主报告里 C2j=skip（原因「两步法的重启步未做」）。
+程序本身不要求重启。流程：C2 全绿后报告里给出手动步——用户自行 `resguard service install --config <manual-config.toml>` 并重启；重启后跑 `verify.ps1 -BootCheck`，程序自动判 C2j 三条件（存在+Auto、RUNNING、进程启动时刻∈[LastBootUpTime, LastBootUpTime+2min]），产出独立小报告（同 schema、只有这一项），由用户交开发侧。没跑过 → 主报告里 C2j=skip（原因「两步法的重启步未做」）。
 
 ## 8. 跨会话与第二账号方法（C1 详细）
 
@@ -249,9 +249,9 @@ busy-loop 进程：恒 `finally` 终止；不打 CPU 亲和；上限 16 个、�
 ## 10. 直连模式（升级手段）
 
 同一程序、同一报告，差异只有呈现与交互契约：
-- `-Mode Direct`：无提示（口令类检查直接 blocked，提示「请在交互会话用 Report 模式跑该项」）；进度以 **JSONL**（每完成一项输出一行事件 JSON）写到 stdout，供协调侧远程跟随；人类可读输出关闭。
+- `-Mode Direct`：无提示（口令类检查直接 blocked，提示「请在交互会话用 Report 模式跑该项」）；进度以 **JSONL**（每完成一项输出一行事件 JSON）写到 stdout，供开发侧远程跟随；人类可读输出关闭。
 - 前提（程序外，规格写明）：机器可达（SSH/PowerShell remoting）、管理员凭据、**用户明示授权**。传输、凭据、授权流程不在本程序范围。
-- 定位：报告模式产出的问题需要现场加查时，协调侧用 Direct 模式远程复跑/取证；两模式报告可交并对比。
+- 定位：报告模式产出的问题需要现场加查时，开发侧用 Direct 模式远程复跑/取证；两模式报告可交并对比。
 
 ## 11. 安全边界
 
@@ -283,7 +283,7 @@ busy-loop 进程：恒 `finally` 终止；不打 CPU 亲和；上限 16 个、�
 - 不实现远程传输/授权流程（§10 前提在程序外）。
 - 不做常驻 agent/守护式监控。
 - 不测 Unix（Linux/macOS 的对应验证已有 CI 与人工轮）。
-- 不修改产品代码；发现的缺陷（包括 CI 冒烟首轮可能暴露的 `service run` 问题）走单独 fix 轮。
+- 不修改产品代码；发现的缺陷（包括 CI 冒烟首轮可能暴露的 `service run` 问题）走单独的修复提交。
 - Event Log 源注册不归本程序做——已由产品侧完成（服务安装注册、卸载注销，EventMessageFile 指向被测 exe）；本程序的 C2e 只如实反映现状。
 - 不做多机并发调度；一次一台机器、一份报告。
 

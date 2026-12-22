@@ -129,7 +129,7 @@ Assert -Name 'truncation: head 256KB and index flag' {
 
 **Files:**
 - Modify: `.github/workflows/ci.yml`（windows 作业）
-- Modify: `docs/DEVELOPMENT.md`（Windows 节追加「真机验证程序」用法）、`docs/README.md`（导航行已加，状态改「已复核放行并实现」）
+- Modify: `docs/DEVELOPMENT.md`（Windows 节追加「真机验证程序」用法）、`docs/README.md`（导航行已加，状态改「已评审通过并实现」）
 
 - [ ] **Step 1: ci.yml windows 作业**（在 build 步后追加）：
 
@@ -155,7 +155,7 @@ Assert -Name 'truncation: head 256KB and index flag' {
 
 （exe 重命名在 build 步已有；sidecar 与 exe 一起进 `resguard-windows-amd64` artifact。确切的步名/缩进以现 ci.yml 为准，动手前先读。）
 - [ ] **Step 2: 收尾门**：CI 六作业全绿（windows 作业新增自测+冒烟两步也绿）；样例报告 artifact 可下载、含 skip 标注全景；`cargo` 门照旧（fmt/clippy/musl/macOS test——脚本不进 cargo，但 lock/门照跑防误伤）。
-- [ ] **Step 3: 停轮报告**：任务清单、提交号、CI 链接、SelfTest 覆盖清单、CI 上 skip/blocked 的原因清单、首轮冒烟暴露的产品问题（若有）如实列出。
+- [ ] **Step 3: 收尾报告**：任务清单、提交号、CI 链接、SelfTest 覆盖清单、CI 上 skip/blocked 的原因清单、首轮冒烟暴露的产品问题（若有）如实列出。
 - [ ] **Step 4: 提交** —— `ci: windows 作业接验证程序自测与 ci-tier 冒烟` + `docs: 真机验证程序文档同步`
 
 ---
@@ -174,4 +174,4 @@ Assert -Name 'truncation: head 256KB and index flag' {
 
 - CI run 六作业全 success；windows 作业含 `-SelfTest` 与 ci-tier 冒烟两步全绿；artifact 三件（`resguard`、`resguard-windows-amd64`+sidecar、`resguard-windows-verify-report`）核对。
 - `-SelfTest` 全绿（5.1）；报告 schema 与规格 §4.1 逐字段一致（自测 + 人工抽查样例）。
-- 停轮报告发出后停轮——真机清单的实跑仍待用户真机（doneMeans 的最后一步）。
+- 收尾报告发出后本轮结束——真机清单的实跑仍待用户真机（完成标准的最后一步）。
