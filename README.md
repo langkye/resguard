@@ -95,6 +95,8 @@ cargo install cargo-zigbuild
 cargo zigbuild --release --target x86_64-unknown-linux-musl
 ```
 
+Windows 上同样 `cargo build --release`（产物 `target\release\resguard.exe`，事件消息表自动嵌入）；从 macOS / Linux 交叉编译用 cargo-xwin。前置条件与产物差异见[开发指南的 Windows 产物](docs/DEVELOPMENT.md#windows-产物)。
+
 ## 快速开始
 
 **1. 装成系统服务**（推荐，Linux + systemd）：

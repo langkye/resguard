@@ -97,6 +97,8 @@ cargo install cargo-zigbuild
 cargo zigbuild --release --target x86_64-unknown-linux-musl
 ```
 
+On Windows the same `cargo build --release` works (binary at `target\release\resguard.exe`, with the event message table embedded automatically); from macOS/Linux cross-compile with cargo-xwin. Prerequisites and artifact differences: see [Windows builds in the development guide](docs/DEVELOPMENT.md#windows-产物).
+
 ## Quick start
 
 **1. Install as a system service** (recommended on Linux + systemd):
