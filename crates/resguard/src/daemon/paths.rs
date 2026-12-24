@@ -202,15 +202,25 @@ pub mod windows_only {
             .collect()
     }
 
-    /// `\\.\pipe\` 目录里基名相同的其他管道（对齐 other_sockets 的探测语义）。
+    /// 本产品管道的名称形状：系统管道精确名（`\\.\pipe\<base>`），
+    /// 或用户管道形状（`\\.\pipe\<base>-S-<SID>`）。形状不符一律不算本产品实例——
+    /// 第三方软件也会用同样的字样建自己的管道（真机见过 `resguard\<GUID>` 命名空间里
+    /// 4 条可连通的第三方管道，旧的前缀匹配把它们误报成「另外还有实例」）。
+    /// 按字符串逐字节比较（大小写敏感）：`resguard-s-…`（小写 s）不是我们的形状。
+    pub fn is_resguard_pipe_name(name: &str) -> bool {
+        let system = system_pipe_name();
+        name == system || name.starts_with(&format!("{system}-S-"))
+    }
+
+    /// `\\.\pipe\` 目录里本产品形状的其他管道（对齐 other_sockets 的探测语义）。
+    /// 名单形状由 [`is_resguard_pipe_name`] 判定，不再用裸基名前缀。
     pub fn other_pipes(own: &std::path::Path) -> Vec<PathBuf> {
-        let prefix = format!("\\\\.\\pipe\\{}", runtime_base());
         std::fs::read_dir("\\\\.\\pipe\\")
             .map(|entries| {
                 entries
                     .flatten()
                     .map(|entry| entry.path())
-                    .filter(|path| path.to_string_lossy().starts_with(&prefix))
+                    .filter(|path| is_resguard_pipe_name(&path.to_string_lossy()))
                     .filter(|path| path != own)
                     .collect()
             })
@@ -380,5 +390,57 @@ mod windows_tests {
             assert_ne!(user, system, "用户管道带 SID 后缀");
             assert_eq!(system, &windows_only::system_pipe_name());
         }
+    }
+
+    // 真机 2026-12-24 实测的管道名：前两组真名来自 `\\.\pipe\` 目录枚举与进程对照。
+    // 本测试把基名钉回默认值再断言，名字按任务给的字面写。
+    #[test]
+    fn only_the_system_pipe_exact_name_and_sid_shaped_user_pipes_are_ours() {
+        let _serialized = env_lock();
+        std::env::set_var(RUNTIME_BASE_ENV, "resguard");
+        // 真例：系统管道精确名；用户管道形状（base-S-<SID>）
+        assert!(windows_only::is_resguard_pipe_name("\\\\.\\pipe\\resguard"));
+        assert!(windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard-S-1-5-21-3683620172-3543141806-2817660142-1003"
+        ));
+        // 假例：第三方同名命名空间的 4 条真名（`resguard\<GUID>` 形状，可连通但不是我们的）
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard\\C01BC476-A852-4dfd-B33F-E308F3497BF4\\1"
+        ));
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard\\C01BC476-A852-4dfd-B33F-E308F3497BF4\\3"
+        ));
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard\\00781D6E-0417-44d2-8082-9257B2CA9E0A"
+        ));
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard\\A81FA0C8-FC78-41D6-89D1-4AE8D6B47686"
+        ));
+        // 假例：同字样但形状不对——非 SID 后缀、无分隔连写、小写 s（大小写敏感）
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard-Foo"
+        ));
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard00781D6E"
+        ));
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\resguard-s-1-2-3"
+        ));
+        std::env::remove_var(RUNTIME_BASE_ENV);
+    }
+
+    #[test]
+    fn names_mentioning_resguard_with_a_different_prefix_stay_outside() {
+        let _serialized = env_lock();
+        std::env::set_var(RUNTIME_BASE_ENV, "resguard");
+        // 真机同日实测：这两条含 resguard 字样但前缀不同，扫描本来就不计入；
+        // 形状判定按字面逐字节比较，继续保持不计入。
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\ReconditionPiperesguard"
+        ));
+        assert!(!windows_only::is_resguard_pipe_name(
+            "\\\\.\\pipe\\A262AD1E-C7E0-42C3-8A20-E532F767EEEE_slrc_plugin_manager_personal_resguard"
+        ));
+        std::env::remove_var(RUNTIME_BASE_ENV);
     }
 }
