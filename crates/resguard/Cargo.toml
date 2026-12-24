@@ -43,8 +43,10 @@ windows-sys = { version = "0.101", features = [
 ] }
 windows-service = "0.8"
 
-# 事件消息表嵌入 exe 的 .rsrc 段（build.rs 里 rc.exe 编译 windows/resguard.rc）
-[target.'cfg(windows)'.build-dependencies]
+# 事件消息表嵌入 exe 的 .rsrc 段：build.rs 按编译目标门控（windows-msvc 才执行）。
+# build-dependencies 的 target 表按宿主平台评依赖，写成条件表会在非 Windows 宿主上
+# 缺这个 crate（build.rs 里 embed_resource 解析失败），所以必须无条件声明。
+[build-dependencies]
 embed-resource = "3"
 
 [dev-dependencies]
