@@ -188,7 +188,7 @@ function Invoke-C1aSystemPipeAcl {
         $measurements.acl_method = $sddlInfo.method
         $measurements.sddl = $sddlInfo.sddl
         if ($sddlInfo.sddl) {
-            # 采证注记（不判死）：DACL 形状供人工与停轮报告引用
+            # 采证注记（不判死）：DACL 形状供人工与验证报告引用
             $shape = Test-SystemPipeSddl -Sddl $sddlInfo.sddl
             $measurements.sddl_shape = @{ has_system = $shape.has_system; has_admins = $shape.has_admins; has_world = $shape.has_world; has_users = $shape.has_users }
         }

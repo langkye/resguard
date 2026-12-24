@@ -1,5 +1,4 @@
 ﻿# ResGuard Windows 真机验证程序：入口与编排。
-# 设计规格：docs/superpowers/specs/2026-12-18-windows-verify-harness-design.md
 # 拓扑与顺序（规格 §7）：管理员=服务拓扑（C2a–C2f → C1a/C1b/C3/C4/C5a/C5b → C2i → C2g → C2h →
 # C5c → C5d 条件）；非管理员=前台 daemon 拓扑（C1b/C3/C4/C5a，服务组 blocked）。
 [CmdletBinding()]

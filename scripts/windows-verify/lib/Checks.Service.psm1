@@ -18,7 +18,7 @@ function Get-ServiceExpectation {
     $configOk = $false
     if ($PathName) {
         # windows-service 0.8.1 组装的 binPath 不加引号（第八轮 CI 实测：SCM PathName 是裸路径）。
-        # 比对前剥引号，加/不加两种形态都认；带空格路径加不加引号都会坏，是产品侧风险（停轮报告另列）
+        # 比对前剥引号，加/不加两种形态都认；带空格路径加不加引号都会坏，是产品侧风险（验证报告另列）
         $unquoted = $PathName.Replace('"', '').ToLowerInvariant()
         $exeLower = ''
         if ($ExpectedExePath) { $exeLower = $ExpectedExePath.ToLowerInvariant() }
@@ -610,7 +610,7 @@ function Invoke-ServiceChecksSelfTests {
 
     # windows-service 0.8.1 实测不加引号（第八轮 CI：SCM PathName 裸路径）——剥引号比对两种形态都认
     $bare = Get-ServiceExpectation -PathName ('{0} service run --config {1}' -f $exe, $cfg) -StartMode 'Auto' -StartName 'LocalSystem' -ExpectedExePath $exe -ExpectedConfigPath $cfg
-    & $assert '服务期望: 不加引号形态放行' ($bare.binary_ok -and $bare.config_ok)
+    & $assert '服务期望: 不加引号形态通过' ($bare.binary_ok -and $bare.config_ok)
 
     $wrongExe = Get-ServiceExpectation -PathName ('"C:\other\resguard.exe" service run --config "{0}"' -f $cfg) -StartMode 'Auto' -StartName 'LocalSystem' -ExpectedExePath $exe -ExpectedConfigPath $cfg
     & $assert '服务期望: exe 不符' (-not $wrongExe.binary_ok -and $wrongExe.config_ok)
@@ -619,10 +619,10 @@ function Invoke-ServiceChecksSelfTests {
     & $assert '服务期望: 配置不符' ($wrongCfg.binary_ok -and -not $wrongCfg.config_ok)
 
     $manual = Get-ServiceExpectation -PathName ('"{0}" service run --config "{1}"' -f $exe, $cfg) -StartMode 'Manual' -StartName 'LocalSystem' -ExpectedExePath $exe -ExpectedConfigPath $cfg
-    & $assert '服务期望: Manual 不放行' ($manual.binary_ok -and -not $manual.start_mode_ok)
+    & $assert '服务期望: Manual 不通过' ($manual.binary_ok -and -not $manual.start_mode_ok)
 
     $noRun = Get-ServiceExpectation -PathName ('"{0}" daemon --config "{1}"' -f $exe, $cfg) -StartMode 'Auto' -StartName 'LocalSystem' -ExpectedExePath $exe -ExpectedConfigPath $cfg
-    & $assert '服务期望: 没有 service run 不放行' (-not $noRun.binary_ok)
+    & $assert '服务期望: 没有 service run 不通过' (-not $noRun.binary_ok)
 
     $localSvc = Get-ServiceExpectation -PathName ('"{0}" service run --config "{1}"' -f $exe, $cfg) -StartMode 'Auto' -StartName 'NT AUTHORITY\LocalService' -ExpectedExePath $exe -ExpectedConfigPath $cfg
     & $assert '服务期望: 账号不符' ($localSvc.binary_ok -and -not $localSvc.account_ok)

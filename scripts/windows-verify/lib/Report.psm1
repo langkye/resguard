@@ -313,7 +313,7 @@ function Invoke-ReportSelfTests {
     # skip/blocked 必须带原因
     & $assert 'skip 无原因被拒' (-not (Test-SkipBlockedReasonRequired -Status 'skip' -Reason ''))
     & $assert 'blocked 空白原因被拒' (-not (Test-SkipBlockedReasonRequired -Status 'blocked' -Reason '  '))
-    & $assert 'blocked 有原因放行' (Test-SkipBlockedReasonRequired -Status 'blocked' -Reason '需管理员')
+    & $assert 'blocked 有原因通过' (Test-SkipBlockedReasonRequired -Status 'blocked' -Reason '需管理员')
     & $assert 'pass 不要求原因' (Test-SkipBlockedReasonRequired -Status 'pass' -Reason '')
 
     # Add-Result：组装与护栏

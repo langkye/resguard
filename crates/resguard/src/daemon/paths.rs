@@ -411,7 +411,7 @@ mod windows_tests {
             "\\\\.\\pipe\\resguard\\C01BC476-A852-4dfd-B33F-E308F3497BF4\\3"
         ));
         assert!(!windows_only::is_resguard_pipe_name(
-            "\\\\.\\pipe\\resguard\\00781D6E-0417-44d2-8082-9257B2CA9E0A"
+            "\\\\.\\pipe\\resguard\\12345678-1234-4321-8abc-1234567890ab"
         ));
         assert!(!windows_only::is_resguard_pipe_name(
             "\\\\.\\pipe\\resguard\\A81FA0C8-FC78-41D6-89D1-4AE8D6B47686"
