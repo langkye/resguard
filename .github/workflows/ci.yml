@@ -97,6 +97,31 @@ jobs:
       - name: Rename artifact
         shell: bash
         run: mv target/release/resguard.exe resguard-windows-amd64.exe
+      # 消息表字节断言（C2e 的静态前置）：上传前确认 exe 恰好一次嵌有
+      # crates/resguard/windows/resguard.msg.bin 的 26 字节 MESSAGE_RESOURCE_DATA；
+      # 不满足按失败算，阻断残缺产物进入 artifact
+      - name: Assert event message table
+        shell: powershell
+        run: |
+          $exe = [IO.File]::ReadAllBytes('./resguard-windows-amd64.exe')
+          $table = [IO.File]::ReadAllBytes('./crates/resguard/windows/resguard.msg.bin')
+          $latin1 = [Text.Encoding]::GetEncoding(28591)
+          $hay = $latin1.GetString($exe)
+          $needle = $latin1.GetString($table)
+          $count = 0
+          $first = -1
+          $pos = 0
+          while (($idx = $hay.IndexOf($needle, $pos, [StringComparison]::Ordinal)) -ge 0) {
+            if ($count -eq 0) { $first = $idx }
+            $count++
+            $pos = $idx + 1
+          }
+          if ($count -ne 1) {
+            Write-Output "assertion failed: expected exactly 1 embedded event message table ($($table.Length) bytes), found $count"
+            exit 1
+          }
+          Write-Output "event message table ok: $($table.Length) bytes at file offset $first (0x$('{0:X}' -f $first))"
+          exit 0
       # 被测物指纹 sidecar：与 exe 同目录同名单，供 C0c 核对与验证报告引用
       - name: Write sidecar
         shell: powershell
