@@ -1,5 +1,5 @@
-//! holder 的匿名内存区：按块 mmap，新申请的页 touch 一次使其驻留（架构说明 §4.4）。
-//! 不 mlock：避开 memlock ulimit。
+//! holder 的匿名内存区：按块申请，新申请的页 touch 一次使其驻留（架构说明 §4.4）。
+//! unix 是 mmap 匿名映射，windows 是 `VirtualAlloc`。不锁页：避开 memlock ulimit 与工作集限额。
 
 use std::io;
 
@@ -45,11 +45,9 @@ impl HoldRegion {
         let wanted = target_bytes.div_ceil(self.block_size as u64);
         while self.blocks.len() as u64 > wanted {
             let (ptr, len) = self.blocks.pop().expect("循环条件保证还有块");
-            // SAFETY: (ptr, len) 是本结构体之前 mmap 的结果，只释放这一次。
-            let rc = unsafe { libc::munmap(ptr as *mut libc::c_void, len) };
-            if rc != 0 {
+            if let Err(e) = release_block(ptr, len) {
                 self.blocks.push((ptr, len));
-                return Err(io::Error::last_os_error());
+                return Err(e);
             }
             self.bytes -= len as u64;
         }
@@ -95,14 +93,40 @@ impl HoldRegion {
 impl Drop for HoldRegion {
     fn drop(&mut self) {
         for (ptr, len) in &self.blocks {
-            // SAFETY: (ptr, len) 来自本结构体的 mmap。释放失败没有补救手段，进程退出时内核会回收。
-            unsafe { libc::munmap(*ptr as *mut libc::c_void, *len) };
+            // 释放失败没有补救手段，进程退出时内核会回收。
+            let _ = release_block(*ptr, *len);
         }
     }
 }
 
+/// 释放一个块。unix 是 munmap（失败可报错重试）；windows 是 `VirtualFree(MEM_RELEASE)`。
+#[cfg(unix)]
+fn release_block(ptr: *mut u8, len: usize) -> io::Result<()> {
+    // SAFETY: (ptr, len) 是本结构体之前 mmap 的结果，只释放这一次。
+    let rc = unsafe { libc::munmap(ptr as *mut libc::c_void, len) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn release_block(ptr: *mut u8, _len: usize) -> io::Result<()> {
+    use windows_sys::Win32::System::Memory::{VirtualFree, MEM_RELEASE};
+    // SAFETY: ptr 来自本结构体的 VirtualAlloc，dwSize=0 且只带 MEM_RELEASE 是整块释放的唯一合法形态。
+    let ok = unsafe { VirtualFree(ptr as *mut core::ffi::c_void, 0, MEM_RELEASE) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// unix：以匿名方式申请可读写的私有映射。
+#[cfg(unix)]
 fn mmap_anonymous(len: usize) -> io::Result<*mut u8> {
-    // SAFETY: 以匿名方式申请可读写的私有映射；失败时返回 MAP_FAILED，不持有任何资源。
+    // SAFETY: 失败时返回 MAP_FAILED，不持有任何资源。
     let ptr = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
@@ -120,6 +144,28 @@ fn mmap_anonymous(len: usize) -> io::Result<*mut u8> {
     }
 }
 
+/// windows：`VirtualAlloc` 预留＋提交可读写页。
+#[cfg(windows)]
+fn mmap_anonymous(len: usize) -> io::Result<*mut u8> {
+    use windows_sys::Win32::System::Memory::{
+        VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE,
+    };
+    // SAFETY: 匿名申请可读写私有页；失败返回空指针，不持有任何资源。
+    let ptr = unsafe {
+        VirtualAlloc(
+            std::ptr::null(),
+            len,
+            MEM_RESERVE | MEM_COMMIT,
+            PAGE_READWRITE,
+        )
+    };
+    if ptr.is_null() {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(ptr as *mut u8)
+    }
+}
+
 fn touch_every_page(base: *mut u8, len: usize, page_size: usize) {
     let mut offset = 0;
     while offset < len {
@@ -129,9 +175,20 @@ fn touch_every_page(base: *mut u8, len: usize, page_size: usize) {
     }
 }
 
+#[cfg(unix)]
 fn page_size() -> usize {
     // SAFETY: sysconf 只读取系统常量。
     unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize
+}
+
+/// windows：`GetSystemInfo` 的页大小（4 KiB 或 16 KiB（部分 ARM64），运行时读，不写死）。
+#[cfg(windows)]
+fn page_size() -> usize {
+    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+    let mut info: SYSTEM_INFO = unsafe { std::mem::zeroed() }; // SAFETY: 全零是合法初值，GetSystemInfo 会填齐
+                                                               // SAFETY: 传入有效的 SYSTEM_INFO 缓冲区。
+    unsafe { GetSystemInfo(&mut info) };
+    info.dwPageSize.max(1) as usize
 }
 
 #[cfg(target_os = "linux")]
@@ -160,6 +217,26 @@ fn resident_bytes() -> u64 {
     };
     if rc == 0 {
         info.ri_resident_size
+    } else {
+        0
+    }
+}
+
+/// windows：工作集（`GetProcessMemoryInfo` 的 WorkingSetSize）——当下驻留在物理内存的部分。
+/// 被裁剪的页不计数，holder 补 touch 会把它拉回来（真机行为见验证 harness 的 C7 组）。
+#[cfg(windows)]
+fn resident_bytes() -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() }; // SAFETY: 全零是合法初值
+    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: cb 与缓冲区长度一致；GetCurrentProcess 是当前进程伪句柄。
+    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok != 0 {
+        counters.WorkingSetSize as u64
     } else {
         0
     }

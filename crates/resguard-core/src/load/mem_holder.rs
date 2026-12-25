@@ -151,10 +151,18 @@ pub fn apply_oom_score_adj() -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::load::lines::spawn_line_reader;
-    use std::os::unix::net::UnixStream;
+    use std::net::TcpStream;
     use std::time::Duration;
 
     const MIB: u64 = 1 << 20;
+
+    /// 跨平台的管道对：回环 TCP（unix 的 UnixStream 在 Windows 上没有对应物）。
+    fn pipe_pair() -> (TcpStream, TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let writer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (reader, _) = listener.accept().unwrap();
+        (writer, reader)
+    }
 
     /// 假的内存区：只记账，不真的申请内存。
     #[derive(Default)]
@@ -240,7 +248,7 @@ mod tests {
 
     #[test]
     fn the_holder_follows_targets_from_stdin_and_reports_residency() {
-        let (mut writer, reader) = UnixStream::pair().unwrap();
+        let (mut writer, reader) = pipe_pair();
         writer
             .write_all(b"{\"target_bytes\":1048576}\n{\"target_bytes\":2097152}\n")
             .unwrap();
@@ -273,7 +281,7 @@ mod tests {
 
     #[test]
     fn the_holder_exits_when_heartbeats_stop() {
-        let (writer, reader) = UnixStream::pair().unwrap();
+        let (writer, reader) = pipe_pair();
         let control = spawn_line_reader(reader);
         let mut output = Vec::new();
         let exit = run_holder(
@@ -289,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_failed_memory_operation_ends_the_holder() {
-        let (mut writer, reader) = UnixStream::pair().unwrap();
+        let (mut writer, reader) = pipe_pair();
         writer.write_all(b"{\"target_bytes\":1048576}\n").unwrap();
         let control = spawn_line_reader(reader);
         let mut output = Vec::new();

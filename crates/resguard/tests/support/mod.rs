@@ -453,8 +453,8 @@ pub fn spawn_refused(config_path: &Path) -> String {
     stderr
 }
 
-/// 跑一次 `resguard worker --role cpu`（Windows 拒启，规格 §10-2），等它退出。
-/// 返回 (退出码, stderr)。
+/// 跑一次 `resguard worker --role cpu`（第二步起是真实路径；`.output()` 的 stdin 一关即退），
+/// 等它退出。返回 (退出码, stderr)。
 #[cfg(windows)]
 pub fn run_worker_to_exit() -> (Option<i32>, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_resguard"))

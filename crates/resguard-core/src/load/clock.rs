@@ -48,19 +48,23 @@ fn cpu_us() -> i64 {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
 
-    let (
-        mut creation,
-        mut exit,
-        mut kernel,
-        mut user,
-    ): (FILETIME, FILETIME, FILETIME, FILETIME) = (
+    let (mut creation, mut exit, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) = (
         FILETIME::default(),
         FILETIME::default(),
         FILETIME::default(),
         FILETIME::default(),
     );
     // SAFETY: 四个指针都指向本函数栈上的有效 FILETIME；GetCurrentThread 是当前线程伪句柄。
-    if unsafe { GetThreadTimes(GetCurrentThread(), &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+    if unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
         return 0;
     }
     ((filetime_u64(&user) + filetime_u64(&kernel)) / 10) as i64
@@ -80,7 +84,9 @@ fn monotonic_us() -> i64 {
 /// Windows：QPC 单调钟。频率开机后恒定，i128 中间量防乘法溢出（QPC 计数 ×1e6 可越 i64）。
 #[cfg(windows)]
 fn monotonic_us() -> i64 {
-    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    use windows_sys::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
 
     let mut count = 0i64;
     let mut frequency = 0i64;

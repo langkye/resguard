@@ -65,17 +65,31 @@ pub struct LoadManager {
     holder: Option<Supervised>,
     /// 最近一次 `apply` 的命令：`heartbeat` 按它补发控制帧。
     last: LoadCommand,
+    /// Windows 孤儿保护：daemon 的 Job Object（句柄故意不关闭，见 `job` 模块说明）。
+    #[cfg(windows)]
+    job: Option<super::job::JobGuard>,
 }
 
 impl LoadManager {
     /// `program` 是本二进制的路径；`block_size` 是 holder 的块尺寸（`controller::memory::block_size_for`）。
     pub fn new(program: PathBuf, block_size: usize) -> Self {
+        // Windows：建 job 并把自己并入。失败不阻断——孤儿保护还有心跳兜底。
+        #[cfg(windows)]
+        let job = match super::job::JobGuard::create_adopted() {
+            Ok(job) => Some(job),
+            Err(e) => {
+                eprintln!("resguard: Job Object 建不了，孤儿保护只剩心跳兜底：{e}");
+                None
+            }
+        };
         Self {
             program,
             block_size,
             workers: Vec::new(),
             holder: None,
             last: LoadCommand::default(),
+            #[cfg(windows)]
+            job,
         }
     }
 
@@ -103,6 +117,13 @@ impl LoadManager {
             command.pre_exec(orphan::pre_exec_pdeathsig());
         }
         let mut child = command.spawn()?;
+        // Windows：CreateProcess 的子进程按设计自动入 job；显式并入一次作防御，失败只警告不阻断。
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            if let Err(e) = job.adopt_process(&child) {
+                eprintln!("resguard: 子进程并入 Job Object 失败（不阻断）：{e}");
+            }
+        }
         let stdin = child
             .stdin
             .take()
@@ -239,7 +260,9 @@ impl Drop for LoadManager {
     }
 }
 
-#[cfg(test)]
+/// 夹具是 sh 脚本（unix 专属）；Windows 的 manager 行为由 resguard crate 的
+/// `windows_load.rs` 用真二进制覆盖。
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::controller::cpu::Zone;

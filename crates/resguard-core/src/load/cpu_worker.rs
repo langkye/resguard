@@ -12,6 +12,7 @@ use super::clock::SystemClock;
 use super::lines::Line;
 
 /// worker 的 nice。Phase 1 不依赖特权，没有 cgroup 上限（定案 1b）。
+#[cfg(unix)]
 pub const WORKER_NICE: libc::c_int = 10;
 /// 多久收不到父进程的控制帧就自退。孤儿保护的心跳兜底（架构说明 §5：10 秒）。
 pub const HEARTBEAT_TIMEOUT_US: i64 = 10_000_000;
@@ -115,14 +116,93 @@ fn rest_until(
     }
 }
 
-/// worker 启动即降低自身优先级（规格 §7）。
-pub fn apply_nice(nice: libc::c_int) -> std::io::Result<()> {
-    // SAFETY: setpriority 只作用于本进程，参数由调用方给出。
-    let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
+/// worker 启动即降低自身优先级（规格 §7）：unix 是 nice，windows 是 BELOW_NORMAL 进程优先级。
+/// 这是硬闸：设不了让步优先级，调用方就不产生负载——宁可不出力，不抢业务的时间片。
+pub fn apply_priority() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        // SAFETY: setpriority 只作用于本进程，优先级由本模块的常量给出。
+        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, WORKER_NICE) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+        };
+        // SAFETY: 只作用于本进程伪句柄。
+        let ok = unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+}
+
+/// 声明 HighQoS（windows 尽力而为）：控制掩码置 EXECUTION_SPEED、状态掩码 0，
+/// 即请求「高性能」而不是缺省的 Utility——后台进程缺省会被 EcoQoS 挑到能效核（真机校准见验证 harness）。
+/// 失败只影响调度姿态，不当硬闸。
+#[cfg(windows)]
+pub fn declare_high_qos() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation,
+        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE,
+    };
+
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    // SAFETY: state 与长度匹配 ProcessPowerThrottling；作用于本进程伪句柄。
+    let ok = unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            &state as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    };
+    if ok == 0 {
+        eprintln!(
+            "resguard worker: HighQoS 声明失败（不影响功能）：{}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+/// windows：把等待与 CPU 记账粒度从缺省 ~15.6ms 请求到 ~1ms。预算结转本就能吸收粗粒度台阶，
+/// 请求失败只是校准精度变粗，不当硬闸。Drop 时配对 `timeEndPeriod`。
+#[cfg(windows)]
+pub struct TimerResolution {
+    active: bool,
+}
+
+#[cfg(windows)]
+impl TimerResolution {
+    pub fn request() -> Self {
+        use windows_sys::Win32::Media::timeBeginPeriod;
+        // SAFETY: 只请求本进程的计时精度；winmm 无参数陷阱。
+        Self {
+            active: unsafe { timeBeginPeriod(1) } == 0, // TIMERR_NOERROR == 0
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TimerResolution {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Media::timeEndPeriod;
+        if self.active {
+            // SAFETY: 与 request 里的 timeBeginPeriod(1) 一一配对。
+            unsafe { timeEndPeriod(1) };
+        }
     }
 }
 
@@ -271,9 +351,10 @@ mod tests {
         drop(tx);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn nice_can_be_raised_for_the_worker() {
-        apply_nice(WORKER_NICE).unwrap();
+    fn priority_is_lowered_for_the_worker() {
+        apply_priority().unwrap();
         // SAFETY: getpriority 只读取本进程的 nice 值。
         let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
         assert!(nice >= WORKER_NICE, "{nice}");
