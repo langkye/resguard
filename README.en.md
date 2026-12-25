@@ -65,7 +65,7 @@ ResGuard is built for these: **low footprint, single binary, no external depende
 
 ### Option 1: prebuilt binary from Releases (recommended)
 
-Grab a static (musl, no system-library dependencies) binary from [GitHub Releases](https://github.com/langkye/resguard/releases):
+Grab a prebuilt binary for your platform from [GitHub Releases](https://github.com/langkye/resguard/releases) (Linux builds are fully static musl binaries with no system-library dependencies; the Windows build is an x86_64 executable):
 
 ```bash
 curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-linux-amd64 -o resguard
@@ -73,7 +73,11 @@ chmod +x resguard
 sudo mv resguard /usr/local/bin/
 ```
 
-On ARM64 machines use `resguard-linux-arm64` instead.
+On ARM64 machines use `resguard-linux-arm64` instead. On Windows (x86_64):
+
+```bash
+curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-windows-amd64.exe -o resguard.exe
+```
 
 ### Option 2: cargo install
 

@@ -55,15 +55,15 @@ cargo zigbuild --workspace --tests --target x86_64-unknown-linux-musl
 
 ## 多平台产物构建
 
-进 Releases 的发布产物全部是 Linux musl 全静态二进制，加上 systemd 单元与校验和清单；Windows 产物目前不进 Releases，只经 CI artifact 提供（见下文 [Windows 产物](#windows-产物)）：
+进 Releases 的发布产物是 Linux musl 全静态二进制与 Windows x86_64 exe，加上 systemd 单元与校验和清单（Windows 侧构建与来源细节见下文 [Windows 产物](#windows-产物)）：
 
 | 产物 | 说明 | 产出途径 |
 |---|---|---|
 | `resguard-linux-amd64` | x86_64 musl 全静态二进制 | 本地：`scripts/build-static.sh` → `dist/`；CI：build 作业 artifact `resguard`（`dist/` 整目录） |
 | `resguard-linux-arm64` | aarch64 musl 全静态二进制 | 同上 |
 | `resguard.service` | systemd 单元（构建时从 `packaging/` 复制） | 同上 |
-| `SHA256SUMS` | 上面三资产的 sha256 清单 | 仅 `release.yml`（推 `v*` tag 时） |
-| `resguard-windows-amd64.exe` | Windows x86_64 二进制（exe 内嵌事件消息表） | CI windows 作业 artifact `resguard-windows-amd64`（exe 与 `.sha256` sidecar 两个文件） |
+| `SHA256SUMS` | 上面四资产的 sha256 清单 | 仅 `release.yml`（推 `v*` tag 时） |
+| `resguard-windows-amd64.exe` | Windows x86_64 二进制（exe 内嵌事件消息表） | `release.yml` 的 build-windows 作业（进草稿 release，v0.4.0 起）；CI windows 作业 artifact `resguard-windows-amd64`（exe 与 `.sha256` sidecar 两个文件，开发用途） |
 
 macOS 没有发布产物：CI 没有面向 macOS 的作业，macOS 只作开发机原生目标（平台语义见下文[平台支持](#平台支持)）。
 
@@ -81,13 +81,13 @@ cargo zigbuild --release --target aarch64-unknown-linux-musl
 cargo zigbuild --release --target x86_64-unknown-linux-musl
 ```
 
-与 CI 是同一条 pipeline：`ci.yml` 的 build 作业与 `release.yml` 都用同一 zig 版本（0.17.1，经 `scripts/ci-install-zig.sh` 安装）、同一 cargo-zigbuild、同一 `scripts/build-static.sh`。区别只在产物去向：build 作业把 `dist/` 整目录传为 artifact `resguard`；`release.yml` 在推 `v*` tag 时构建后生成 `SHA256SUMS`（显式按固定顺序列出三个文件名，文件名 ASCII 升序、逐字节可复现），创建草稿 release 并上传四个资产，由人工逐项核对资产指纹与 `SHA256SUMS` 一致后再手动 publish——工作流里没有任何非 draft 的创建路径。`SHA256SUMS` 随该工作流引入（晚于现有各 release 的发布时间），历史 release 资产因此只有三件、没有这份清单；下次推 `v*` tag 生成的草稿会带上。
+与 CI 是同一条 pipeline：`ci.yml` 的 build 作业与 `release.yml` 都用同一 zig 版本（0.17.1，经 `scripts/ci-install-zig.sh` 安装）、同一 cargo-zigbuild、同一 `scripts/build-static.sh`；Windows 侧 `release.yml` 的 build-windows 作业与 `ci.yml` 的 windows 作业同一套 `cargo build --release`，含同一道消息表字节断言。产物去向：ci 的 build 作业把 `dist/` 整目录传为 artifact `resguard`；`release.yml` 在推 `v*` tag 时分三个作业——两个 build 作业各传自己的 artifact（`release-linux`、`release-windows`），draft 作业汇总到 `dist/` 后生成 `SHA256SUMS`（显式按固定顺序列出四个文件名，文件名 ASCII 升序、逐字节可复现），创建草稿 release 并上传五个资产（四个产物加清单本身），由人工逐项核对资产指纹与 `SHA256SUMS` 一致后再手动 publish——工作流里没有任何非 draft 的创建路径。`SHA256SUMS` 随该工作流引入（晚于现有各 release 的发布时间），历史 release 资产因此只有三件、没有这份清单；Windows exe 同样自 v0.4.0 起才进 Releases。下次推 `v*` tag 生成的草稿会带上全部五件。
 
 ### Windows 产物
 
-三个来源；对外提供的正式产物以 CI artifact 为准，本地构建用于开发调试。
+三个来源；对外提供的正式分发渠道是 Releases（v0.4.0 起 Windows exe 随其余资产一起进草稿 release），CI artifact 仍是开发用途，本地构建用于开发调试。
 
-**CI artifact（正式产物）**：windows 作业在 Windows runner 上 `cargo build --release`，产物改名为 `resguard-windows-amd64.exe`，连同 `.sha256` sidecar（三行：`sha256 <hex>`、`commit <提交号>`、`run <run id>`）上传为 artifact `resguard-windows-amd64`。上传前有一道消息表字节断言：exe 的 `.rsrc` 段必须恰好一次嵌有 `crates/resguard/windows/resguard.msg.bin` 的 26 字节事件消息表（Windows Event Log 靠它把日志行渲染成消息本身；缺了消息表，查看器只会给「找不到事件 ID 描述」的样板文）。获取：仓库 Actions 页对应 run 的 Artifacts 区下载，或 `gh run download <run-id> -n resguard-windows-amd64`。
+**CI artifact（开发用途）**：windows 作业在 Windows runner 上 `cargo build --release`，产物改名为 `resguard-windows-amd64.exe`，连同 `.sha256` sidecar（三行：`sha256 <hex>`、`commit <提交号>`、`run <run id>`）上传为 artifact `resguard-windows-amd64`。上传前有一道消息表字节断言：exe 的 `.rsrc` 段必须恰好一次嵌有 `crates/resguard/windows/resguard.msg.bin` 的 26 字节事件消息表（Windows Event Log 靠它把日志行渲染成消息本身；缺了消息表，查看器只会给「找不到事件 ID 描述」的样板文）。获取：仓库 Actions 页对应 run 的 Artifacts 区下载，或 `gh run download <run-id> -n resguard-windows-amd64`。
 
 **Windows 本机构建（原生 MSVC）**：前置 rustup（host 目标 `x86_64-pc-windows-msvc`）与 Visual Studio 2022 Build Tools 的「使用 C++ 的桌面开发」工作负载（提供 `link.exe` 与 `rc.exe`；SQLite 随 crate bundled 编译，不依赖系统库）。命令与 CI windows 作业相同：
 
@@ -111,7 +111,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 
 - 事件消息表：`build.rs` 按「编译目标是 windows-msvc」门控嵌入，与构建宿主无关。Windows 本机宿主用 VS 工具链里的 `rc.exe`；交叉时 cargo-xwin 自动把 Homebrew llvm 的 `bin` 目录前置进 build script 的 `PATH`，`llvm-rc` 免配置可用。宿主找不到资源编译器时，构建打 `cargo:warning=未嵌入事件消息表…` 并照常成功——产物诚实缺席 `.rsrc` 段，Event Log 渲染退回样板文；这不是正式产物该有的形态（CI 上传前的字节断言就是拦它的）。
 - 本地构建没有 `.sha256` sidecar：喂真机验证程序（见下文[Windows 真机验证程序](#windows-真机验证程序)）时用 `-Commit <该产物对应的提交号>` 兜底。
-- 本地构建环境与 CI runner 不同：本地产物只用于开发调试，对外提供的产物以 CI artifact 为准。
+- 本地构建环境与 CI runner 不同：本地产物只用于开发调试，对外提供的产物以 Releases 为准。
 
 ## 运行守护进程（零配置直启）
 

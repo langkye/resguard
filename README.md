@@ -63,7 +63,7 @@ ResGuard 就是为这些场景准备的：**低占用、单二进制、无外部
 
 ### 方式一：从 Releases 下载预编译二进制（推荐）
 
-到 [GitHub Releases](https://github.com/langkye/resguard/releases) 下载对应平台的静态二进制（构建产物为全静态 musl 二进制，不依赖系统库）：
+到 [GitHub Releases](https://github.com/langkye/resguard/releases) 下载对应平台的预编译二进制（Linux 构建产物为全静态 musl 二进制，不依赖系统库；Windows 为 x86_64 exe）：
 
 ```bash
 curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-linux-amd64 -o resguard
@@ -71,7 +71,11 @@ chmod +x resguard
 sudo mv resguard /usr/local/bin/
 ```
 
-ARM64 机器把文件名换成 `resguard-linux-arm64`。
+ARM64 机器把文件名换成 `resguard-linux-arm64`。Windows（x86_64）机器：
+
+```bash
+curl -L https://github.com/langkye/resguard/releases/latest/download/resguard-windows-amd64.exe -o resguard.exe
+```
 
 ### 方式二：cargo install
 
