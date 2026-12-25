@@ -251,7 +251,7 @@ duration = "15m"           # 窗口时长；省略时为 "1h"
 |---|---|---|
 | Linux x86_64 / arm64（musl 静态二进制） | ✅ 可用 | 生产目标 |
 | macOS（x86_64 / Apple Silicon） | ✅ 可用 | 开发与日常使用；CPU 采集走 Mach 接口，与 Linux 同语义 |
-| Windows | 🚧 第一步已实现 | 只读监控（采样、面板、历史）+ 服务化（`resguard service install\|start\|stop\|uninstall`）；负载维持不可用——配置开着维持会被拒绝启动；第二步待做 |
+| Windows | ✅ 可用 | 只读监控（采样、面板、历史）+ 服务化（`resguard service install\|start\|stop\|uninstall`）+ 负载维持（CPU worker 与内存 holder；孤儿保护用 Job Object） |
 
 ## 文档
 
@@ -271,7 +271,6 @@ duration = "15m"           # 窗口时长；省略时为 "1h"
 - 磁盘 IO / 网络流量维度
 - `.deb` / `.rpm` 安装包
 - 多机聚合面板与告警
-- Windows 支持（第一步已实现：只读监控 + 服务化；负载维持第二步待做）
 
 ## 不做什么
 

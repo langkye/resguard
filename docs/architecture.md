@@ -166,11 +166,11 @@ D = 0 时：沿用上次估计值；从未有过则用 100 / ncpu 作为初值
 
 分母是占空比总预算 `D`：2026-12-15 定案 H1 之后，步进对象由 worker 个数换成了 `D`，估计式的分母随之由 `N` 改为 `D`；`worker_gain` 的含义不变。
 
-`load_worker` 来自 collector 读取自有 CPU worker 的 `/proc/<pid>/stat`（macOS 用 `proc_pid_rusage`），不含 holder —— holder 的 CPU 单独记为 `load_holder`（2026-12-15 定案 H2）。这样 ResGuard 在不同机器上都能自适应步长，不需要调参。
+`load_worker` 来自 collector 读取自有 CPU worker 的 `/proc/<pid>/stat`（macOS 用 `proc_pid_rusage`；Windows 用 `OpenProcess` + `GetProcessTimes`，user+kernel，100 ns 单位），不含 holder —— holder 的 CPU 单独记为 `load_holder`（2026-12-15 定案 H2）。这样 ResGuard 在不同机器上都能自适应步长，不需要调参。Windows 的线程/进程 CPU 记账粒度是时钟中断周期（缺省 ~15.6 ms，worker 请求 1 ms 精度后 ≈1 ms），差分噪声比 `/proc` 大，半衰期 10 tick 的 EMA 足以吸收；daemon 自身的 CPU 不计入 `load_worker`（自己的开销不是被测负载）。
 
 ### 4.4 内存控制：单 holder + 安全底线
 
-holder 是一个 `resguard worker --role mem` 子进程，持有多块 64 MB 匿名内存（`mmap`，不 `mlock`，避开 memlock ulimit）。新申请的页 touch 一次才会驻留；此后每个 tick 只读自身 RSS，驻留量少于持有量（被回收或换出）时才补 touch 缺的部分，不再每秒整块 touch（2026-12-15 定案 H2）。它设置 `oom_score_adj = 1000`，极端情况下自己第一个被 OOM 杀，不会误伤业务。
+holder 是一个 `resguard worker --role mem` 子进程，持有多块 64 MB 匿名内存（unix 是 `mmap`，windows 是 `VirtualAlloc`；不 `mlock`、不锁工作集）。新申请的页 touch 一次才会驻留；此后每个 tick 只读自身 RSS（windows 读 `GetProcessMemoryInfo` 的工作集），驻留量少于持有量（被回收或换出）时才补 touch 缺的部分，不再每秒整块 touch（2026-12-15 定案 H2）。Linux 上它设置 `oom_score_adj = 1000`，极端情况下自己第一个被 OOM 杀，不会误伤业务；Windows 没有对应机制，靠底线优先提前释放（见下）承担同一职责。
 
 每个 tick：
 
@@ -201,7 +201,10 @@ systemd ──▶ resguard daemon (父)
 - **零配置直启与目录自建**（2026-12-17 增量）：配置按 `--config` → cwd 逐级向上的 `conf/resguard.toml`（root 实例跳过）→ 用户级 → 系统级 → 默认值发现，启动时 stderr 打印所用文件；项目级配置首次使用时自动复制出同目录的 `conf/resguard.runtime.toml`（git 忽略）并改用副本，运行时修改只写副本，受管的 `conf/resguard.toml` 永不被写；`$XDG_RUNTIME_DIR` 已设置时 daemon 自动创建运行时目录末级（0700，失败拒绝启动；回退 `/run` 永不创建）。
 - `SIGTERM`/`SIGINT`：kill 全部 worker → flush SQLite → 退出，目标 < 2 秒。
 - `SIGHUP`：热重载配置；非法配置保留旧值并记事件。（Windows 无此信号：只靠文件监听重载。）
-- **Windows 版**：服务经 `resguard service install|uninstall|start|stop` 管理（SCM，自动启动，异常退出 2 秒后自动重启），服务模式日志写 Event Log（源 `ResGuard`）；前台停止面是 Ctrl+C / Ctrl+Break，服务停止面是 SCM——都走同一条退出流程；单实例锁是命名互斥量 `Global\resguard-instance-<SID|system>`（语义同 flock）；负载维持不可用，配置开着维持拒绝启动（§7）。
+- **Windows 版**：服务经 `resguard service install|uninstall|start|stop` 管理（SCM，自动启动，异常退出 2 秒后自动重启），服务模式日志写 Event Log（源 `ResGuard`）；前台停止面是 Ctrl+C / Ctrl+Break，服务停止面是 SCM——都走同一条退出流程；单实例锁是命名互斥量 `Global\resguard-instance-<SID|system>`（语义同 flock）；负载维持与 Linux/macOS 同语义：worker 是真子进程，孤儿保护用 Job Object
+（`KILL_ON_JOB_CLOSE`：daemon 把自己并入，之后 `CreateProcess` 的子进程自动入组；句柄故意不关闭——
+关闭最后一个句柄会终止全部关联进程包括 daemon 自己），daemon 无论怎么退出子进程都随之终止，
+心跳超时（10 秒）是第二层兜底。
 
 ## 6. API
 
@@ -230,7 +233,6 @@ Unix socket 和 HTTP 共用同一套路由。
 | CPU worker 异常退出 | 下一 tick 自然补回，使 worker 数回到 `ceil(D)`；同分钟退出 > 3 次 → 降速并记 error |
 | holder 被 OOM 杀或异常退出 | `held` 清零；重建受安全底线状态门控 —— 底线以下或未回到 `safety_floor + 3%` 时不重建，之后按减半速率重填；否则下一 tick 重建（见 §4.4） |
 | 配置非法 | 拒绝加载，保留旧配置 |
-| Windows 版 | 负载维持不可用：配置开着维持拒绝启动，运行中经 API/面板打开回 400；worker 拒绝运行；采样与存储的降级行为与上表一致 |
 
 ## 8. 仓库布局
 
@@ -248,7 +250,7 @@ resguard/
 └── README.md
 ```
 
-Windows 第一步的平台代码以 `#[cfg(windows)]` 模块并入既有 crate（`collector/windows`、`daemon/serve` 命名管道、`daemon/service` 服务化、`daemon/log` Event Log 等），仓库布局不变。
+Windows 的平台代码以 `#[cfg]` 模块并入既有 crate（`collector/windows`、`load/job` 孤儿保护、`daemon/serve` 命名管道、`daemon/service` 服务化、`daemon/log` Event Log 等），仓库布局不变。
 
 ## 9. 构建与发布
 

@@ -253,7 +253,7 @@ Saving the config triggers automatic reload; `SIGHUP` also reloads it. Invalid c
 |---|---|---|
 | Linux x86_64 / arm64 (static musl binaries) | ✅ supported | production target |
 | macOS (x86_64 / Apple Silicon) | ✅ supported | development and daily use; CPU sampling via Mach, same semantics as Linux |
-| Windows | 🚧 step 1 implemented | read-only monitoring (sampling, panels, history) + service mode (`resguard service install\|start\|stop\|uninstall`); line-holding unavailable — a configuration with it enabled is rejected at startup; step 2 pending |
+| Windows | ✅ available | read-only monitoring (sampling, panels, history) + service mode (`resguard service install\|start\|stop\|uninstall`) + line-holding (CPU workers and the memory holder; orphans guarded by a Job Object) |
 
 ## Documentation
 
@@ -275,7 +275,6 @@ Most documentation is written in Chinese ([docs index](docs/README.md)):
 - disk IO / network traffic dimensions
 - `.deb` / `.rpm` packages
 - multi-host aggregate panel and alerting
-- Windows support (step 1 implemented: read-only monitoring + service mode; line-holding pending in step 2)
 
 ## Non-goals
 
