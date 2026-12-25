@@ -113,6 +113,18 @@ function Get-CheckMeta {
         'C5a' = @('原子写 sharing violation 实况', 'windows-step1 §11 / C5a', 'ci')
         'C5b' = @('服务账户 store 默认路径', 'windows-step1 §11 / C5b', 'ci')
         'C5c' = @('服务经 %ProgramData% 找系统级配置', 'windows-step1 §11 / C5c', 'ci')
+        'C6a' = @('开关拉起/回收 worker（PUT /api/control + worker_pids）', 'windows-step2 §11 / C6a', 'ci')
+        'C6b' = @('孤儿清理：强杀 daemon 后 worker 随 Job Object 消失', 'windows-step2 §11 / C6b', 'ci')
+        'C6c' = @('holder 启停与驻留上报（低目标）', 'windows-step2 §11 / C6c', 'ci')
+        'C6d' = @('worker 进程优先级 BelowNormal', 'windows-step2 §11 / C6d', 'ci')
+        'C6e' = @('状态 worker 数与进程实测一致', 'windows-step2 §11 / C6e', 'ci')
+        'C7a' = @('稳态贴目标 10 分钟（主判据）', 'windows-step2 §11 / C7a', 'real')
+        'C7b' = @('计时探针：TimeIncrement + 忙烧对拍', 'windows-step2 §11 / C7b', 'real')
+        'C7c' = @('Sleep(1ms) 精度探针（timer resolution 生效性）', 'windows-step2 §11 / C7c', 'real')
+        'C7d' = @('duty 精度（worker CPU/墙钟/命令占空比）', 'windows-step2 §11 / C7d', 'real')
+        'C7e' = @('holder 长稳（5 分钟驻留漂移）', 'windows-step2 §11 / C7e', 'real')
+        'C7f' = @('底线触发（高 floor 配置必触发）', 'windows-step2 §11 / C7f', 'real')
+        'C7g' = @('混合架构增益波动观察', 'windows-step2 §11 / C7g', 'real')
     }
 }
 
@@ -233,9 +245,9 @@ try {
 
     if (-not $exeOk) {
         # 没有被测物：其余全部 blocked，直接出报告
-        foreach ($id in @('C0b', 'C0c', 'C0d', 'C1a', 'C1b', 'C1c', 'C1d', 'C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a', 'C5b', 'C5c')) {
+        foreach ($id in @('C0b', 'C0c', 'C0d', 'C1a', 'C1b', 'C1c', 'C1d', 'C2a', 'C2b', 'C2c', 'C2d', 'C2e', 'C2f', 'C2g', 'C2h', 'C2i', 'C3a', 'C3b', 'C3c', 'C3d', 'C4a', 'C4b', 'C4c', 'C5a', 'C5b', 'C5c', 'C6a', 'C6b', 'C6c', 'C6d', 'C6e', 'C7a', 'C7b', 'C7c', 'C7d', 'C7e', 'C7f', 'C7g')) {
             $meta = $checkMeta[$id]
-            Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier 'ci' -Reason '没有被测 exe（C0a 失败）'
+            Block-Check -State $state -Id $id -Title $meta[0] -SpecRef $meta[1] -Tier $meta[2] -Reason '没有被测 exe（C0a 失败）'
         }
     }
     else {
@@ -401,6 +413,11 @@ try {
         if (-not $BootCheck) {
             Invoke-C1cSecondUserIsolation -Ctx $ctx
             Invoke-C1dSecondUserNoDaemon -Ctx $ctx
+        }
+
+        # 负载维持 C6/C7（自带独立 daemon：独占 runtime base/端口/临时 store，与拓扑 daemon 互不干扰）
+        if (-not $BootCheck) {
+            Invoke-LoadChecksGroup -Ctx $ctx -RunReal ($Tier -ne 'ci')
         }
     }
 
