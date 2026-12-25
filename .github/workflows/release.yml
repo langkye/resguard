@@ -1,10 +1,12 @@
 name: Release
 
-# 推 v* tag 触发：交叉编译两个 musl 静态产物，连同 systemd 单元与 SHA256SUMS
-# 一起挂到 GitHub release。只建草稿、永不自动发布：草稿由人核过资产（指纹逐项
-# 对得上 SHA256SUMS）之后再手动 publish，工作流里没有任何非 draft 的创建路径。
-# 构建 pipeline 与 ci.yml 的 build 作业一致：zig 安装走 scripts/ci-install-zig.sh
-# （按官方 index.json 的 sha256 校验发行包），工具链版本由仓库根 rust-toolchain.toml 钉定。
+# 推 v* tag 触发，三个作业：build-linux 交叉编译两个 musl 静态产物，build-windows
+# 构建 Windows exe（与 ci.yml 的 windows 作业同一套构建，含同一道消息表字节断言，
+# 阻断残缺产物），两个作业各传 artifact；draft 作业汇总 dist/、生成 SHA256SUMS
+# 后只建草稿、永不自动发布：草稿由人核过资产（指纹逐项对得上 SHA256SUMS）之后再
+# 手动 publish，工作流里没有任何非 draft 的创建路径。Linux 构建 pipeline 与
+# ci.yml 的 build 作业一致：zig 安装走 scripts/ci-install-zig.sh（按官方
+# index.json 的 sha256 校验发行包）；工具链版本由仓库根 rust-toolchain.toml 钉定。
 
 on:
   push:
@@ -15,7 +17,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,11 +38,82 @@ jobs:
       - name: 交叉编译静态产物
         run: bash scripts/build-static.sh
 
+      - name: 上传 Linux 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 构建 release 二进制
+        run: cargo build --release
+
+      - name: Rename artifact
+        shell: bash
+        run: mv target/release/resguard.exe resguard-windows-amd64.exe
+
+      # 消息表字节断言（与 ci.yml windows 作业同一道）：上传前确认 exe 恰好一次
+      # 嵌有 crates/resguard/windows/resguard.msg.bin 的 26 字节
+      # MESSAGE_RESOURCE_DATA；不满足按失败算，阻断残缺产物进入 artifact
+      - name: Assert event message table
+        shell: powershell
+        run: |
+          $exe = [IO.File]::ReadAllBytes('./resguard-windows-amd64.exe')
+          $table = [IO.File]::ReadAllBytes('./crates/resguard/windows/resguard.msg.bin')
+          $latin1 = [Text.Encoding]::GetEncoding(28591)
+          $hay = $latin1.GetString($exe)
+          $needle = $latin1.GetString($table)
+          $count = 0
+          $first = -1
+          $pos = 0
+          while (($idx = $hay.IndexOf($needle, $pos, [StringComparison]::Ordinal)) -ge 0) {
+            if ($count -eq 0) { $first = $idx }
+            $count++
+            $pos = $idx + 1
+          }
+          if ($count -ne 1) {
+            Write-Output "assertion failed: expected exactly 1 embedded event message table ($($table.Length) bytes), found $count"
+            exit 1
+          }
+          Write-Output "event message table ok: $($table.Length) bytes at file offset $first (0x$('{0:X}' -f $first))"
+          exit 0
+
+      # release 资产不含 sidecar：SHA256SUMS 已覆盖完整性，sidecar 只是 ci.yml 的
+      # 开发用途
+      - name: 上传 Windows 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: resguard-windows-amd64.exe
+
+  draft:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载 Linux 产物
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: dist
+
+      - name: 下载 Windows 产物
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: dist
+
       - name: 生成 SHA256SUMS
         run: |
           cd dist
-          # 显式按固定顺序列出文件名，保证逐字节可复现；文件名也是 ASCII 升序。
-          sha256sum resguard-linux-amd64 resguard-linux-arm64 resguard.service > SHA256SUMS
+          # 显式按固定顺序列出文件名，保证逐字节可复现；文件名也是 ASCII 升序
+          # （'-' 在 '.' 前，连字号的资产名都排在 resguard.service 之前）。
+          sha256sum resguard-linux-amd64 resguard-linux-arm64 resguard-windows-amd64.exe resguard.service > SHA256SUMS
 
       - name: 创建草稿 release
         env:
@@ -58,5 +131,6 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             dist/resguard-linux-amd64 \
             dist/resguard-linux-arm64 \
+            dist/resguard-windows-amd64.exe \
             dist/resguard.service \
             dist/SHA256SUMS
