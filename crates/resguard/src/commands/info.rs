@@ -319,10 +319,7 @@ mod tests {
         );
         let text = info_text(&fixture_build(), &fixture_host(), &Err(error));
         assert!(
-            text.contains(&format!(
-                "resguard version: {}",
-                env!("CARGO_PKG_VERSION")
-            )),
+            text.contains(&format!("resguard version: {}", env!("CARGO_PKG_VERSION"))),
             "①② 照常打印：{text}"
         );
         assert!(text.contains("状态: 未运行"), "{text}");
