@@ -391,68 +391,6 @@ pub fn http_request(listen: &str, method: &str, path: &str) -> Option<http1::Mes
     http1::read_message(&mut reader).ok()
 }
 
-// —— Windows 通道测试（windows_channel.rs）用的独立配置与一次性进程 ——
-
-/// 一份独立配置，连同它的临时目录（目录随结构体存活）。
-#[cfg(windows)]
-pub struct StandaloneConfig {
-    _dir: tempfile::TempDir,
-    path: PathBuf,
-}
-
-#[cfg(windows)]
-impl StandaloneConfig {
-    /// 维持全关的最小合法配置。
-    pub fn minimal() -> Self {
-        Self::with_sections("[control]\nenabled = false\n[memory]\nenabled = false\n")
-    }
-
-    /// control.enabled = true 的拒启配置（Windows 平台规则，规格 §7）。
-    pub fn with_control_enabled() -> Self {
-        Self::with_sections("[control]\nenabled = true\n[memory]\nenabled = false\n")
-    }
-
-    fn with_sections(sections: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(
-            &path,
-            format!(
-                "[store]\npath = \"{}\"\n{sections}",
-                toml_path(&dir.path().join("history.db"))
-            ),
-        )
-        .unwrap();
-        Self { _dir: dir, path }
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-/// 起一次注定拒启的 daemon（独立隔离）：等它退出，确认没有成功，返回 stderr 全文。
-#[cfg(windows)]
-pub fn spawn_refused(config_path: &Path) -> String {
-    let child = spawn(config_path, RuntimeEnv::unique(), Stdio::piped());
-    let mut child = child;
-    let status = child.wait().expect("等守护进程退出");
-    let mut stderr = String::new();
-    use std::io::Read;
-    child
-        .stderr
-        .take()
-        .expect("stderr 已接通")
-        .read_to_string(&mut stderr)
-        .unwrap();
-    assert_eq!(
-        status.code(),
-        Some(1),
-        "拒启的退出码是 1。stderr：\n{stderr}"
-    );
-    stderr
-}
-
 /// 跑一次 `resguard worker --role cpu`（第二步起是真实路径；`.output()` 的 stdin 一关即退），
 /// 等它退出。返回 (退出码, stderr)。
 #[cfg(windows)]

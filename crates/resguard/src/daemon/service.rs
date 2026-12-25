@@ -67,7 +67,7 @@ fn service_error(step: &str, error: Error) -> String {
 }
 
 /// 预检配置（规格 D12）：默认 `%ProgramData%\resguard\config.toml`；读文件 → 解析
-/// （`config::parse` 内含 validate，Windows 的维持拒启规则一并生效）——失败拒绝安装并给出原因。
+/// （`config::parse` 内含 validate）——失败拒绝安装并给出原因。
 fn check_config(config: Option<&PathBuf>) -> Result<PathBuf, String> {
     let path = match config {
         Some(path) => path.clone(),
@@ -301,13 +301,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn install_refuses_a_maintenance_enabled_config() {
-        // 预检不真装服务：坏配置直接拒（Windows 的维持拒启规则经 config::parse 生效）
+    fn install_accepts_a_maintenance_enabled_config() {
+        // 预检不真装服务：维持开着的配置自第二步起全平台合法，预检应当放行
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[control]\nenabled = true\n").unwrap();
-        let error = check_config(Some(&path)).unwrap_err();
-        assert!(error.contains("control.enabled"), "{error}");
+        assert_eq!(check_config(Some(&path)).unwrap(), path);
     }
 
     #[test]

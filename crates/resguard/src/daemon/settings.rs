@@ -480,36 +480,13 @@ mod tests {
         assert!(!settings.memory().enabled, "写回了文件：生效值与文件一致");
     }
 
-    /// Windows 第一步：API 把维持打开会被拒（校验单一来源，规格 §7）——unix 上「开着→关」
-    /// 有专项（上面那条），本平台验证反方向。
-    #[cfg(windows)]
-    #[test]
-    fn turning_maintenance_on_is_refused_by_the_platform_rule() {
-        let (_dir, mut settings) = on_disk(CONFIG_M);
-        let error = settings
-            .set_control(&ControlPatch {
-                enabled: Patch::Set(Some(true)),
-                target_cpu: Patch::Keep,
-            })
-            .unwrap_err();
-        assert_eq!(error.field, "control.enabled");
-        let error = settings
-            .set_memory(&MemoryPatch {
-                enabled: Patch::Set(Some(true)),
-                target_percent: Patch::Keep,
-            })
-            .unwrap_err();
-        assert_eq!(error.field, "memory.enabled");
-        assert_eq!(read(&settings), q(CONFIG_M), "被拒的请求不碰文件");
-    }
-
     #[test]
     fn a_memory_switch_equal_to_the_file_writes_nothing() {
         let (_dir, mut settings) = on_disk(CONFIG_M);
         assert_eq!(
             settings
                 .set_memory(&MemoryPatch {
-                    // 与文件等值（两个平台上文件里的开关值不同，规格 §7）
+                    // 与文件等值（恒等写入不算变更）
                     enabled: Patch::Set(Some(settings.memory().enabled)),
                     target_percent: Patch::Keep,
                 })

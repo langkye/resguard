@@ -258,24 +258,6 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 }
 
 pub fn validate(cfg: &Config) -> Result<(), ConfigError> {
-    // Windows 第一步不做负载维持（规格 §7）：开着就拒。启动时 parse→validate 拒启；
-    // 运行时修改（settings.set_control/set_memory 校验候选）走同一个 validate，
-    // 所以 API 开关也会被 400——平台规则只有这一处（单一来源）
-    #[cfg(windows)]
-    {
-        if cfg.control.enabled {
-            return Err(ConfigError {
-                field: "control.enabled".into(),
-                message: "Windows 第一步不支持负载维持，请把 control.enabled 设为 false".into(),
-            });
-        }
-        if cfg.memory.enabled {
-            return Err(ConfigError {
-                field: "memory.enabled".into(),
-                message: "Windows 第一步不支持内存维持，请把 memory.enabled 设为 false".into(),
-            });
-        }
-    }
     let c = &cfg.control;
     in_range("control.target_cpu", c.target_cpu, limits::TARGET_CPU)?;
     if let Some(cap) = c.max_target_cpu {
@@ -523,115 +505,11 @@ pub fn expand_path(raw: &str, home: Option<&std::ffi::OsStr>) -> Option<PathBuf>
     Some(path)
 }
 
-/// 平台化测试夹具（仅测试编译）：Windows 第一步要求两个维持开关都关着（规格 §7），
-/// `q` 把夹具文本里 `[control]`/`[memory]` 的 enabled 整理成 false（已有的开关行改掉、
-/// 缺的在表头后补上、缺的表补在文末），其余文本原样；unix 原样返回。
-/// 与 `resguard` crate 的 `daemon::fixture::q` 是同一套变换（跨 crate 各持一份测试件）。
+/// 测试夹具的单一钩子点：Windows 第一步时它在这里把维持开关整理成 false；
+/// 第二步起全平台支持，恒等返回（unix 一直如此）。留作后续平台化夹具需求的唯一入口。
 #[cfg(test)]
 pub(crate) fn q(text: &str) -> String {
-    #[cfg(windows)]
-    {
-        maintenance_off(text)
-    }
-    #[cfg(not(windows))]
-    {
-        text.to_owned()
-    }
-}
-
-/// 变换本体（Windows 编译；unix 上夹具本来就合法，`q` 不经过它）。
-#[cfg(all(test, windows))]
-fn maintenance_off(text: &str) -> String {
-    // 预扫：两个维持表是否出现、是否已有 enabled 行（有就不在表头再补，避免重复键）
-    let mut control_seen = false;
-    let mut memory_seen = false;
-    let mut control_has = false;
-    let mut memory_has = false;
-    let mut section = "";
-    for line in text.lines() {
-        match line.trim() {
-            "[control]" => {
-                control_seen = true;
-                section = "control";
-            }
-            "[memory]" => {
-                memory_seen = true;
-                section = "memory";
-            }
-            _ if line.trim_start().starts_with('[') => section = "",
-            _ => {}
-        }
-        if matches!(section, "control" | "memory")
-            && line.contains('=')
-            && line
-                .trim()
-                .split('=')
-                .next()
-                .is_some_and(|key| key.trim() == "enabled")
-        {
-            if section == "control" {
-                control_has = true;
-            } else {
-                memory_has = true;
-            }
-        }
-    }
-
-    let mut out = String::with_capacity(text.len() + 48);
-    section = "";
-    for line in text.lines() {
-        match line.trim() {
-            "[control]" => {
-                section = "control";
-                out.push_str(line);
-                out.push('\n');
-                if !control_has {
-                    out.push_str("enabled = false\n");
-                }
-                continue;
-            }
-            "[memory]" => {
-                section = "memory";
-                out.push_str(line);
-                out.push('\n');
-                if !memory_has {
-                    out.push_str("enabled = false\n");
-                }
-                continue;
-            }
-            _ if line.trim_start().starts_with('[') => section = "",
-            _ => {}
-        }
-        if matches!(section, "control" | "memory")
-            && line.contains('=')
-            && line
-                .trim()
-                .split('=')
-                .next()
-                .is_some_and(|key| key.trim() == "enabled")
-        {
-            out.push_str("enabled = false\n");
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-
-    // 缺的表补在文末（前面空一行，与 toml_edit 追加新表的排版一致）
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    for (header, seen) in [("[control]", control_seen), ("[memory]", memory_seen)] {
-        if seen {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(header);
-        out.push_str("\nenabled = false\n");
-    }
-    out
+    text.to_owned()
 }
 
 #[cfg(test)]
@@ -694,83 +572,16 @@ http_listen = "127.0.0.1:7788"
         parse(text).expect_err("应被拒绝")
     }
 
-    // unix：空文件给 README 默认值（维持开着是合法的）。Windows 分支见下一条
-    #[cfg(not(windows))]
+    // 空文件给 README 默认值（维持开着全平台合法——第二步起 Windows 同样支持）
     #[test]
     fn an_empty_file_gives_the_readme_defaults() {
         assert_eq!(parse("").unwrap(), Config::default());
     }
 
-    /// Windows 第一步：空文件给 README 默认值，而默认维持开着 → 平台规则整体拒启（规格 §7/D2）；
-    /// 开关关掉后其余默认值仍须与文档一致。
-    #[cfg(windows)]
-    #[test]
-    fn an_empty_file_is_refused_and_agrees_with_the_documented_defaults_once_off() {
-        assert_eq!(err("").field, "control.enabled");
-        let config = parse(&q("")).unwrap();
-        assert_eq!(
-            config.control,
-            ControlSection {
-                enabled: false,
-                ..Default::default()
-            }
-        );
-        assert_eq!(
-            config.memory,
-            MemorySection {
-                enabled: false,
-                ..Default::default()
-            }
-        );
-        assert_eq!(config.store, StoreSection::default());
-        assert_eq!(config.api, ApiSection::default());
-    }
-
-    // Windows 第一步不做负载维持（规格 §7）：只在本平台编译（红绿见 Windows CI 作业）
-    #[cfg(windows)]
-    #[test]
-    fn windows_refuses_enabled_maintenance() {
-        let mut config = Config::default();
-        config.control.enabled = true;
-        let error = validate(&config).unwrap_err();
-        assert_eq!(error.field, "control.enabled");
-        assert!(
-            error.message.contains("Windows 第一步不支持负载维持"),
-            "{error}"
-        );
-
-        let mut config = Config::default();
-        config.control.enabled = false;
-        config.memory.enabled = true;
-        let error = validate(&config).unwrap_err();
-        assert_eq!(error.field, "memory.enabled");
-        assert!(
-            error.message.contains("Windows 第一步不支持内存维持"),
-            "{error}"
-        );
-
-        let mut config = Config::default();
-        config.control.enabled = false;
-        config.memory.enabled = false;
-        assert!(validate(&config).is_ok(), "关着就合法");
-    }
-
-    // unix：README 示例与默认值一致（维持开着合法）。Windows 分支见下一条
-    #[cfg(not(windows))]
+    // README 示例与默认值一致（全平台；store.path 默认值按平台分叉由 README 常量吸收）
     #[test]
     fn the_readme_example_parses_to_the_same_defaults() {
         assert_eq!(parse(README).unwrap(), Config::default());
-    }
-
-    /// Windows：README（维持开着）按平台规则拒启；开关关掉后其余默认值与 README 一致。
-    #[cfg(windows)]
-    #[test]
-    fn the_readme_example_is_refused_and_agrees_with_the_defaults_once_off() {
-        assert_eq!(err(README).field, "control.enabled");
-        let mut expected = Config::default();
-        expected.control.enabled = false;
-        expected.memory.enabled = false;
-        assert_eq!(parse(&q(README)).unwrap(), expected);
     }
 
     #[test]

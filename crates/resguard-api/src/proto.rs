@@ -144,25 +144,18 @@ pub struct PlatformView {
     pub maintenance: String,
 }
 
-/// 当前平台的能力视图。Windows 第一步：维持不可用；第二步置 supported 即全线解锁（规格 §10-4）。
+/// 当前平台的能力视图。第二步起全平台支持负载维持，`maintenance` 恒为 `supported`
+///（旧 daemon 的 `unsupported` 仍可能出现在网络上，消费方按字符串判别，规格 §10-4）。
 pub fn platform_view() -> PlatformView {
-    #[cfg(windows)]
-    {
-        PlatformView {
-            os: "windows".into(),
-            maintenance: "unsupported".into(),
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        PlatformView {
-            os: if cfg!(target_os = "macos") {
-                "macos".into()
-            } else {
-                "linux".into()
-            },
-            maintenance: "supported".into(),
-        }
+    PlatformView {
+        os: if cfg!(target_os = "windows") {
+            "windows".into()
+        } else if cfg!(target_os = "macos") {
+            "macos".into()
+        } else {
+            "linux".into()
+        },
+        maintenance: "supported".into(),
     }
 }
 
@@ -555,12 +548,7 @@ mod tests {
 
     #[test]
     fn status_carries_the_read_only_platform_view() {
-        // 平台能力是「本机的实话」：每个 CI 各自断言自己的那一份（Linux/macOS=supported，Windows=unsupported）
-        let expected_maintenance = if cfg!(windows) {
-            "unsupported"
-        } else {
-            "supported"
-        };
+        // 平台能力是「本机的实话」：os 按 CI 平台各自断言；第二步起 maintenance 全平台 supported
         let expected_os = if cfg!(windows) {
             "windows"
         } else if cfg!(target_os = "macos") {
@@ -578,7 +566,7 @@ mod tests {
             json.get("platform"),
             Some(&serde_json::json!({
                 "os": expected_os,
-                "maintenance": expected_maintenance
+                "maintenance": "supported"
             }))
         );
     }
