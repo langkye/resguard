@@ -206,7 +206,8 @@ fn try_wait_alive(child: &mut Child) -> bool {
 /// 计量它的 CPU，load_worker 应显著大于 0（核心单测用自身 pid 充当替身，这里上真进程）。
 #[test]
 fn collector_measures_a_real_busy_worker() {
-    use resguard_core::collector::{platform, Collector, ProcIds, SampleResult};
+    // platform() 返回 Box<dyn Collector>：trait object 的方法不要求 trait 在作用域内
+    use resguard_core::collector::{platform, ProcIds, SampleResult};
     use resguard_core::model::Snapshot;
 
     let mut child = Command::new(exe())
