@@ -711,7 +711,8 @@ function Invoke-LoadChecksSelfTests {
     # Get-ShareStats：占比与 skipFirst
     $stats = Get-ShareStats -Samples @(28.0, 29.0, 40.0, 31.0) -Target 30.0 -Tolerance 5.0
     & $assert '贴目标: 3/4' ($stats.total -eq 4 -and $stats.within -eq 3 -and $stats.ratio -eq 0.75)
-    $stats = Get-ShareStats -Samples @(28.0, 40.0, 31.0) -Target 30.0 -Tolerance 5.0 -SkipFirst 1
+    # 首样本 40 是离群值（带外）：SkipFirst 1 跳过后剩 28/31 全在带内
+    $stats = Get-ShareStats -Samples @(40.0, 28.0, 31.0) -Target 30.0 -Tolerance 5.0 -SkipFirst 1
     & $assert '贴目标: skip 首样本后 2/2' ($stats.total -eq 2 -and $stats.within -eq 2 -and $stats.ratio -eq 1.0)
     $stats = Get-ShareStats -Samples @() -Target 30.0 -Tolerance 5.0
     & $assert '贴目标: 空序列 ratio=null' ($stats.total -eq 0 -and $null -eq $stats.ratio)
