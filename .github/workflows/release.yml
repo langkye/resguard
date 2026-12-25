@@ -115,11 +115,14 @@ jobs:
           # （'-' 在 '.' 前，连字号的资产名都排在 resguard.service 之前）。
           sha256sum resguard-linux-amd64 resguard-linux-arm64 resguard-windows-amd64.exe resguard.service > SHA256SUMS
 
+      # draft 作业不 checkout（工作副本对本作业无用，dist/ 全来自 artifact）：
+      # gh 推断 owner/repo 靠 git 远端，没有仓库就要 -R 显式给出，否则
+      # "failed to run git: fatal: not a git repository"。
       - name: 创建草稿 release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create -R langkye/resguard "$GITHUB_REF_NAME" \
             --draft \
             --title "ResGuard $GITHUB_REF_NAME" \
             --notes "（草稿由 CI 生成；正式发布说明在发布时人工填写。）"
@@ -128,7 +131,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
+          gh release upload -R langkye/resguard "$GITHUB_REF_NAME" \
             dist/resguard-linux-amd64 \
             dist/resguard-linux-arm64 \
             dist/resguard-windows-amd64.exe \
