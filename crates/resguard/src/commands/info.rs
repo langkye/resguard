@@ -269,7 +269,7 @@ mod tests {
         let text = info_text(&fixture_build(), &fixture_host(), &Ok(fixture_instance()));
         assert_eq!(
             text.lines().next(),
-            Some("resguard version: 0.3.0"),
+            Some(format!("resguard version: {}", env!("CARGO_PKG_VERSION")).as_str()),
             "首行是版本行"
         );
         assert!(text.contains("版本与构建\n  版本: 0.3.0"), "{text}");
@@ -319,7 +319,10 @@ mod tests {
         );
         let text = info_text(&fixture_build(), &fixture_host(), &Err(error));
         assert!(
-            text.contains("resguard version: 0.3.0"),
+            text.contains(&format!(
+                "resguard version: {}",
+                env!("CARGO_PKG_VERSION")
+            )),
             "①② 照常打印：{text}"
         );
         assert!(text.contains("状态: 未运行"), "{text}");
