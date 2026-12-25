@@ -201,3 +201,60 @@ fn a_standalone_worker_exits_when_stdin_closes() {
 fn try_wait_alive(child: &mut Child) -> bool {
     matches!(child.try_wait(), Ok(None))
 }
+
+/// 采集器对拍：真 worker 满烧（duty 1.0），collector 经 OpenProcess + GetProcessTimes
+/// 计量它的 CPU，load_worker 应显著大于 0（核心单测用自身 pid 充当替身，这里上真进程）。
+#[test]
+fn collector_measures_a_real_busy_worker() {
+    use resguard_core::collector::{platform, Collector, ProcIds, SampleResult};
+    use resguard_core::model::Snapshot;
+
+    let mut child = Command::new(exe())
+        .args(["worker", "--role", "cpu"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("拉起 worker");
+    let mut stdin: ChildStdin = child.stdin.take().unwrap();
+    writeln!(stdin, r#"{{"duty":1.0}}"#).unwrap();
+    stdin.flush().unwrap();
+    let procs = ProcIds {
+        workers: vec![child.id()],
+        holder: None,
+    };
+    let mut collector = platform();
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    };
+    // 首采样预热（记基线）；worker 从拉起就在烧
+    assert!(matches!(
+        collector.sample(&procs, now()),
+        SampleResult::Warmup
+    ));
+    std::thread::sleep(Duration::from_millis(1100));
+    let snapshot = match collector.sample(&procs, now()) {
+        SampleResult::Data(snapshot) => *snapshot,
+        other => panic!("应产出数据，实际 {other:?}"),
+    };
+    let Snapshot {
+        load_worker,
+        load_holder,
+        ..
+    } = snapshot;
+    assert!(
+        load_worker > 40.0,
+        "duty 1.0 的真 worker 应被计到显著负载，实测 {load_worker}"
+    );
+    assert_eq!(load_holder, 0.0);
+    // 收尾：关 stdin 让 worker 正常退出
+    drop(stdin);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "worker 3 秒内应退出");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

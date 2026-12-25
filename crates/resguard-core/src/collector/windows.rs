@@ -1,7 +1,6 @@
 //! Windows 采集器（规格 §3）：CPU 走 `NtQuerySystemInformation(SystemProcessorPerformanceInformation)`，
-//! 内存走 `GlobalMemoryStatusEx`，swap 走 `SystemPageFileInformation`，自身进程 CPU 走 `GetProcessTimes`。
-//! 自身内存（`GetProcessMemoryInfo`）第一步不接：Snapshot 无自身内存字段，Linux 侧 statm 是
-//! `load/region.rs` 的 holder 探针，Windows 对应实现属第二步 holder。
+//! 内存走 `GlobalMemoryStatusEx`，swap 走 `SystemPageFileInformation`；负载子进程（worker/holder）
+//! 的 CPU 走 `OpenProcess` + `GetProcessTimes`（第二步，与 linux.rs 的 ProcDelta 同构）。
 
 use std::mem::{size_of, zeroed};
 use std::ptr;
@@ -9,11 +8,11 @@ use std::ptr;
 use windows_sys::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SystemProcessorPerformanceInformation, SYSTEM_INFORMATION_CLASS,
 };
-use windows_sys::Win32::Foundation::{FILETIME, UNICODE_STRING};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, UNICODE_STRING};
 use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
-    GetActiveProcessorCount, GetCurrentProcess, GetProcessTimes, ALL_PROCESSOR_GROUPS,
+    GetActiveProcessorCount, GetProcessTimes, ALL_PROCESSOR_GROUPS,
 };
 
 use super::delta::{CpuDelta, ProcDelta};
@@ -21,8 +20,8 @@ use super::proc::CpuTimes;
 use super::{Collector, ProcIds, SampleResult};
 use crate::model::Snapshot;
 
-/// 自身 CPU 时间的单位：`GetProcessTimes` 以 100ns 计数，1 单位 = 0.0001 ms。
-const SELF_UNIT_MS: f64 = 0.0001;
+/// 负载子进程 CPU 时间的单位：`GetProcessTimes` 以 100ns 计数，1 单位 = 0.0001 ms。
+const PROC_UNIT_MS: f64 = 0.0001;
 
 /// windows-sys 0.101.0 未导出 SystemPageFileInformation 类常量（rg 全源码核实）；
 /// 值 18 取自 WDK/winternl.h 的 SYSTEM_INFORMATION_CLASS 枚举。
@@ -62,15 +61,15 @@ struct PagefileInfo {
 
 pub struct WindowsCollector {
     cpu: CpuDelta,
-    /// 自身 CPU 基线（linux.rs 的 ProcDelta 机制照搬；本进程 pid 为键，永不 retain）。
-    self_cpu: ProcDelta,
+    /// 负载子进程 CPU 基线（linux.rs 的 ProcDelta 机制同构；pid 消失后由 retain 停止记账）。
+    procs: ProcDelta,
 }
 
 impl WindowsCollector {
     pub fn new() -> Self {
         Self {
             cpu: CpuDelta::new(),
-            self_cpu: ProcDelta::default(),
+            procs: ProcDelta::default(),
         }
     }
 
@@ -117,29 +116,34 @@ impl WindowsCollector {
         Ok((status.ullTotalPhys, status.ullAvailPhys))
     }
 
-    /// 本进程 CPU 时间（user + kernel，100ns 单位）。取不到按 0 计
-    /// （linux.rs 缺失 pid 同语义：不让整个采样失败）。
-    fn self_cpu_units() -> u64 {
+    /// 负载子进程的 CPU 时间（user + kernel，100ns 单位）。pid 取不到（已退出、句柄打不开）按 0 计，
+    /// 与 linux.rs 缺失 pid 同语义：不让整个采样失败。
+    fn proc_cpu_units(pid: u32) -> u64 {
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: 只读方式打开同机进程；句柄在函数内关闭。
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return 0;
+        }
         let (mut creation, mut exit, mut kernel, mut user) = (
             FILETIME::default(),
             FILETIME::default(),
             FILETIME::default(),
             FILETIME::default(),
         );
-        // SAFETY: 四个指针都指向本函数栈上的有效 FILETIME；GetCurrentProcess 是当前进程伪句柄。
-        let ok = unsafe {
-            GetProcessTimes(
-                GetCurrentProcess(),
-                &mut creation,
-                &mut exit,
-                &mut kernel,
-                &mut user,
-            )
+        // SAFETY: 四个指针都指向本函数栈上的有效 FILETIME；handle 是刚打开的有效句柄。
+        let ok =
+            unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+        let units = if ok != 0 {
+            filetime_u64(&user) + filetime_u64(&kernel)
+        } else {
+            0
         };
-        if ok == 0 {
-            return 0;
-        }
-        filetime_u64(&user) + filetime_u64(&kernel)
+        // SAFETY: handle 是本函数打开的句柄，只关闭这一次。
+        unsafe { CloseHandle(handle) };
+        units
     }
 }
 
@@ -210,13 +214,13 @@ fn sum_times(cores: &[CpuTimes]) -> CpuTimes {
 }
 
 impl Collector for WindowsCollector {
-    fn sample(&mut self, _procs: &ProcIds, now_ms: i64) -> SampleResult {
-        match self.sample_inner(now_ms) {
+    fn sample(&mut self, procs: &ProcIds, now_ms: i64) -> SampleResult {
+        match self.sample_inner(procs, now_ms) {
             Ok(result) => result,
             Err(message) => {
                 // 失败后丢掉基线：下一次成功读取重新预热，不跨空档差分
                 self.cpu = CpuDelta::new();
-                self.self_cpu = ProcDelta::default();
+                self.procs = ProcDelta::default();
                 SampleResult::Failed(message)
             }
         }
@@ -228,7 +232,7 @@ impl Collector for WindowsCollector {
 }
 
 impl WindowsCollector {
-    fn sample_inner(&mut self, now_ms: i64) -> Result<SampleResult, String> {
+    fn sample_inner(&mut self, procs: &ProcIds, now_ms: i64) -> Result<SampleResult, String> {
         let raw = Self::cpu_times()?;
         // 各核 busy = user + (kernel − idle)：user/kernel/idle 原样入 CpuTimes，
         // system = kernel − idle（饱和减），nice/iowait/irq/softirq/steal = 0（规格 §3 对齐表）。
@@ -246,15 +250,25 @@ impl WindowsCollector {
         let (mem_total, mem_available) = Self::memory_status()?;
         let (swap_total, swap_used) = pagefile_usage();
         let ncpu = cores.len().max(1);
-        // 自身 CPU：本进程 GetProcessTimes delta 进 load_worker（规格 §3 对齐表「自身 CPU」行；
-        // 第一步无负载子进程，ResGuard 自身 = daemon 自身）。linux.rs 的基线机制照搬，
-        // 且须在 cpu.push（Warmup 只记基线不产出）之前推入。
-        let self_pid = std::process::id();
-        let load_worker = self
-            .self_cpu
-            .push(self_pid, Self::self_cpu_units(), SELF_UNIT_MS, now_ms, ncpu)
-            .unwrap_or(0.0);
-        let load_holder = 0.0;
+        // 负载子进程（worker/holder）的 CPU：GetProcessTimes delta 进 load_worker / load_holder
+        // （规格 §3 第二步）。daemon 自身不计入（O4=A：自己的开销不是被测负载）。
+        // ProcDelta 基线须在 cpu.push（Warmup 只记基线不产出）之前推入，retain 对齐 linux.rs。
+        self.procs
+            .retain(procs.workers.iter().copied().chain(procs.holder));
+        let mut load_worker = 0.0;
+        for pid in &procs.workers {
+            load_worker += self
+                .procs
+                .push(*pid, Self::proc_cpu_units(*pid), PROC_UNIT_MS, now_ms, ncpu)
+                .unwrap_or(0.0);
+        }
+        let mut load_holder = 0.0;
+        if let Some(pid) = procs.holder {
+            load_holder = self
+                .procs
+                .push(pid, Self::proc_cpu_units(pid), PROC_UNIT_MS, now_ms, ncpu)
+                .unwrap_or(0.0);
+        }
         let Some(cpu) = self.cpu.push(aggregate, cores, now_ms) else {
             return Ok(SampleResult::Warmup);
         };
@@ -383,21 +397,54 @@ mod tests {
     }
 
     #[test]
-    fn self_cpu_shows_up_as_load_worker() {
+    fn children_cpu_shows_up_as_load_worker() {
         let mut collector = WindowsCollector::new();
+        // 自身 pid 充当"子进程"替身：走真实的 OpenProcess + GetProcessTimes 计量路径
+        //（真子进程的对拍在 resguard crate 的 windows_load.rs 集成测试）。
+        let procs = ProcIds {
+            workers: vec![std::process::id()],
+            holder: None,
+        };
         assert!(matches!(
-            collector.sample(&ProcIds::default(), now_ms()),
+            collector.sample(&procs, now_ms()),
             SampleResult::Warmup
         ));
-        // 让本测试线程忙 300 ms，自身 CPU 才被统计到（linux.rs real_proc 测试同法）
+        // 让本测试进程忙 300 ms，"子进程" CPU 才被统计到（linux.rs real_proc 测试同法）
         let start = std::time::Instant::now();
         while start.elapsed() < std::time::Duration::from_millis(300) {
             std::hint::black_box(start.elapsed());
         }
-        let snapshot = data(collector.sample(&ProcIds::default(), now_ms()));
+        let snapshot = data(collector.sample(&procs, now_ms()));
         assert!(
             snapshot.load_worker > 0.0,
-            "忙循环 300 ms 后自身 CPU 应被统计到"
+            "忙循环 300 ms 后子进程 CPU 应被统计到"
+        );
+        assert_eq!(snapshot.load_holder, 0.0);
+    }
+
+    #[test]
+    fn holder_cpu_lands_on_load_holder_not_load_worker() {
+        let mut collector = WindowsCollector::new();
+        let procs = ProcIds {
+            workers: vec![],
+            holder: Some(std::process::id()),
+        };
+        assert!(matches!(
+            collector.sample(&procs, now_ms()),
+            SampleResult::Warmup
+        ));
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_millis(300) {
+            std::hint::black_box(start.elapsed());
+        }
+        let snapshot = data(collector.sample(&procs, now_ms()));
+        assert!(
+            snapshot.load_holder > 0.0,
+            "忙循环后 holder CPU 应落在 load_holder"
+        );
+        assert_eq!(
+            snapshot.load_worker, 0.0,
+            "worker 通道不应计入 holder 的 CPU"
         );
     }
 }
