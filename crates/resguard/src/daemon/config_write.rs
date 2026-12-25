@@ -233,7 +233,7 @@ mod tests {
             "[[schedule]]\nevery = \"2h\"\nduration = \"15m\"\nenabled = true # switch\n",
             "schedule = [{ every = \"2h\", duration = \"15m\", enabled = true }] # plan\n",
         ] {
-            // 夹具与期望都过 q（Windows 第一步两个维持开关关着，规格 §7），unix 原样
+            // 夹具与期望都过 q（全平台恒等，规格 §7 第二步起）；写回语义与钩子同源
             let (_dir, path) = file(&q(text));
             update(&path, |doc| put_schedule(doc, value(false))).unwrap();
             assert_eq!(read(&path), q(&text.replace("true", "false")));
@@ -285,9 +285,7 @@ mod tests {
         );
     }
 
-    // 无配置文件时的写回只写改动键：Windows 上缺维持开关过不了校验；而本平台的守护进程
-    // 必须带着合法配置才能启动（规格 §7/D2），该场景实际不可达——unix 专项
-    #[cfg(unix)]
+    // 无配置文件时的写回从空文档开始，只写改动键——put 了什么就写什么，全平台同语义
     #[test]
     fn a_missing_file_is_created_with_just_the_change() {
         let dir = tempfile::tempdir().unwrap();
@@ -305,33 +303,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
-    /// Windows 上从零建文件必须把两个维持开关都写上（规格 §7），其余语义同上条。
-    #[cfg(windows)]
-    #[test]
-    fn a_missing_file_is_created_with_just_the_change_and_both_switches() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        update(&path, |doc| {
-            put(doc, "control", "enabled", value(false));
-            put(doc, "memory", "enabled", value(false));
-            put(doc, "api", "http_enabled", value(false));
-        })
-        .unwrap();
-        assert_eq!(
-            read(&path),
-            "[control]\nenabled = false\n\n[memory]\nenabled = false\n\n[api]\nhttp_enabled = false\n"
-        );
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
     #[test]
     fn an_inline_table_is_edited_in_place() {
-        // 行内表没法用 `q` 平台化（没有表头）：两平台各给一份合法夹具（Windows 还差 [memory]，规格 §7）
-        #[cfg(unix)]
+        // 行内表原位编辑；夹具全平台同一份（q 恒等后无需按平台给两份）
         let (_dir, path) = file("control = { enabled = true, target_cpu = 30.0 }\n");
-        #[cfg(windows)]
-        let (_dir, path) =
-            file("control = { enabled = false, target_cpu = 30.0 }\n\n[memory]\nenabled = false\n");
         update(&path, |doc| put(doc, "control", "target_cpu", value(45.0))).unwrap();
         assert_eq!(
             config::parse(&read(&path)).unwrap().control.target_cpu,

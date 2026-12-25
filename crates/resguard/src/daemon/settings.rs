@@ -901,9 +901,7 @@ mod tests {
         );
     }
 
-    // 无配置文件时的写回从空文档开始只写改动键：在 Windows 上缺维持开关必然过不了校验，
-    // 而本平台的守护进程必须带着合法配置才能启动（规格 §7/D2），该场景实际不可达——unix 专项
-    #[cfg(unix)]
+    // 无配置文件时的写回从空文档开始只写改动键；重载后显式配置生效——全平台同语义
     #[test]
     fn a_missing_file_is_created_and_an_explicit_worker_cap_wins_over_the_core_count() {
         let dir = tempfile::tempdir().unwrap();
@@ -926,31 +924,6 @@ mod tests {
             "显式配置优先于跟随核数的默认值"
         );
         assert_eq!(settings.config.store.retention_days, 3);
-    }
-
-    /// Windows 上「显式 worker 上限覆盖核数默认」的语义单独验证（重载路径平台中立）。
-    #[cfg(windows)]
-    #[test]
-    fn an_explicit_worker_cap_wins_over_the_core_count_after_a_reload() {
-        let mut settings = Settings::new(
-            config::parse(&q(
-                "[control]\nmax_workers = 2\n[store]\nretention_days = 3\n",
-            ))
-            .unwrap(),
-            None,
-            8,
-        );
-        settings.reload(
-            config::parse(&q(
-                "[control]\nmax_workers = 2\n[store]\nretention_days = 3\n",
-            ))
-            .unwrap(),
-        );
-        assert_eq!(
-            settings.cpu().max_workers,
-            2,
-            "显式配置优先于跟随核数的默认值"
-        );
     }
 
     #[test]
