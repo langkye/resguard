@@ -145,7 +145,7 @@ function Add-ManualChecks {
     $state.ManualChecks.Add([ordered]@{
         id = 'C4d'; title = '网页视觉核对（浏览器）'
         how = '浏览器打开报告里的 http://127.0.0.1:<端口>/。'
-        expect = '瓦片/图表渲染正常、三组开关各带「Windows 第一步：负载维持不可用」标记、F12 控制台无报错。'
+        expect = '瓦片/图表渲染正常；设置弹窗四组开关齐全（运行计划、CPU 控制、内存控制、HTTP 服务），CPU 与内存维持开关可点（文案「开启维持／暂停维持」「开启内存维持／关闭内存维持」，不出现「本平台不支持维持」禁用态）；F12 控制台无报错。'
     })
     $state.ManualChecks.Add([ordered]@{
         id = 'C4e'; title = 'TUI 在 Windows 终端'

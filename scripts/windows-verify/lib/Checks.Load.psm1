@@ -777,6 +777,7 @@ function Invoke-LoadChecksSelfTests {
 Export-ModuleMember -Function @(
     'New-LoadConfig',
     'Get-ShareStats',
+    'Get-MemoryProbeTarget',
     'Get-DutyRatio',
     'Test-TimeIncrementFine',
     'Get-FloorProbePlan',
