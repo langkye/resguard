@@ -2,7 +2,6 @@
 //! 系统相关代码只在本模块与 `collector` 内。Windows 上第一步只有桩（规格 §2/§10）。
 
 pub mod budget;
-#[cfg(unix)]
 pub mod clock;
 pub mod command;
 #[cfg(unix)]

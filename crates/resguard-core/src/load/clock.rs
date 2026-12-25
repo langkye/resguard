@@ -1,4 +1,4 @@
-//! 读时钟的抽象。真实实现走 libc，测试用 `FakeClock`。
+//! 读时钟的抽象。真实实现按平台走 libc / Win32，测试用 `FakeClock`。
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -17,7 +17,7 @@ impl CpuClock for SystemClock {
     }
 
     fn monotonic_us(&self) -> i64 {
-        clock_us(libc::CLOCK_MONOTONIC)
+        monotonic_us()
     }
 }
 
@@ -41,6 +41,60 @@ fn cpu_us() -> i64 {
     user + system
 }
 
+/// Windows：本线程的 CPU 时间。`GetThreadTimes` 以 100ns 计数（user + kernel），
+/// 但记账粒度是时钟中断周期（缺省 ~15.6ms，见验证 harness 的粒度探针），读数是台阶状的。
+#[cfg(windows)]
+fn cpu_us() -> i64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+
+    let (
+        mut creation,
+        mut exit,
+        mut kernel,
+        mut user,
+    ): (FILETIME, FILETIME, FILETIME, FILETIME) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: 四个指针都指向本函数栈上的有效 FILETIME；GetCurrentThread 是当前线程伪句柄。
+    if unsafe { GetThreadTimes(GetCurrentThread(), &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+        return 0;
+    }
+    ((filetime_u64(&user) + filetime_u64(&kernel)) / 10) as i64
+}
+
+/// FILETIME（高低两个 u32）拼成 u64。
+#[cfg(windows)]
+fn filetime_u64(value: &windows_sys::Win32::Foundation::FILETIME) -> u64 {
+    ((value.dwHighDateTime as u64) << 32) | value.dwLowDateTime as u64
+}
+
+#[cfg(unix)]
+fn monotonic_us() -> i64 {
+    clock_us(libc::CLOCK_MONOTONIC)
+}
+
+/// Windows：QPC 单调钟。频率开机后恒定，i128 中间量防乘法溢出（QPC 计数 ×1e6 可越 i64）。
+#[cfg(windows)]
+fn monotonic_us() -> i64 {
+    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+
+    let mut count = 0i64;
+    let mut frequency = 0i64;
+    // SAFETY: 两个指针都指向本函数栈上的有效 i64。
+    if unsafe { QueryPerformanceCounter(&mut count) } == 0
+        || unsafe { QueryPerformanceFrequency(&mut frequency) } == 0
+        || frequency <= 0
+    {
+        return 0;
+    }
+    (count as i128 * 1_000_000 / frequency as i128) as i64
+}
+
+#[cfg(unix)]
 fn clock_us(clock_id: libc::clockid_t) -> i64 {
     let mut ts: libc::timespec = unsafe { std::mem::zeroed() }; // SAFETY: 全零是 timespec 的合法值
                                                                 // SAFETY: 传入有效的 timespec 缓冲区。
@@ -107,5 +161,24 @@ mod tests {
         }
         assert!(clock.monotonic_us() - mono >= 20_000);
         assert!(clock.thread_cpu_us() - cpu > 0);
+    }
+
+    /// Windows：忙烧必须同时推进 GetThreadTimes 线程 CPU 时钟与 QPC 单调钟，
+    /// 且 CPU 增量不越过墙钟的两倍——单位换算写错（如把 100ns 当 µs）会立刻爆表。
+    /// 记账粒度（~15.6ms）带来的台阶只有粗界，真机粒度校准交给验证 harness。
+    #[cfg(windows)]
+    #[test]
+    fn busy_burn_advances_the_windows_thread_clock_within_coarse_bounds() {
+        let clock = SystemClock;
+        let (cpu_before, mono_before) = (clock.thread_cpu_us(), clock.monotonic_us());
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_millis(300) {
+            std::hint::black_box(start.elapsed());
+        }
+        let burned = clock.thread_cpu_us() - cpu_before;
+        let wall = clock.monotonic_us() - mono_before;
+        assert!(burned > 0, "忙循环必须推进线程 CPU 时间（GetThreadTimes）");
+        assert!(burned <= wall * 2, "burned {burned} µs vs wall {wall} µs");
+        assert!(wall >= 300_000, "QPC 单调钟必须走完忙烧窗口");
     }
 }
