@@ -246,9 +246,12 @@ fn collector_measures_a_real_busy_worker() {
         load_holder,
         ..
     } = snapshot;
+    // duty 1.0 的 worker 拿满一个核：占整机 100/核数。阈值按核数折算（0.4 给调度与
+    // 记账粒度留量），不假设 runner 核数——4 核 runner 上满烧 worker 只有 ~25 整机百分比。
+    let one_core_share = 100.0 / collector.ncpu() as f32;
     assert!(
-        load_worker > 40.0,
-        "duty 1.0 的真 worker 应被计到显著负载，实测 {load_worker}"
+        load_worker > one_core_share * 0.4,
+        "duty 1.0 的真 worker 应被计到至少 {one_core_share} 的四成，实测 {load_worker}"
     );
     assert_eq!(load_holder, 0.0);
     // 收尾：关 stdin 让 worker 正常退出
