@@ -187,7 +187,8 @@ fn a_standalone_worker_exits_when_stdin_closes() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(try_wait_alive(&mut child), "收到控制帧后 worker 应继续活着");
     drop(stdin);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // 同对拍测试：3 秒墙钟界在挤兑的 runner 上对 BELOW_NORMAL 进程过紧，放宽到心跳尺度 10s
+    let deadline = Instant::now() + Duration::from_secs(10);
     let code = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status.code();
@@ -254,11 +255,12 @@ fn collector_measures_a_real_busy_worker() {
         "duty 1.0 的真 worker 应被计到至少 {one_core_share} 的四成，实测 {load_worker}"
     );
     assert_eq!(load_holder, 0.0);
-    // 收尾：关 stdin 让 worker 正常退出
+    // 收尾：关 stdin 让 worker 正常退出。时限对齐产品自身的心跳尺度（10s）：BELOW_NORMAL 的
+    // worker 在并行测试挤兑的 runner 上休息窗很窄，3 秒墙钟界曾被饿穿（CI 实测）
     drop(stdin);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while child.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "worker 3 秒内应退出");
+        assert!(Instant::now() < deadline, "worker 10 秒内应退出");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
