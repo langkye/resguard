@@ -178,14 +178,11 @@ fn a_bad_config_stops_startup_and_names_the_offending_field() {
     let config_path = dir.path().join("config.toml");
     std::fs::write(&config_path, "[control]\ntarget_cpu = 150\n").unwrap();
     let stderr = failed_start(&config_path, Isolation::Fresh);
-    // 维持开关先于取值范围被校验（规格 §7）：Windows 上 150 还没轮到，control.enabled 先拒
-    #[cfg(unix)]
+    // 平台拒启规则已删（规格 §7 第二步起）：坏值全平台由同一套取值校验点名
     assert!(
         stderr.contains("control.target_cpu") && stderr.contains("150"),
         "{stderr}"
     );
-    #[cfg(windows)]
-    assert!(stderr.contains("control.enabled"), "{stderr}");
     assert!(
         !dir.path().join("resguard.sock").exists(),
         "没走到绑定 socket 那一步"

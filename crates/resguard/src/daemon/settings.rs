@@ -411,8 +411,8 @@ mod tests {
         assert_eq!(
             settings.cpu(),
             CpuConfig {
-                // unix：README 默认维持开着；Windows 第一步：夹具按平台规则关着（规格 §7）
-                enabled: !cfg!(windows),
+                // README 默认维持开着，全平台一致（规格 §7 第二步起）
+                enabled: true,
                 target: 30.0,
                 deadband: 5.0,
                 max_workers: 8

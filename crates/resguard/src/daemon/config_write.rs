@@ -273,17 +273,16 @@ mod tests {
         );
     }
 
-    /// 「缺的表」在 Windows 上由 `q` 预先补齐（两个维持表必须存在，规格 §7），
-    /// 这里用 `[api]` 单独验证追加语义。
     #[test]
     fn a_missing_table_is_created_at_the_end() {
         let (_dir, path) = file(&q("[store]\nretention_days = 7\n"));
         update(&path, |doc| put(doc, "api", "http_enabled", value(false))).unwrap();
-        #[cfg(unix)]
-        let expected = "[store]\nretention_days = 7\n\n[api]\nhttp_enabled = false\n";
-        #[cfg(windows)]
-        let expected = "[store]\nretention_days = 7\n\n[control]\nenabled = false\n\n[memory]\nenabled = false\n\n[api]\nhttp_enabled = false\n";
-        assert_eq!(read(&path), expected, "缺的表追加在文件末尾，前面空一行");
+        // `q` 全平台恒等（规格 §7 第二步起）：[api] 是唯一缺的表，两平台同样追加在文件末尾
+        assert_eq!(
+            read(&path),
+            "[store]\nretention_days = 7\n\n[api]\nhttp_enabled = false\n",
+            "缺的表追加在文件末尾，前面空一行"
+        );
     }
 
     // 无配置文件时的写回只写改动键：Windows 上缺维持开关过不了校验；而本平台的守护进程
