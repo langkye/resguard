@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn install_accepts_a_maintenance_enabled_config() {
-        // 预检不真装服务：维持开着的配置自第二步起全平台合法，预检应当放行
+        // 预检不真装服务：维持开着的配置自第二步起全平台合法，预检应当通过
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[control]\nenabled = true\n").unwrap();
