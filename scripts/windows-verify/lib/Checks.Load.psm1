@@ -1,6 +1,6 @@
 ﻿# C6/C7 负载维持检查组（windows-step2 §11）：CPU worker 与内存 holder 的端到端行为。
 # C6（ci 子集）：C6a 开关拉起/回收 worker；C6b 孤儿清理（强杀 daemon → 子进程随 Job Object 消失）；
-#   C6c holder 启停与驻留上报（低目标）；C6d worker 优先级 BelowNormal；C6e 状态里的 worker 数与进程实测一致。
+#   C6c holder 启停与驻留上报（目标按实测利用率微抬）；C6d worker 优先级 BelowNormal；C6e 状态里的 worker 数与进程实测一致。
 # C7（real 专属，ci 上逐项 skip）：C7a 稳态贴目标 10 分钟（主判据）；C7b 计时探针（GetSystemTimeAdjustment
 #   的 TimeIncrement + 忙烧对拍）；C7c Sleep(1ms) 精度探针；C7d duty 精度；C7e holder 长稳；C7f 底线触发；
 #   C7g 混合架构增益波动观察（探测不到就不判，skip）。
@@ -43,6 +43,17 @@ function Get-ShareStats {
     $ratio = $null
     if ($judged.Count -gt 0) { $ratio = [math]::Round($within / $judged.Count, 4) }
     return [ordered]@{ total = $judged.Count; within = $within; ratio = $ratio }
+}
+
+function Get-MemoryProbeTarget {
+    # 纯函数：C6c 的内存目标（利用率语义）。controller/memory.rs S1：err = target%·total − mem_used，
+    # 目标必须高于实测利用率 holder 才有活干；常数小目标会被基线占用反超（err<0 → holder 恒 0）。
+    # used 抬 6pp（死区默认 3pp + 余量 3pp），取整数（避开区域设置的小数点）；超出合法上限
+    # （C6 daemon floor=12 + MEMORY_HEADROOM_PERCENT=8 → ≤80）或低于 1 给 $null，调用方如实 skip。
+    param([double]$UsedPercent, [int]$Ceiling = 80)
+    $target = [int][math]::Ceiling($UsedPercent + 6.0)
+    if ($target -gt $Ceiling -or $target -lt 1) { return $null }
+    return $target
 }
 
 function Get-DutyRatio {
@@ -199,7 +210,7 @@ function Get-LoadTitle {
     $titles = @{
         'C6a' = '开关拉起/回收 worker（PUT /api/control + worker_pids）'
         'C6b' = '孤儿清理：强杀 daemon 后 worker 随 Job Object 消失'
-        'C6c' = 'holder 启停与驻留上报（低目标）'
+        'C6c' = 'holder 启停与驻留上报（目标按实测利用率微抬）'
         'C6d' = 'worker 进程优先级 BelowNormal'
         'C6e' = '状态 worker 数与进程实测一致'
         'C7a' = '稳态贴目标 10 分钟（主判据）'
@@ -319,35 +330,51 @@ function Invoke-C6Group {
         }
         Add-Result -State $state -Id 'C6e' -Title (Get-LoadTitle -Id 'C6e') -SpecRef 'windows-step2 §11 / C6e' -Tier 'ci' -Status $status -Reason $reason -Measurements @{ workers = $view.control.workers; pid_count = @($view.control.worker_pids).Count; live = $live } -Evidence $Ctx.Evidence -StartedAt $checkStart
 
-        # ---- C6c：holder 启停与驻留上报（低目标 2%）----
+        # ---- C6c：holder 启停与驻留上报（目标按实测利用率微抬，利用率语义）----
         $checkStart = Get-Date
         $status = 'fail'
         $reason = ''
         $heldPeak = 0
-        $putMem = Invoke-JsonPut -Url ("http://127.0.0.1:{0}/api/memory" -f $port) -Json '{"enabled":true,"target_percent":2}'
-        if (-not $putMem.ok -or $putMem.status -ne 200) {
-            $reason = 'PUT /api/memory 失败：{0} {1}' -f $putMem.status, $putMem.body
+        $usedPercent = $null
+        $memoryTarget = $null
+        $view0 = Read-LoadStatus -HttpPort $port
+        if ($view0 -and $view0.snapshot -and $view0.snapshot.mem_total -gt 0) {
+            $usedPercent = 100.0 * (1.0 - $view0.snapshot.mem_available / $view0.snapshot.mem_total)
+            $memoryTarget = Get-MemoryProbeTarget -UsedPercent $usedPercent
         }
-        elseif (-not (Wait-LoadCondition -TimeoutSeconds 40 -Probe {
-                    $s = Read-LoadStatus -HttpPort $port
-                    ($null -ne $s) -and ($null -ne $s.memory.holder_pid) -and ($s.memory.held_bytes -gt 0)
-                })) {
-            $reason = 'memory on 后 40 秒内 holder 没上报驻留量'
+        if ($null -eq $usedPercent) {
+            $reason = '拿不到 snapshot 的内存读数，无法按利用率定目标'
+        }
+        elseif ($null -eq $memoryTarget) {
+            $status = 'skip'
+            $reason = ('基线内存占用太高（used {0:N1}%，微抬后超合法上限 80%：floor12+headroom8）' -f $usedPercent)
         }
         else {
-            $s = Read-LoadStatus -HttpPort $port
-            $heldPeak = $s.memory.held_bytes
-            $putMemOff = Invoke-JsonPut -Url ("http://127.0.0.1:{0}/api/memory" -f $port) -Json '{"enabled":false}'
-            $released = $putMemOff.ok -and $putMemOff.status -eq 200 -and (Wait-LoadCondition -TimeoutSeconds 20 -Probe {
-                    $s = Read-LoadStatus -HttpPort $port
-                    ($null -ne $s) -and ($null -eq $s.memory.holder_pid)
-                })
-            if (-not $released) {
-                $reason = 'memory off 后 20 秒内 holder 没退'
+            $putMem = Invoke-JsonPut -Url ("http://127.0.0.1:{0}/api/memory" -f $port) -Json ('{{"enabled":true,"target_percent":{0}}}' -f $memoryTarget)
+            if (-not $putMem.ok -or $putMem.status -ne 200) {
+                $reason = 'PUT /api/memory 失败：{0} {1}' -f $putMem.status, $putMem.body
             }
-            else { $status = 'pass' }
+            elseif (-not (Wait-LoadCondition -TimeoutSeconds 40 -Probe {
+                        $s = Read-LoadStatus -HttpPort $port
+                        ($null -ne $s) -and ($null -ne $s.memory.holder_pid) -and ($s.memory.held_bytes -gt 0)
+                    })) {
+                $reason = 'memory on（target {0}%）后 40 秒内 holder 没上报驻留量' -f $memoryTarget
+            }
+            else {
+                $s = Read-LoadStatus -HttpPort $port
+                $heldPeak = $s.memory.held_bytes
+                $putMemOff = Invoke-JsonPut -Url ("http://127.0.0.1:{0}/api/memory" -f $port) -Json '{"enabled":false}'
+                $released = $putMemOff.ok -and $putMemOff.status -eq 200 -and (Wait-LoadCondition -TimeoutSeconds 20 -Probe {
+                        $s = Read-LoadStatus -HttpPort $port
+                        ($null -ne $s) -and ($null -eq $s.memory.holder_pid)
+                    })
+                if (-not $released) {
+                    $reason = 'memory off 后 20 秒内 holder 没退'
+                }
+                else { $status = 'pass' }
+            }
         }
-        Add-Result -State $state -Id 'C6c' -Title (Get-LoadTitle -Id 'C6c') -SpecRef 'windows-step2 §11 / C6c' -Tier 'ci' -Status $status -Reason $reason -Measurements @{ held_peak_bytes = $heldPeak } -Evidence $Ctx.Evidence -StartedAt $checkStart
+        Add-Result -State $state -Id 'C6c' -Title (Get-LoadTitle -Id 'C6c') -SpecRef 'windows-step2 §11 / C6c' -Tier 'ci' -Status $status -Reason $reason -Measurements @{ used_percent = $usedPercent; target_percent = $memoryTarget; held_peak_bytes = $heldPeak } -Evidence $Ctx.Evidence -StartedAt $checkStart
 
         if ($RunReal) {
             Invoke-C7Group -Ctx $Ctx -Port $port -Workspace $workspace
@@ -716,6 +743,12 @@ function Invoke-LoadChecksSelfTests {
     & $assert '贴目标: skip 首样本后 2/2' ($stats.total -eq 2 -and $stats.within -eq 2 -and $stats.ratio -eq 1.0)
     $stats = Get-ShareStats -Samples @() -Target 30.0 -Tolerance 5.0
     & $assert '贴目标: 空序列 ratio=null' ($stats.total -eq 0 -and $null -eq $stats.ratio)
+
+    # Get-MemoryProbeTarget：利用率语义目标——used 抬 6pp 取整；超上限或低于 1 给 null
+    & $assert '内存目标: used 52.3 → 59' ((Get-MemoryProbeTarget -UsedPercent 52.3) -eq 59)
+    & $assert '内存目标: used 10 → 16' ((Get-MemoryProbeTarget -UsedPercent 10.0) -eq 16)
+    & $assert '内存目标: used 74.9 超上限给 null' ($null -eq (Get-MemoryProbeTarget -UsedPercent 74.9))
+    & $assert '内存目标: 自定上限生效' ((Get-MemoryProbeTarget -UsedPercent 30.0 -Ceiling 40) -eq 36)
 
     # Get-DutyRatio：25s CPU / 100s 墙钟 / 0.25 命令 → 1.0；分母为零给 null
     & $assert 'duty: 恰好 1.0' ((Get-DutyRatio -CpuDeltaSeconds 25.0 -WallDeltaSeconds 100.0 -CommandedDuty 0.25) -eq 1.0)

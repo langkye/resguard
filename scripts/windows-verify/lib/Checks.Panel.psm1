@@ -67,7 +67,7 @@ function Invoke-C4aStatusText {
 }
 
 function Invoke-C4bStatusJson {
-    # C4b：status --json 解析成功、platform.os==windows、platform.maintenance==unsupported
+    # C4b：status --json 解析成功、platform.os==windows、platform.maintenance==supported（负载维持已解锁）
     param([Parameter(Mandatory)]$Ctx)
     $checkStartedAt = Get-Date
     $answer = Read-StatusJson -ExePath $Ctx.ExePath
@@ -78,7 +78,7 @@ function Invoke-C4bStatusJson {
         $measurements.os = $answer.Status.platform.os
         $measurements.maintenance = $answer.Status.platform.maintenance
         if ($answer.Status.platform.os -ine 'windows') { $reason = "platform.os 是 $($answer.Status.platform.os)" }
-        elseif ($answer.Status.platform.maintenance -ine 'unsupported') { $reason = "platform.maintenance 是 $($answer.Status.platform.maintenance)，期望 unsupported（Windows 第一步不提供维护通道）" }
+        elseif ($answer.Status.platform.maintenance -ine 'supported') { $reason = "platform.maintenance 是 $($answer.Status.platform.maintenance)，期望 supported（Windows 负载维持已解锁，平台视图随真实能力）" }
         else { $status = 'pass'; $reason = '' }
     }
     Add-Result -State $Ctx.State -Id 'C4b' -Title 'status --json 解析与只读 platform 字段' -SpecRef 'windows-step1 §11 / C4b' -Tier 'ci' -Status $status -Reason $reason -Measurements $measurements -Evidence $Ctx.Evidence -StartedAt $checkStartedAt
